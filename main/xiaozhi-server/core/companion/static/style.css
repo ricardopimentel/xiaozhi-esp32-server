@@ -2078,3 +2078,236 @@ html, body {
   margin-left: 4px;
   display: inline-block;
 }
+
+
+/* ========================================================================== */
+/* JOGO 7: UNO • DUELO ROBÓTICO                                               */
+/* ========================================================================== */
+.uno-arena-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.uno-robot-section {
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.6);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.uno-robot-cards-container {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow-x: hidden;
+  padding: 4px 0;
+  min-height: 62px;
+}
+
+.uno-robot-card {
+  transition: transform 0.2s;
+  filter: drop-shadow(0 2px 5px rgba(0,0,0,0.4));
+}
+
+.uno-table-center {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(51, 65, 85, 0.5);
+  border-radius: 16px;
+  padding: 14px 10px;
+}
+
+.uno-pile-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.uno-pile-stack {
+  position: relative;
+  width: 66px;
+  height: 96px;
+}
+
+.uno-stack-under {
+  position: absolute;
+  width: 66px;
+  height: 96px;
+  background: #0f172a;
+  border: 1.5px solid #475569;
+  border-radius: 8px;
+}
+
+.under-2 {
+  top: -4px;
+  left: -4px;
+}
+
+.under-1 {
+  top: -2px;
+  left: -2px;
+}
+
+.uno-stack-top {
+  position: relative;
+  z-index: 2;
+}
+
+.pile-clickable {
+  cursor: pointer;
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s;
+  filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.45));
+}
+
+.pile-clickable:hover,
+.pile-clickable:active {
+  transform: translateY(-4px) scale(1.05);
+  filter: drop-shadow(0 0 16px rgba(34, 211, 238, 0.8));
+}
+
+.uno-pile-label {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.uno-draw-hint {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #22d3ee;
+  background: rgba(34, 211, 238, 0.15);
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  padding: 1px 6px;
+  border-radius: 8px;
+  animation: pulse 1.2s infinite;
+}
+
+.uno-center-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.uno-active-color-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 2px solid;
+  border-radius: 20px;
+  padding: 6px 14px;
+  transition: all 0.3s;
+}
+
+.uno-color-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.btn-uno-pulse {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.78rem;
+  padding: 8px 14px;
+  border-radius: 20px;
+  border: none;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.65);
+  animation: unoBtnPulse 1.2s infinite alternate;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+}
+
+@keyframes unoBtnPulse {
+  from { transform: scale(0.96); box-shadow: 0 0 10px rgba(245, 158, 11, 0.5); }
+  to { transform: scale(1.05); box-shadow: 0 0 20px rgba(239, 68, 68, 0.9); }
+}
+
+.btn-uno-called {
+  background: #10b981;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.74rem;
+  padding: 6px 12px;
+  border-radius: 16px;
+  border: none;
+}
+
+.badge-uno-called {
+  background: #ef4444;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 10px;
+}
+
+.uno-top-card-wrapper {
+  position: relative;
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.uno-card-bounce {
+  animation: unoBounce 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes unoBounce {
+  0% { transform: scale(0.8) rotate(-10deg); opacity: 0.7; }
+  60% { transform: scale(1.1) rotate(5deg); }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+.uno-user-section {
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.6);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.uno-hand-container {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 6px 2px 10px;
+  scrollbar-width: thin;
+}
+
+.uno-hand-item {
+  flex-shrink: 0;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.2s;
+}
+
+.uno-hand-item.is-playable {
+  filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.5));
+}
+
+.uno-hand-item.is-playable:hover,
+.uno-hand-item.is-playable:active {
+  transform: translateY(-8px) scale(1.06);
+  filter: drop-shadow(0 0 16px rgba(34, 211, 238, 0.85));
+}
+
+.uno-log-box {
+  background: rgba(2, 6, 23, 0.5);
+  border: 1px solid rgba(30, 41, 59, 0.7);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uno-log-line {
+  line-height: 1.35;
+}

@@ -75,6 +75,7 @@ const GAME_TITLES = {
   jokenpo: "✌️ Jokenpô Ao Vivo",
   treasure: "💎 Caça ao Tesouro",
   oracle: "🔮 Oráculo de Silício",
+  uno: "🃏 UNO • Duelo Robótico",
 };
 
 const MONO_ULTRA_SHORT = {
@@ -545,7 +546,8 @@ function scheduleRobotTurnIfNeeded(gameType, state) {
   const isRobotTurn =
     (gameType === "snakes_ladders" && state.turn === "robot") ||
     (gameType === "monopoly" && state.turn === "robot" && state.phase === "robot_turn") ||
-    (gameType === "life" && state.turn === "robot" && state.phase === "robot_turn");
+    (gameType === "life" && state.turn === "robot" && state.phase === "robot_turn") ||
+    (gameType === "uno" && state.turn === "robot");
 
   if (!isRobotTurn) return;
 
@@ -635,9 +637,15 @@ function renderGameArena(gameType, state) {
   else if (gameType === "jokenpo") renderJokenpo(container, state);
   else if (gameType === "treasure") renderTreasure(container, state);
   else if (gameType === "oracle") renderOracle(container, state);
+  else if (gameType === "uno") renderUno(container, state);
 }
 
 async function playTurnAnimation(gameType, prevState, nextState) {
+  if (gameType === "uno") {
+    const container = document.getElementById("arena-body");
+    if (container) await animateUnoTurn(container, prevState, nextState);
+    return;
+  }
   const evt = nextState && nextState.last_event;
   if (!evt) return;
   const container = document.getElementById("arena-body");
@@ -2059,4 +2067,302 @@ function askOracleInput() {
   const q = (inp && inp.value.trim()) || "O destino sorri para mim hoje?";
   if (inp) inp.value = "";
   sendGameAction("oracle", "ask", { question: q });
+}
+
+
+// ============================================================================
+// 7. UNO • DUELO ROBÓTICO
+// ============================================================================
+const UNO_COLOR_NAMES = {
+  red: "Vermelho",
+  blue: "Azul",
+  green: "Verde",
+  yellow: "Amarelo",
+  wild: "Curinga"
+};
+
+const UNO_COLOR_HEX = {
+  red: "#ef4444",
+  blue: "#3b82f6",
+  green: "#10b981",
+  yellow: "#f59e0b",
+  wild: "#8b5cf6"
+};
+
+function isUnoPlayable(card, topCard, currentColor) {
+  if (!card || !topCard) return false;
+  if (card.color === "wild") return true;
+  if (card.color === currentColor) return true;
+  if (card.type === "number" && topCard.type === "number" && card.value === topCard.value) return true;
+  if (card.type !== "number" && card.type === topCard.type) return true;
+  return false;
+}
+
+function svgUnoCard(card, isPlayable, isSmall = false) {
+  if (!card) return "";
+  const bg = UNO_COLOR_HEX[card.color] || "#64748b";
+  const w = isSmall ? 48 : 66;
+  const h = isSmall ? 70 : 96;
+  const rx = isSmall ? 6 : 8;
+  const label = card.label || "";
+  const centerFill = card.color === "wild" ? "#ffffff" : bg;
+  const wildGradient = card.color === "wild" ? `
+    <defs>
+      <linearGradient id="wildG_${card.id}" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#ef4444" />
+        <stop offset="33%" stop-color="#3b82f6" />
+        <stop offset="66%" stop-color="#10b981" />
+        <stop offset="100%" stop-color="#f59e0b" />
+      </linearGradient>
+    </defs>
+  ` : "";
+  const rectFill = card.color === "wild" ? `url(#wildG_${card.id})` : bg;
+
+  return `
+    <svg viewBox="0 0 70 100" class="uno-card-svg ${isPlayable ? 'playable-svg' : ''}" style="width:${w}px;height:${h}px;border-radius:${rx}px;">
+      ${wildGradient}
+      <rect x="1.5" y="1.5" width="67" height="97" rx="${rx}" fill="${rectFill}" stroke="#ffffff" stroke-width="2.5"/>
+      <ellipse cx="35" cy="50" rx="26" ry="38" fill="#ffffff" transform="rotate(-24 35 50)"/>
+      <text x="35" y="55" font-family="'Impact', 'Arial Black', sans-serif" font-weight="900" font-size="${label.length > 2 ? '22' : '30'}" fill="${centerFill}" text-anchor="middle" dominant-baseline="central">${label}</text>
+      <text x="9" y="18" font-family="Arial, sans-serif" font-weight="900" font-size="12" fill="#ffffff" text-anchor="middle">${label}</text>
+      <text x="61" y="86" font-family="Arial, sans-serif" font-weight="900" font-size="12" fill="#ffffff" text-anchor="middle" transform="rotate(180 61 82)">${label}</text>
+    </svg>
+  `;
+}
+
+function svgUnoBackCard(isSmall = false) {
+  const w = isSmall ? 40 : 66;
+  const h = isSmall ? 58 : 96;
+  const rx = isSmall ? 5 : 8;
+  return `
+    <svg viewBox="0 0 70 100" class="uno-card-back-svg" style="width:${w}px;height:${h}px;border-radius:${rx}px;">
+      <rect x="1.5" y="1.5" width="67" height="97" rx="${rx}" fill="#0f172a" stroke="#ffffff" stroke-width="2.5"/>
+      <ellipse cx="35" cy="50" rx="26" ry="38" fill="#ef4444" transform="rotate(-24 35 50)"/>
+      <text x="35" y="54" font-family="'Impact', 'Arial Black', sans-serif" font-weight="900" font-size="${isSmall ? '16' : '20'}" font-style="italic" fill="#fbbf24" text-anchor="middle" dominant-baseline="central">UNO</text>
+    </svg>
+  `;
+}
+
+window.playUnoCard = function(cardId, cardColor) {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  if (cardColor === "wild") {
+    openUnoColorPicker(cardId);
+  } else {
+    if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+    sendGameAction("uno", "play_card", { card_id: cardId });
+  }
+};
+
+window.openUnoColorPicker = function(cardId) {
+  openModal(`
+    <div style="text-align:center;">
+      <h3 style="margin-bottom:6px;">🌈 Escolha uma Cor</h3>
+      <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:16px;">
+        Selecione a cor que definirá a próxima jogada:
+      </p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+        <button class="btn" style="background:#ef4444;color:#fff;font-weight:bold;font-size:1rem;padding:14px;border-radius:12px;border:none;" onclick="selectUnoColor('${cardId}', 'red')">🔴 Vermelho</button>
+        <button class="btn" style="background:#3b82f6;color:#fff;font-weight:bold;font-size:1rem;padding:14px;border-radius:12px;border:none;" onclick="selectUnoColor('${cardId}', 'blue')">🔵 Azul</button>
+        <button class="btn" style="background:#10b981;color:#fff;font-weight:bold;font-size:1rem;padding:14px;border-radius:12px;border:none;" onclick="selectUnoColor('${cardId}', 'green')">🟢 Verde</button>
+        <button class="btn" style="background:#f59e0b;color:#fff;font-weight:bold;font-size:1rem;padding:14px;border-radius:12px;border:none;" onclick="selectUnoColor('${cardId}', 'yellow')">🟡 Amarelo</button>
+      </div>
+      <button class="btn btn-ghost btn-block" onclick="closeModal()">Cancelar</button>
+    </div>
+  `);
+};
+
+window.selectUnoColor = function(cardId, color) {
+  closeModal();
+  if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+  sendGameAction("uno", "play_card", { card_id: cardId, chosen_color: color });
+};
+
+window.drawUnoCard = function() {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  const st = window.APP_STATE.activeGames["uno"];
+  if (!st || st.status === "finished" || st.turn !== "user") return;
+  if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+  sendGameAction("uno", "draw_card", {});
+};
+
+window.callUno = function() {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  if (typeof GameSFX !== "undefined" && GameSFX.win) GameSFX.win();
+  sendGameAction("uno", "call_uno", {});
+};
+
+window.passUnoTurn = function() {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  sendGameAction("uno", "pass_turn", {});
+};
+
+function renderUno(container, st) {
+  const isFinished = st.status === "finished";
+  const isUserTurn = !isFinished && st.turn === "user";
+  const isRobotTurn = !isFinished && st.turn === "robot";
+  const activeColorHex = UNO_COLOR_HEX[st.current_color] || "#22d3ee";
+  const activeColorName = UNO_COLOR_NAMES[st.current_color] || st.current_color;
+
+  let bannerHtml = "";
+  if (isFinished) {
+    const userWon = st.winner === "user";
+    bannerHtml = `
+      <div class="turn-banner" style="background:${userWon ? 'linear-gradient(135deg,rgba(16,185,129,0.3),rgba(6,78,59,0.5))' : 'linear-gradient(135deg,rgba(239,68,68,0.3),rgba(127,29,29,0.5))'};border-color:${userWon ? 'var(--green)' : 'var(--red)'};margin-bottom:10px;">
+        <div style="font-size:1.1rem;font-weight:900;">${userWon ? "🎉 VOCÊ VENCEU O DUELO DE UNO!" : "🤖 O ROBÔ VENCEU O JOGO!"}</div>
+        <div style="font-size:0.8rem;color:#cbd5e1;margin-top:2px;">${userWon ? "Parabéns! Você zerou suas cartas primeiro! +50 Botcoins" : "O robô zerou a mão primeiro! Tente outra vez."}</div>
+        <button class="btn btn-cyan btn-sm" style="margin-top:8px;" onclick="restartCurrentGame()">Jogar Novamente 🔄</button>
+      </div>
+    `;
+  } else if (window.IS_ROBOT_SPEAKING) {
+    bannerHtml = `
+      <div class="turn-banner" style="background:rgba(234,179,8,0.15);border-color:#eab308;color:#fef08a;margin-bottom:10px;">
+        🗣️ Robô falando... aguarde sua vez
+      </div>
+    `;
+  } else if (isUserTurn) {
+    bannerHtml = `
+      <div class="turn-banner" style="background:rgba(34,211,238,0.15);border-color:var(--cyan);color:var(--cyan);margin-bottom:10px;">
+        ⭐ SUA VEZ — Jogue uma carta válida ou compre do monte
+      </div>
+    `;
+  } else {
+    bannerHtml = `
+      <div class="turn-banner" style="background:rgba(239,68,68,0.15);border-color:var(--red);color:#fca5a5;margin-bottom:10px;cursor:pointer;" onclick="triggerRobotTurnNow('uno')">
+        🤖 VEZ DO ROBÔ... (toque aqui se ele demorar)
+      </div>
+    `;
+  }
+
+  // Robot hand visual representation
+  const robotCount = st.robot_hand_count || 0;
+  const robotCardsShown = Math.min(robotCount, 8);
+  let robotCardsHtml = "";
+  for (let i = 0; i < robotCardsShown; i++) {
+    robotCardsHtml += `<div class="uno-robot-card" style="margin-left:${i === 0 ? 0 : -22}px;">${svgUnoBackCard(true)}</div>`;
+  }
+
+  // User hand cards
+  const userHand = st.user_hand || [];
+  let userCardsHtml = "";
+  let playableCount = 0;
+  userHand.forEach((card) => {
+    const playable = isUnoPlayable(card, st.top_card, st.current_color);
+    if (playable) playableCount++;
+    const canClick = playable && isUserTurn && !window.IS_ROBOT_SPEAKING;
+    userCardsHtml += `
+      <div class="uno-hand-item ${playable ? 'is-playable' : 'is-unplayable'}"
+           ${canClick ? `onclick="playUnoCard('${card.id}', '${card.color}')"` : ''}
+           style="${canClick ? 'cursor:pointer;' : 'opacity:0.6;filter:grayscale(0.3);'}">
+        ${svgUnoCard(card, playable, false)}
+      </div>
+    `;
+  });
+
+  // Uno shout button state
+  let unoBtnHtml = "";
+  if (userHand.length <= 2 && !isFinished) {
+    if (st.user_uno_called) {
+      unoBtnHtml = `<button class="btn btn-uno-called" disabled>✅ UNO GRITADO!</button>`;
+    } else {
+      unoBtnHtml = `<button class="btn btn-uno-pulse" onclick="callUno()">🔔 GRITAR UNO!</button>`;
+    }
+  }
+
+  // Recent logs
+  const logEntries = (st.log || []).slice(0, 3).map(l => `<div class="uno-log-line">${l}</div>`).join("");
+
+  container.innerHTML = `
+    <div class="uno-arena-wrapper">
+      ${bannerHtml}
+
+      <!-- Top: Robô Companion -->
+      <div class="uno-robot-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:0.84rem;">
+            <span>🤖 Robô</span>
+            <span class="badge" style="background:rgba(2,6,23,0.6);border:1px solid #334155;color:#94a3b8;font-size:0.72rem;">${robotCount} cartas</span>
+          </div>
+          ${st.robot_uno_called && robotCount === 1 ? '<span class="badge-uno-called" style="animation:pulse 1s infinite;">🔥 GRITOU UNO!</span>' : ''}
+        </div>
+        <div class="uno-robot-cards-container">
+          ${robotCardsHtml}
+        </div>
+      </div>
+
+      <!-- Center Table: Monte, Cor Ativa, Descarte -->
+      <div class="uno-table-center">
+        <!-- Monte de Compras -->
+        <div class="uno-pile-box uno-draw-pile ${isUserTurn && !window.IS_ROBOT_SPEAKING ? 'pile-clickable' : ''}"
+             onclick="${isUserTurn && !window.IS_ROBOT_SPEAKING ? 'drawUnoCard()' : ''}">
+          <div class="uno-pile-stack">
+            <div class="uno-stack-under under-2"></div>
+            <div class="uno-stack-under under-1"></div>
+            <div class="uno-stack-top">${svgUnoBackCard(false)}</div>
+          </div>
+          <div class="uno-pile-label">
+            <strong>Monte</strong> (${st.deck_count || 0})
+            ${isUserTurn && !window.IS_ROBOT_SPEAKING ? '<span class="uno-draw-hint">Puxar 🎴</span>' : ''}
+          </div>
+        </div>
+
+        <!-- Cor Ativa e Ações Rápidas -->
+        <div class="uno-center-status">
+          <div class="uno-active-color-badge" style="border-color:${activeColorHex};box-shadow:0 0 16px ${activeColorHex}55;">
+            <div class="uno-color-dot" style="background:${activeColorHex};box-shadow:0 0 8px ${activeColorHex};"></div>
+            <span style="color:#f8fafc;font-weight:800;font-size:0.76rem;">${activeColorName.toUpperCase()}</span>
+          </div>
+          ${unoBtnHtml}
+        </div>
+
+        <!-- Monte de Descarte -->
+        <div class="uno-pile-box uno-discard-pile" style="filter:drop-shadow(0 0 12px ${activeColorHex}66);">
+          <div class="uno-top-card-wrapper">
+            ${svgUnoCard(st.top_card, false, false)}
+          </div>
+          <div class="uno-pile-label">
+            <strong>Mesa</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom: Mão do Usuário -->
+      <div class="uno-user-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div style="font-weight:700;font-size:0.84rem;color:#f8fafc;">
+            🃏 Sua Mão <span style="color:var(--text-muted);font-size:0.75rem;">(${userHand.length} cartas)</span>
+          </div>
+          ${isUserTurn && playableCount === 0 && !window.IS_ROBOT_SPEAKING ? '<button class="btn btn-ghost btn-sm" style="font-size:0.72rem;padding:3px 8px;" onclick="passUnoTurn()">Passar ⏭️</button>' : ''}
+        </div>
+        <div class="uno-hand-container">
+          ${userCardsHtml}
+        </div>
+      </div>
+
+      <!-- Log de Jogadas -->
+      <div class="uno-log-box">
+        ${logEntries}
+      </div>
+    </div>
+  `;
+}
+
+async function animateUnoTurn(container, prevState, nextState) {
+  if (!nextState) return;
+  IS_ANIMATING = true;
+  try {
+    const act = nextState.last_action;
+    if (act && act.action === "play") {
+      if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+      const discard = container.querySelector(".uno-discard-pile");
+      if (discard) {
+        discard.classList.add("uno-card-bounce");
+        setTimeout(() => discard.classList.remove("uno-card-bounce"), 500);
+      }
+    } else if (act && act.action === "draw") {
+      if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+    }
+    await new Promise(r => setTimeout(r, 450));
+  } finally {
+    IS_ANIMATING = false;
+  }
 }

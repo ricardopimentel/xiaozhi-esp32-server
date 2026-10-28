@@ -9,7 +9,7 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=10">
+  <link rel="stylesheet" href="/app/static/style.css?v=11">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
   <script>
     window.deferredInstallPrompt = null;
@@ -233,6 +233,14 @@
             </div>
           </div>
 
+          <div class="game-hub-card" onclick="openGame('uno')">
+            <div class="game-hub-icon" style="background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.45);">🃏</div>
+            <div class="game-hub-info">
+              <h3>UNO • Duelo Robótico</h3>
+              <p>O clássico duelo de cartas! Cores, números, Bloqueio, Inverter, +2 e +4 Curinga. Grite UNO antes que o robô te pegue no pulo!</p>
+            </div>
+          </div>
+
           <div class="game-hub-card" onclick="openGame('life')">
             <div class="game-hub-icon" style="background:rgba(236,72,153,0.16);border-color:rgba(236,72,153,0.4);">🎡</div>
             <div class="game-hub-info">
@@ -420,7 +428,7 @@
     </div>
   </div>
 
-  <script src="/app/static/app.js?v=10"></script>
-  <script src="/app/static/games.js?v=10"></script>
+  <script src="/app/static/app.js?v=11"></script>
+  <script src="/app/static/games.js?v=11"></script>
 </body>
 </html>
