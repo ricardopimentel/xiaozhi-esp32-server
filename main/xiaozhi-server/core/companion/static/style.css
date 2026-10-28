@@ -2362,3 +2362,19 @@ html, body {
 .uno-log-line {
   line-height: 1.35;
 }
+
+.pile-forced-draw {
+  border-radius: 12px;
+  animation: unoMontePulse 0.9s infinite alternate !important;
+}
+
+@keyframes unoMontePulse {
+  from {
+    filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.7)) drop-shadow(0 0 20px rgba(239, 68, 68, 0.4));
+    transform: scale(1);
+  }
+  to {
+    filter: drop-shadow(0 0 22px rgba(239, 68, 68, 1)) drop-shadow(0 0 35px rgba(239, 68, 68, 0.85));
+    transform: scale(1.09);
+  }
+}
