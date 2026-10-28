@@ -1,0 +1,1994 @@
+// ============================================================================
+// XIAOZHI COMPANION APP - MOTOR GRÁFICO & ANIMAÇÕES DOS 6 JOGOS MOBILE (v3)
+// ============================================================================
+
+let CURRENT_GAME = null;
+let ROBOT_TURN_TIMER = null;
+let BUSY_ACTION = false;
+let IS_ANIMATING = false;
+window.IS_ROBOT_SPEAKING = false;
+let ROBOT_SPEAKING_TIMER = null;
+
+function setRobotSpeaking(speaking, durationMs) {
+  clearTimeout(ROBOT_SPEAKING_TIMER);
+  window.IS_ROBOT_SPEAKING = Boolean(speaking);
+  if (speaking) {
+    ROBOT_SPEAKING_TIMER = setTimeout(() => {
+      window.IS_ROBOT_SPEAKING = false;
+      if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+        renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+        scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+      }
+    }, durationMs || 3000);
+  }
+}
+
+window.onRobotSpeakingChanged = (speaking) => {
+  setRobotSpeaking(speaking);
+  if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+    renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+    if (!speaking) {
+      scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+    }
+  }
+};
+
+function onGameItemClicked(gameType) {
+  if (window.IS_ROBOT_SPEAKING) {
+    showToast("🗣️ Aguarde o robô terminar de falar...");
+    return;
+  }
+  const st = window.APP_STATE.activeGames[gameType];
+  if (!st || st.status === "finished") return;
+  if (st.turn === "robot") {
+    showToast("🤖 É a vez do robô jogar agora!");
+    return;
+  }
+  if (IS_ANIMATING || BUSY_ACTION) {
+    showToast("✨ Movendo pelo tabuleiro...");
+    return;
+  }
+}
+let LAST_ANIMATED_SEQ = {};
+let WHEEL_ROTATION_DEG = 0;
+let GAME_SOUND_ENABLED = true;
+let _audioCtx = null;
+
+const GAME_TITLES = {
+  monopoly: "🎩 Banco Imobiliário • TO",
+  life: "🎡 Jogo da Vida",
+  snakes_ladders: "🪜 Escadas e Escorregadores",
+  jokenpo: "✌️ Jokenpô Ao Vivo",
+  treasure: "💎 Caça ao Tesouro",
+  oracle: "🔮 Oráculo de Silício",
+};
+
+const MONO_ULTRA_SHORT = {
+  0: "INÍCIO",
+  1: "Paraíso",
+  2: "B. Sayão",
+  3: "Sorte",
+  4: "Imposto",
+  5: "Cadeia",
+  6: "Estrondo",
+  7: "Porto Nac.",
+  8: "Solar TO",
+  9: "Graciosa",
+  10: "Cofre",
+  11: "Av. JK",
+  12: "Girassóis",
+  13: "Sorte",
+  14: "Jalapão",
+  15: "Polícia!",
+  16: "Fervedouro",
+  17: "Paulista",
+  18: "Taxa Luxo",
+  19: "Ipanema",
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const escapeHtml = (s) =>
+  String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+
+// ============================================================================
+// SINTETIZADOR DE EFEITOS SONOROS LEVES (WEB AUDIO API)
+// ============================================================================
+function getAudioCtx() {
+  if (!GAME_SOUND_ENABLED) return null;
+  try {
+    if (!_audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) _audioCtx = new Ctx();
+    }
+    if (_audioCtx && _audioCtx.state === "suspended") {
+      _audioCtx.resume().catch(() => {});
+    }
+    return _audioCtx;
+  } catch (_) {
+    return null;
+  }
+}
+
+function playTone(freq, dur = 0.08, type = "sine", vol = 0.12, slideTo = null) {
+  const ctx = getAudioCtx();
+  if (!ctx) return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+    if (slideTo) {
+      osc.frequency.exponentialRampToValueAtTime(slideTo, ctx.currentTime + dur);
+    }
+    gain.gain.setValueAtTime(vol, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur);
+  } catch (_) {}
+}
+
+const GameSFX = {
+  step(isRobot = false) {
+    haptic(10);
+    playTone(isRobot ? 310 : 420, 0.075, "triangle", 0.13, isRobot ? 430 : 590);
+  },
+  diceTick() {
+    playTone(620 + Math.random() * 260, 0.035, "square", 0.05);
+  },
+  wheelTick() {
+    haptic(6);
+    playTone(920, 0.028, "triangle", 0.09, 480);
+  },
+  coin(positive = true) {
+    haptic(positive ? [20, 30, 20] : 40);
+    if (positive) {
+      playTone(880, 0.09, "sine", 0.14);
+      setTimeout(() => playTone(1318, 0.18, "sine", 0.15), 75);
+    } else {
+      playTone(330, 0.12, "sawtooth", 0.09, 195);
+    }
+  },
+  ladder() {
+    haptic([15, 25, 20, 25, 30]);
+    [440, 554, 659, 880].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.11, "triangle", 0.13), i * 95)
+    );
+  },
+  slide() {
+    haptic(45);
+    playTone(740, 0.55, "sine", 0.14, 190);
+  },
+  siren() {
+    haptic([40, 40, 60]);
+    playTone(680, 0.22, "sawtooth", 0.08, 460);
+    setTimeout(() => playTone(680, 0.22, "sawtooth", 0.08, 460), 230);
+  },
+  boom() {
+    haptic([60, 30, 80]);
+    playTone(150, 0.32, "sawtooth", 0.18, 48);
+  },
+  magic() {
+    [523, 659, 784, 1046].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.18, "sine", 0.1), i * 110)
+    );
+  },
+};
+
+function toggleGameSound() {
+  GAME_SOUND_ENABLED = !GAME_SOUND_ENABLED;
+  const btn = document.getElementById("btn-arena-sfx");
+  if (btn) btn.textContent = GAME_SOUND_ENABLED ? "🔊" : "🔇";
+  if (GAME_SOUND_ENABLED) GameSFX.coin(true);
+}
+
+// ============================================================================
+// ARTES VETORIAIS (SVG CUSTOMIZADO PARA PEÕES, CARROS, DADOS, CASAS E MÃOS)
+// ============================================================================
+function svgPawn(who, jailed = false) {
+  if (who === "user") {
+    return `
+      <div class="pawn-inner">
+        <svg viewBox="0 0 44 50" width="34" height="38">
+          <ellipse cx="22" cy="45" rx="13" ry="4" fill="rgba(0,0,0,0.45)"/>
+          <path d="M10 42 C10 31, 34 31, 34 42 Z" fill="#06b6d4" stroke="#fff" stroke-width="2"/>
+          <circle cx="22" cy="20" r="10.5" fill="#22d3ee" stroke="#fff" stroke-width="2"/>
+          <path d="M12 14 L32 14 L29 5 L15 5 Z" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="18.5" cy="20" r="1.7" fill="#0f172a"/>
+          <circle cx="25.5" cy="20" r="1.7" fill="#0f172a"/>
+          <path d="M18.5 24 Q22 27 25.5 24" stroke="#0f172a" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+          ${jailed ? `<path d="M8 6 V44 M17 6 V44 M27 6 V44 M36 6 V44" stroke="#94a3b8" stroke-width="2.3"/>` : ""}
+        </svg>
+      </div>`;
+  }
+  return `
+    <div class="pawn-inner">
+      <svg viewBox="0 0 44 50" width="34" height="38">
+        <ellipse cx="22" cy="45" rx="13" ry="4" fill="rgba(0,0,0,0.45)"/>
+        <line x1="22" y1="3" x2="22" y2="10" stroke="#e879f9" stroke-width="2.2"/>
+        <circle cx="22" cy="3.5" r="3" fill="#22d3ee"/>
+        <rect x="9" y="10" width="26" height="22" rx="7" fill="#9333ea" stroke="#f3e8ff" stroke-width="2"/>
+        <rect x="13" y="14" width="18" height="11" rx="4" fill="#090d16"/>
+        <rect x="15.5" y="16.5" width="4.2" height="5.5" rx="1.5" fill="#22d3ee"/>
+        <rect x="24.3" y="16.5" width="4.2" height="5.5" rx="1.5" fill="#22d3ee"/>
+        <path d="M13 43 L16 32 L28 32 L31 43 Z" fill="#7e22ce" stroke="#f3e8ff" stroke-width="1.8"/>
+        ${jailed ? `<path d="M8 6 V44 M17 6 V44 M27 6 V44 M36 6 V44" stroke="#cbd5e1" stroke-width="2.3"/>` : ""}
+      </svg>
+    </div>`;
+}
+
+function svgLifeCar(who, info = {}, flipLeft = false) {
+  const scaleStr = flipLeft ? "transform:scaleX(-1);" : "";
+  if (who === "user") {
+    return `
+      <svg viewBox="0 0 64 44" width="42" height="30" style="${scaleStr}">
+        <ellipse cx="32" cy="39" rx="25" ry="4" fill="rgba(0,0,0,0.45)"/>
+        <!-- Passageiros na conversível -->
+        <circle cx="28" cy="15" r="5.5" fill="#fde047" stroke="#0f172a" stroke-width="1.4"/>
+        ${info.married ? `<circle cx="18" cy="16" r="5" fill="#f472b6" stroke="#fff" stroke-width="1.2"/>` : ""}
+        ${info.pet ? `<circle cx="10" cy="18" r="4" fill="#fb923c" stroke="#fff" stroke-width="1"/>` : ""}
+        <!-- Carroceria Ciano -->
+        <path d="M6 28 L10 19 L37 19 L44 12 L48 19 L58 21 L59 31 L6 31 Z" fill="#06b6d4" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M37 19 L43 11 L46 19 Z" fill="#bae6fd" opacity="0.85"/>
+        <circle cx="18" cy="33" r="6" fill="#0f172a" stroke="#e2e8f0" stroke-width="2"/>
+        <circle cx="46" cy="33" r="6" fill="#0f172a" stroke="#e2e8f0" stroke-width="2"/>
+        <circle cx="57" cy="25" r="2.2" fill="#fef08a"/>
+      </svg>`;
+  }
+  return `
+    <svg viewBox="0 0 64 44" width="42" height="30" style="${scaleStr}">
+      <ellipse cx="32" cy="39" rx="24" ry="4" fill="rgba(168,85,247,0.45)"/>
+      <!-- Mini Robô Piloto -->
+      <rect x="21" y="8" width="16" height="12" rx="4" fill="#a855f7" stroke="#fff" stroke-width="1.4"/>
+      <circle cx="26" cy="14" r="2" fill="#22d3ee"/>
+      <circle cx="32" cy="14" r="2" fill="#22d3ee"/>
+      ${info.married ? `<circle cx="14" cy="15" r="4.5" fill="#ec4899" stroke="#fff" stroke-width="1.2"/>` : ""}
+      <!-- Hover-Car Roxo -->
+      <path d="M7 29 Q10 19 22 19 L45 19 Q57 20 59 29 Z" fill="#7e22ce" stroke="#f3e8ff" stroke-width="2"/>
+      <rect x="12" y="31" width="40" height="5" rx="2.5" fill="#22d3ee"/>
+    </svg>`;
+}
+
+function svgDie3D(val, isRobot = false, isRolling = false) {
+  const pipsMap = {
+    1: [[21, 21]],
+    2: [[12, 12], [30, 30]],
+    3: [[11, 11], [21, 21], [31, 31]],
+    4: [[12, 12], [30, 12], [12, 30], [30, 30]],
+    5: [[11, 11], [31, 11], [21, 21], [11, 31], [31, 31]],
+    6: [[12, 10], [30, 10], [12, 21], [30, 21], [12, 32], [30, 32]],
+  };
+  const pts = pipsMap[val] || pipsMap[6];
+  const pipColor = isRobot ? "#581c87" : "#0f172a";
+  return `
+    <div class="die-3d ${isRobot ? "robot-die" : ""} ${isRolling ? "rolling" : ""}">
+      <svg viewBox="0 0 42 42" width="38" height="38">
+        ${pts.map(([cx, cy]) => `<circle cx="${cx}" cy="${cy}" r="3.7" fill="${pipColor}"/>`).join("")}
+      </svg>
+    </div>`;
+}
+
+function svgPropertyBuildings(level) {
+  if (!level || level <= 0) return "";
+  if (level >= 4) {
+    return `<svg viewBox="0 0 22 12" width="18" height="10"><path d="M2 11 V5 L11 1 L20 5 V11 Z" fill="#fbbf24" stroke="#78350f" stroke-width="1.2"/><rect x="8" y="6" width="6" height="5" fill="#dc2626"/></svg>`;
+  }
+  return Array.from({ length: level })
+    .map(
+      () =>
+        `<svg viewBox="0 0 12 11" width="9" height="8"><path d="M1 10 V5 L6 1 L11 5 V10 Z" fill="#4ade80" stroke="#064e3b" stroke-width="1.1"/></svg>`
+    )
+    .join("");
+}
+
+function svgLifeHouseArt(id) {
+  if (id === "mansion") {
+    return `<svg viewBox="0 0 80 52" width="66" height="44"><rect x="8" y="22" width="64" height="26" rx="3" fill="#fde68a" stroke="#f59e0b" stroke-width="2"/><polygon points="6,22 40,4 74,22" fill="#a855f7"/><rect x="33" y="31" width="14" height="17" rx="2" fill="#78350f"/><circle cx="40" cy="15" r="4" fill="#fef08a"/></svg>`;
+  }
+  if (id === "solar") {
+    return `<svg viewBox="0 0 80 52" width="66" height="44"><rect x="12" y="24" width="46" height="22" rx="2" fill="#e0f2fe" stroke="#38bdf8" stroke-width="2"/><polygon points="8,24 35,8 62,24" fill="#0284c7"/><ellipse cx="62" cy="43" rx="14" ry="5" fill="#22d3ee"/><circle cx="66" cy="12" r="6" fill="#facc15"/></svg>`;
+  }
+  return `<svg viewBox="0 0 80 52" width="66" height="44"><rect x="22" y="10" width="36" height="38" rx="4" fill="#334155" stroke="#22d3ee" stroke-width="2"/><rect x="28" y="16" width="9" height="8" fill="#67e8f9"/><rect x="43" y="16" width="9" height="8" fill="#67e8f9"/><rect x="28" y="28" width="9" height="8" fill="#fde047"/><rect x="43" y="28" width="9" height="8" fill="#67e8f9"/></svg>`;
+}
+
+function svgLifeWheelRotor() {
+  const colors = [
+    "#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4",
+    "#3b82f6", "#8b5cf6", "#ec4899", "#14b8a6", "#f59e0b",
+  ];
+  const cx = 100, cy = 100, r = 92;
+  let slices = "";
+  let pegs = "";
+  for (let i = 0; i < 10; i++) {
+    const a1 = ((i * 36 - 18) * Math.PI) / 180;
+    const a2 = (((i + 1) * 36 - 18) * Math.PI) / 180;
+    const x1 = cx + r * Math.sin(a1);
+    const y1 = cy - r * Math.cos(a1);
+    const x2 = cx + r * Math.sin(a2);
+    const y2 = cy - r * Math.cos(a2);
+    const midDeg = i * 36;
+    const midRad = (midDeg * Math.PI) / 180;
+    const tx = cx + 64 * Math.sin(midRad);
+    const ty = cy - 64 * Math.cos(midRad);
+
+    slices += `<path d="M${cx},${cy} L${x1.toFixed(1)},${y1.toFixed(1)} A${r},${r} 0 0,1 ${x2.toFixed(1)},${y2.toFixed(1)} Z" fill="${colors[i]}" stroke="rgba(255,255,255,0.45)" stroke-width="1.2"/>`;
+    slices += `<text x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" fill="#ffffff" font-size="16" font-weight="900" text-anchor="middle" dominant-baseline="central" stroke="#0f172a" stroke-width="3" paint-order="stroke" transform="rotate(${midDeg}, ${tx.toFixed(1)}, ${ty.toFixed(1)})">${i + 1}</text>`;
+    pegs += `<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="3.4" fill="#f8fafc" stroke="#0f172a" stroke-width="1.3"/>`;
+  }
+  return `
+    <svg viewBox="0 0 200 200" width="150" height="150">
+      <circle cx="100" cy="100" r="97" fill="#fbbf24" stroke="#78350f" stroke-width="3"/>
+      ${slices}
+      ${pegs}
+    </svg>`;
+}
+
+function svgJokenpoHand(choice, who) {
+  const main = who === "user" ? "#22d3ee" : "#c084fc";
+  const dark = who === "user" ? "#083344" : "#3b0764";
+  const flip = who === "robot" ? "transform:scaleX(-1);" : "";
+  if (choice === "paper") {
+    return `<svg viewBox="0 0 90 90" width="84" height="84" style="${flip}">
+      <rect x="18" y="34" width="38" height="36" rx="12" fill="${main}" stroke="#fff" stroke-width="2.5"/>
+      <rect x="22" y="10" width="8" height="28" rx="4" fill="${main}" stroke="#fff" stroke-width="2"/>
+      <rect x="33" y="7" width="8" height="31" rx="4" fill="${main}" stroke="#fff" stroke-width="2"/>
+      <rect x="44" y="10" width="8" height="28" rx="4" fill="${main}" stroke="#fff" stroke-width="2"/>
+      <rect x="54" y="18" width="8" height="24" rx="4" fill="${main}" stroke="#fff" stroke-width="2"/>
+      <rect x="52" y="42" width="18" height="9" rx="4.5" fill="${main}" stroke="#fff" stroke-width="2"/>
+      <circle cx="37" cy="52" r="7" fill="${dark}"/>
+    </svg>`;
+  }
+  if (choice === "scissors") {
+    return `<svg viewBox="0 0 90 90" width="84" height="84" style="${flip}">
+      <rect x="20" y="38" width="38" height="34" rx="12" fill="${main}" stroke="#fff" stroke-width="2.5"/>
+      <rect x="26" y="8" width="10" height="35" rx="5" transform="rotate(-12 31 25)" fill="${main}" stroke="#fff" stroke-width="2.2"/>
+      <rect x="42" y="8" width="10" height="35" rx="5" transform="rotate(12 47 25)" fill="${main}" stroke="#fff" stroke-width="2.2"/>
+      <circle cx="39" cy="55" r="7" fill="${dark}"/>
+    </svg>`;
+  }
+  // Rock (punho fechado padrão)
+  return `<svg viewBox="0 0 90 90" width="84" height="84" style="${flip}">
+    <rect x="18" y="24" width="52" height="44" rx="16" fill="${main}" stroke="#fff" stroke-width="2.8"/>
+    <path d="M28 24 V42 M41 24 V42 M54 24 V42" stroke="${dark}" stroke-width="3" stroke-linecap="round"/>
+    <rect x="24" y="44" width="28" height="11" rx="5.5" fill="${main}" stroke="#fff" stroke-width="2"/>
+  </svg>`;
+}
+
+// ============================================================================
+// GERENCIAMENTO DE ARENA E PROTEÇÃO ANTI-CONFLITO WEBSOCKET
+// ============================================================================
+async function openGame(gameType) {
+  haptic(25);
+  CURRENT_GAME = gameType;
+  document.getElementById("games-hub-view").style.display = "none";
+  document.getElementById("game-arena-view").style.display = "block";
+  document.getElementById("arena-title").textContent = GAME_TITLES[gameType] || "Jogo";
+
+  const existing = window.APP_STATE.activeGames[gameType];
+  if (existing && existing.status !== "finished") {
+    LAST_ANIMATED_SEQ[gameType] = existing.action_seq || 0;
+    renderGameArena(gameType, existing);
+    scheduleRobotTurnIfNeeded(gameType, existing);
+  } else {
+    await startFreshGame(gameType);
+  }
+}
+
+function closeGameArena() {
+  if (ROBOT_TURN_TIMER) {
+    clearTimeout(ROBOT_TURN_TIMER);
+    ROBOT_TURN_TIMER = null;
+  }
+  CURRENT_GAME = null;
+  document.getElementById("game-arena-view").style.display = "none";
+  document.getElementById("games-hub-view").style.display = "block";
+}
+
+async function restartCurrentGame() {
+  if (!CURRENT_GAME || BUSY_ACTION) return;
+  await startFreshGame(CURRENT_GAME);
+}
+
+async function startFreshGame(gameType) {
+  if (ROBOT_TURN_TIMER) {
+    clearTimeout(ROBOT_TURN_TIMER);
+    ROBOT_TURN_TIMER = null;
+  }
+  const body = document.getElementById("arena-body");
+  body.innerHTML = `<div class="card" style="text-align:center;padding:28px;">🎲 Preparando tabuleiro ilustrado com o robô...</div>`;
+  const res = await apiPost("/api/app/game/start", { game_type: gameType });
+  if (res.success && res.game) {
+    window.APP_STATE.activeGames[gameType] = res.game;
+    LAST_ANIMATED_SEQ[gameType] = res.game.action_seq || 0;
+    if (res.speech) {
+      setRobotSpeaking(true, Math.max(2400, res.speech.length * 85));
+    }
+    renderGameArena(gameType, res.game);
+  }
+}
+
+async function sendGameAction(gameType, action, payload = {}) {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  if (window.IS_ROBOT_SPEAKING && action !== "robot_turn") {
+    showToast("🗣️ Aguarde o robô terminar de falar...");
+    return;
+  }
+  BUSY_ACTION = true;
+  IS_ANIMATING = true;
+  if (ROBOT_TURN_TIMER) {
+    clearTimeout(ROBOT_TURN_TIMER);
+    ROBOT_TURN_TIMER = null;
+  }
+  haptic(25);
+
+  const prevState = window.APP_STATE.activeGames[gameType]
+    ? JSON.parse(JSON.stringify(window.APP_STATE.activeGames[gameType]))
+    : null;
+
+  try {
+    const res = await apiPost("/api/app/game/action", {
+      game_type: gameType,
+      action,
+      payload,
+    });
+    if (res.success && res.game) {
+      window.APP_STATE.activeGames[gameType] = res.game;
+      if (res.speech) {
+        setRobotSpeaking(true, Math.max(2600, res.speech.length * 85));
+      }
+      const newSeq = res.game.action_seq || 0;
+      if (CURRENT_GAME === gameType && newSeq > (LAST_ANIMATED_SEQ[gameType] || 0)) {
+        LAST_ANIMATED_SEQ[gameType] = newSeq;
+        await playTurnAnimation(gameType, prevState, res.game);
+      }
+      if (CURRENT_GAME === gameType) {
+        renderGameArena(gameType, res.game);
+        if (!window.IS_ROBOT_SPEAKING) {
+          scheduleRobotTurnIfNeeded(gameType, res.game);
+        }
+      }
+    }
+    return res;
+  } finally {
+    IS_ANIMATING = false;
+    BUSY_ACTION = false;
+  }
+}
+
+window.onServerGameUpdate = async (gameType, gameState) => {
+  if (CURRENT_GAME !== gameType || IS_ANIMATING || BUSY_ACTION) return;
+  const newSeq = (gameState && gameState.action_seq) || 0;
+  if (newSeq > (LAST_ANIMATED_SEQ[gameType] || 0)) {
+    IS_ANIMATING = true;
+    try {
+      LAST_ANIMATED_SEQ[gameType] = newSeq;
+      await playTurnAnimation(gameType, null, gameState);
+    } finally {
+      IS_ANIMATING = false;
+    }
+  }
+  renderGameArena(gameType, gameState);
+};
+
+window.onPhoneShake = () => {
+  if (window.APP_STATE.currentTab !== "games" || !CURRENT_GAME || BUSY_ACTION || IS_ANIMATING) return;
+  const g = window.APP_STATE.activeGames[CURRENT_GAME];
+  if (!g || g.status === "finished") return;
+
+  if (CURRENT_GAME === "snakes_ladders" && g.turn === "user") {
+    showToast("📱 Celular agitado! Rolando dado...");
+    sendGameAction("snakes_ladders", "roll");
+  } else if (CURRENT_GAME === "monopoly" && g.turn === "user" && g.phase === "await_roll") {
+    showToast("📱 Celular agitado! Rolando os 2 dados...");
+    sendGameAction("monopoly", "roll");
+  } else if (CURRENT_GAME === "life" && g.turn === "user" && g.phase === "spin") {
+    showToast("📱 Celular agitado! Girando a roleta...");
+    sendGameAction("life", "spin");
+  }
+};
+
+function scheduleRobotTurnIfNeeded(gameType, state) {
+  if (ROBOT_TURN_TIMER) {
+    clearTimeout(ROBOT_TURN_TIMER);
+    ROBOT_TURN_TIMER = null;
+  }
+  if (!state || state.status === "finished") return;
+
+  const isRobotTurn =
+    (gameType === "snakes_ladders" && state.turn === "robot") ||
+    (gameType === "monopoly" && state.turn === "robot" && state.phase === "robot_turn") ||
+    (gameType === "life" && state.turn === "robot" && state.phase === "robot_turn");
+
+  if (!isRobotTurn) return;
+
+  // Se o robô estiver falando ou animando, não dispara ainda. Aguardará o término da fala.
+  if (window.IS_ROBOT_SPEAKING || IS_ANIMATING || BUSY_ACTION) {
+    return;
+  }
+
+  ROBOT_TURN_TIMER = setTimeout(() => {
+    if (CURRENT_GAME === gameType && !BUSY_ACTION && !IS_ANIMATING && !window.IS_ROBOT_SPEAKING) {
+      sendGameAction(gameType, "robot_turn", {});
+    }
+  }, 600);
+}
+
+// ============================================================================
+// UTILITÁRIOS DE COORDENADAS E EFEITOS FLUTUANTES NO TABULEIRO
+// ============================================================================
+function getCellCenter(stageEl, cellEl) {
+  if (!stageEl || !cellEl) return { x: 0, y: 0 };
+  const sr = stageEl.getBoundingClientRect();
+  const cr = cellEl.getBoundingClientRect();
+  return {
+    x: cr.left - sr.left + cr.width / 2,
+    y: cr.top - sr.top + cr.height / 2,
+  };
+}
+
+function spawnBoardPop(stageEl, cellEl, text, cls = "gold") {
+  if (!stageEl || !cellEl || !text) return;
+  const pt = getCellCenter(stageEl, cellEl);
+  const pop = document.createElement("div");
+  pop.className = `board-float-pop ${cls}`;
+  pop.textContent = text;
+  pop.style.left = `${pt.x}px`;
+  pop.style.top = `${pt.y}px`;
+  stageEl.appendChild(pop);
+  setTimeout(() => pop.remove(), 1300);
+}
+
+function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId) {
+  const stage = document.getElementById(stageId);
+  const uEl = document.getElementById(uId);
+  const rEl = document.getElementById(rId);
+  if (!stage) return;
+
+  const same = uPos === rPos;
+  const uCell = stage.querySelector(`[${cellAttr}="${uPos}"]`);
+  const rCell = stage.querySelector(`[${cellAttr}="${rPos}"]`);
+
+  if (uEl && uCell) {
+    const p = getCellCenter(stage, uCell);
+    uEl.style.left = `${p.x + (same ? -8 : 0)}px`;
+    uEl.style.top = `${p.y + (same ? -3 : 0)}px`;
+  }
+  if (rEl && rCell) {
+    const p = getCellCenter(stage, rCell);
+    rEl.style.left = `${p.x + (same ? 8 : 0)}px`;
+    rEl.style.top = `${p.y + (same ? 4 : 0)}px`;
+  }
+}
+
+window.addEventListener("resize", () => {
+  if (!CURRENT_GAME || IS_ANIMATING) return;
+  const st = window.APP_STATE.activeGames[CURRENT_GAME];
+  if (st) renderGameArena(CURRENT_GAME, st);
+});
+
+// ============================================================================
+// ROTEADOR DE RENDERIZAÇÃO E COREOGRAFIA DE TURNO
+// ============================================================================
+function renderGameArena(gameType, state) {
+  const container = document.getElementById("arena-body");
+  if (!container || !state) return;
+
+  if (gameType === "snakes_ladders") renderSnakesLadders(container, state);
+  else if (gameType === "monopoly") renderMonopoly(container, state);
+  else if (gameType === "life") renderLife(container, state);
+  else if (gameType === "jokenpo") renderJokenpo(container, state);
+  else if (gameType === "treasure") renderTreasure(container, state);
+  else if (gameType === "oracle") renderOracle(container, state);
+}
+
+async function playTurnAnimation(gameType, prevState, nextState) {
+  const evt = nextState && nextState.last_event;
+  if (!evt) return;
+  const container = document.getElementById("arena-body");
+  if (!container) return;
+
+  if (gameType === "snakes_ladders") {
+    await animateSnakesLaddersTurn(container, prevState, nextState, evt);
+  } else if (gameType === "monopoly") {
+    await animateMonopolyTurn(container, prevState, nextState, evt);
+  } else if (gameType === "life") {
+    await animateLifeTurn(container, prevState, nextState, evt);
+  } else if (gameType === "jokenpo") {
+    await animateJokenpoTurn(container, prevState, nextState, evt);
+  } else if (gameType === "treasure") {
+    await animateTreasureTurn(container, prevState, nextState, evt);
+  } else if (gameType === "oracle") {
+    await animateOracleTurn(container, prevState, nextState, evt);
+  }
+}
+
+// ============================================================================
+// 1. ESCADAS E ESCORREGADORES (ESCADAS E TOBOGÃS REAIS EM SVG + CAMINHADA)
+// ============================================================================
+function renderSnakesLadders(container, st, overridePos = null) {
+  const ladders = (st.board_meta && st.board_meta.ladders) || {};
+  const slides = (st.board_meta && st.board_meta.slides) || {};
+  const coins = (st.board_meta && st.board_meta.coins) || {};
+
+  const uPos = overridePos ? overridePos.uPos : st.user_pos;
+  const rPos = overridePos ? overridePos.rPos : st.robot_pos;
+
+  const cellsOrder = [];
+  for (let r = 5; r >= 0; r--) {
+    const rowNums = [];
+    for (let c = 1; c <= 6; c++) rowNums.push(r * 6 + c);
+    if (r % 2 === 1) rowNums.reverse();
+    cellsOrder.push(...rowNums);
+  }
+
+  const cellsHtml = cellsOrder
+    .map((num, idx) => {
+      const rIdx = Math.floor((num - 1) / 6);
+      const goingRight = rIdx % 2 === 0;
+      const arrow = num === 36 ? "👑" : num % 6 === 0 ? "▲" : goingRight ? "›" : "‹";
+
+      const lTo = ladders[num];
+      const sTo = slides[num];
+      const cVal = coins[num];
+      let cls = "sl-cell" + (idx % 2 === 1 ? " alt" : "");
+      let tag = "";
+      if (num === 36) {
+        cls += " goal";
+        tag = "🏁 FIM";
+      } else if (lTo) {
+        cls += " ladder";
+        tag = `🪜↑${lTo}`;
+      } else if (sTo) {
+        cls += " slide";
+        tag = `🎢↓${sTo}`;
+      } else if (cVal) {
+        cls += " coin";
+        tag = `🪙+${cVal}`;
+      }
+
+      return `
+        <div class="${cls}" data-sl-cell="${num}">
+          <div class="sl-num-row"><span>${num}</span><span class="sl-dir-arrow">${arrow}</span></div>
+          <span class="sl-tag">${tag}</span>
+        </div>`;
+    })
+    .join("");
+
+  const lr = st.last_roll;
+  const dieVal = overridePos && overridePos.dieVal ? overridePos.dieVal : (lr ? lr.die : 6);
+  const isRobotDie = overridePos ? overridePos.who === "robot" : (lr && lr.who === "robot");
+  const isRolling = Boolean(overridePos && overridePos.rolling);
+
+  const canRoll = (st.turn === "user" && !window.IS_ROBOT_SPEAKING && !overridePos && st.status !== "finished");
+
+  const turnBanner =
+    st.status === "finished"
+      ? `<div class="turn-banner user-turn"><span>🏆 Partida Finalizada!</span><span>Casa 36</span></div>`
+      : window.IS_ROBOT_SPEAKING
+      ? `<div class="turn-banner speaking-turn" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;"><span>🗣️ ROBÔ FALANDO...</span><span>Aguarde a narração</span></div>`
+      : st.turn === "user"
+      ? `<div class="turn-banner user-turn"><span>🧑 SUA VEZ! Toque no dado no centro</span><span>Meta: Casa 36</span></div>`
+      : `<div class="turn-banner robot-turn"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span>Acompanhe no tabuleiro</span></div>`;
+
+  let actionHtml = "";
+  if (st.status === "finished" && !overridePos) {
+    actionHtml = `
+      <div style="text-align:center;padding:8px 0;">
+        <h3 style="margin-bottom:8px;">${st.winner === "user" ? "🏆 Você Venceu (+35 🪙)!" : "🤖 Vitória do Robô!"}</h3>
+        <button class="btn btn-cyan btn-block" onclick="restartCurrentGame()">🔄 Jogar Revanche</button>
+      </div>`;
+  } else if (overridePos) {
+    actionHtml = `<div style="text-align:center;padding:6px;font-size:0.75rem;color:#67e8f9;font-weight:700;">✨ Movendo peão pelo tabuleiro...</div>`;
+  }
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;padding:11px;">
+      ${turnBanner}
+      <div class="sl-top-bar">
+        <div class="sl-player-chip">
+          <strong style="color:#67e8f9;">🧑 Você</strong>
+          <span>Casa <strong>${uPos}</strong> / 36</span>
+        </div>
+        <div id="sl-die-slot" class="die-slot-interactive ${canRoll ? 'die-clickable pulse-glow' : ''}" 
+             onclick="${canRoll ? "sendGameAction('snakes_ladders','roll')" : "onGameItemClicked('snakes_ladders')"}"
+             style="cursor:${canRoll ? 'pointer' : 'default'};">
+          ${svgDie3D(dieVal, isRobotDie, isRolling)}
+          <div class="die-action-hint">
+            ${st.status === "finished" ? "" :
+              (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
+              (canRoll ? '<span class="badge-tap-roll">👆 Toque no dado</span>' :
+              '<span class="badge-robot-turn">🤖 Vez do Robô</span>'))}
+          </div>
+        </div>
+        <div class="sl-player-chip" style="text-align:right;">
+          <strong style="color:#d8b4fe;">🤖 Robô</strong>
+          <span>Casa <strong>${rPos}</strong> / 36</span>
+        </div>
+      </div>
+
+      <div class="sl-board-container board-stage-wrap" id="sl-stage">
+        <div class="sl-board" id="sl-grid">${cellsHtml}</div>
+        <svg class="sl-svg-overlay" id="sl-svg-lines"></svg>
+        <div class="pawns-overlay">
+          <div class="game-pawn pawn-user" id="sl-pawn-user">${svgPawn("user")}</div>
+          <div class="game-pawn pawn-robot" id="sl-pawn-robot">${svgPawn("robot")}</div>
+        </div>
+      </div>
+
+      ${actionHtml}
+      <div class="game-log">${(st.log || []).map((l) => `<div>${l}</div>`).join("")}</div>
+    </div>
+  `;
+
+  requestAnimationFrame(() => {
+    drawSnakesAndLaddersLines(ladders, slides);
+    positionBoardPawns("sl-stage", "data-sl-cell", uPos, rPos, "sl-pawn-user", "sl-pawn-robot");
+  });
+}
+
+function drawSnakesAndLaddersLines(ladders, slides) {
+  const svg = document.getElementById("sl-svg-lines");
+  const grid = document.getElementById("sl-grid");
+  if (!svg || !grid) return;
+
+  const rect = grid.getBoundingClientRect();
+  if (!rect.width) return;
+  svg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
+
+  let content = "";
+
+  // Desenha Escadas de Madeira/Esmeralda com Degraus
+  Object.entries(ladders).forEach(([fromStr, toNum]) => {
+    const c1 = grid.querySelector(`[data-sl-cell="${fromStr}"]`);
+    const c2 = grid.querySelector(`[data-sl-cell="${toNum}"]`);
+    if (!c1 || !c2) return;
+    const p1 = getCellCenter(grid, c1);
+    const p2 = getCellCenter(grid, c2);
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / len) * 5.2;
+    const ny = (dx / len) * 5.2;
+
+    let rungs = "";
+    const steps = Math.max(3, Math.floor(len / 13));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const rx = p1.x + dx * t;
+      const ry = p1.y + dy * t;
+      rungs += `<line x1="${(rx - nx).toFixed(1)}" y1="${(ry - ny).toFixed(1)}" x2="${(rx + nx).toFixed(1)}" y2="${(ry + ny).toFixed(1)}" stroke="#fde047" stroke-width="2.2" stroke-linecap="round"/>`;
+    }
+
+    content += `
+      <g opacity="0.88">
+        <line x1="${(p1.x - nx).toFixed(1)}" y1="${(p1.y - ny).toFixed(1)}" x2="${(p2.x - nx).toFixed(1)}" y2="${(p2.y - ny).toFixed(1)}" stroke="#064e3b" stroke-width="4.5" stroke-linecap="round"/>
+        <line x1="${(p1.x + nx).toFixed(1)}" y1="${(p1.y + ny).toFixed(1)}" x2="${(p2.x + nx).toFixed(1)}" y2="${(p2.y + ny).toFixed(1)}" stroke="#064e3b" stroke-width="4.5" stroke-linecap="round"/>
+        ${rungs}
+        <line x1="${(p1.x - nx).toFixed(1)}" y1="${(p1.y - ny).toFixed(1)}" x2="${(p2.x - nx).toFixed(1)}" y2="${(p2.y - ny).toFixed(1)}" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+        <line x1="${(p1.x + nx).toFixed(1)}" y1="${(p1.y + ny).toFixed(1)}" x2="${(p2.x + nx).toFixed(1)}" y2="${(p2.y + ny).toFixed(1)}" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+      </g>`;
+  });
+
+  // Desenha Escorregadores/Tobogãs Curvos Coloridos
+  Object.entries(slides).forEach(([fromStr, toNum]) => {
+    const c1 = grid.querySelector(`[data-sl-cell="${fromStr}"]`);
+    const c2 = grid.querySelector(`[data-sl-cell="${toNum}"]`);
+    if (!c1 || !c2) return;
+    const p1 = getCellCenter(grid, c1);
+    const p2 = getCellCenter(grid, c2);
+    const midY = (p1.y + p2.y) / 2;
+    const curveOffset = (parseInt(fromStr, 10) % 2 === 0 ? 1 : -1) * 26;
+    const d = `M ${p1.x.toFixed(1)} ${p1.y.toFixed(1)} C ${(p1.x + curveOffset).toFixed(1)} ${midY.toFixed(1)}, ${(p2.x - curveOffset).toFixed(1)} ${midY.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+
+    content += `
+      <g opacity="0.86">
+        <path d="${d}" fill="none" stroke="#881337" stroke-width="8" stroke-linecap="round"/>
+        <path d="${d}" fill="none" stroke="#fb7185" stroke-width="4.6" stroke-linecap="round"/>
+        <path d="${d}" fill="none" stroke="#ffe4e6" stroke-width="1.4" stroke-dasharray="4 5" stroke-linecap="round"/>
+      </g>`;
+  });
+
+  svg.innerHTML = content;
+}
+
+async function animateSnakesLaddersTurn(container, prevState, nextState, evt) {
+  const isRobot = evt.who === "robot";
+  let curU = isRobot ? nextState.user_pos : evt.from;
+  let curR = isRobot ? evt.from : nextState.robot_pos;
+
+  renderSnakesLadders(container, nextState, { uPos: curU, rPos: curR, dieVal: 1, who: evt.who, rolling: true });
+  await sleep(40);
+
+  // 1. Rolagem animada do dado 3D
+  const dieSlot = document.getElementById("sl-die-slot");
+  for (let i = 0; i < 7; i++) {
+    if (dieSlot) dieSlot.innerHTML = svgDie3D(((i * 2) % 6) + 1, isRobot, true);
+    GameSFX.diceTick();
+    await sleep(95);
+  }
+  if (dieSlot) dieSlot.innerHTML = svgDie3D(evt.die, isRobot, false);
+  await sleep(260);
+
+  const stage = document.getElementById("sl-stage");
+  const pawnEl = document.getElementById(isRobot ? "sl-pawn-robot" : "sl-pawn-user");
+
+  // 2. Caminhada passo a passo casa por casa
+  for (const stepNum of evt.steps_path || []) {
+    if (isRobot) curR = stepNum;
+    else curU = stepNum;
+
+    stage?.querySelectorAll(".sl-cell.step-active").forEach((el) => el.classList.remove("step-active"));
+    const cellEl = stage?.querySelector(`[data-sl-cell="${stepNum}"]`);
+    if (cellEl) cellEl.classList.add("step-active");
+
+    if (pawnEl) {
+      pawnEl.classList.remove("hopping");
+      void pawnEl.offsetWidth;
+      pawnEl.classList.add("hopping");
+    }
+    positionBoardPawns("sl-stage", "data-sl-cell", curU, curR, "sl-pawn-user", "sl-pawn-robot");
+    GameSFX.step(isRobot);
+    await sleep(205);
+  }
+
+  // 3. Subida na Escada ou Descida no Escorregador!
+  if (evt.event === "ladder" && evt.to !== evt.mid) {
+    const midCell = stage?.querySelector(`[data-sl-cell="${evt.mid}"]`);
+    spawnBoardPop(stage, midCell, `🪜 Subiu p/ ${evt.to}!`, "pos");
+    GameSFX.ladder();
+    if (pawnEl) pawnEl.classList.add("climbing");
+    if (isRobot) curR = evt.to;
+    else curU = evt.to;
+    positionBoardPawns("sl-stage", "data-sl-cell", curU, curR, "sl-pawn-user", "sl-pawn-robot");
+    await sleep(760);
+    if (pawnEl) pawnEl.classList.remove("climbing");
+  } else if (evt.event === "slide" && evt.to !== evt.mid) {
+    const midCell = stage?.querySelector(`[data-sl-cell="${evt.mid}"]`);
+    spawnBoardPop(stage, midCell, `🎢 Escorregou p/ ${evt.to}!`, "neg");
+    GameSFX.slide();
+    if (pawnEl) pawnEl.classList.add("sliding");
+    if (isRobot) curR = evt.to;
+    else curU = evt.to;
+    positionBoardPawns("sl-stage", "data-sl-cell", curU, curR, "sl-pawn-user", "sl-pawn-robot");
+    await sleep(800);
+    if (pawnEl) pawnEl.classList.remove("sliding");
+  } else if (evt.coin_bonus > 0) {
+    const midCell = stage?.querySelector(`[data-sl-cell="${evt.mid}"]`);
+    spawnBoardPop(stage, midCell, `+${evt.coin_bonus} 🪙`, "gold");
+    GameSFX.coin(true);
+    await sleep(450);
+  } else {
+    await sleep(260);
+  }
+}
+
+// ============================================================================
+// 2. BANCO IMOBILIÁRIO (TABULEIRO PERIMETRAL ILUSTRADO + PEÕES PASSO A PASSO)
+// ============================================================================
+function getMonopolyGridPos(idx) {
+  if (idx >= 0 && idx <= 5) return { row: 1, col: idx + 1 };
+  if (idx >= 6 && idx <= 9) return { row: idx - 4, col: 6 };
+  if (idx >= 10 && idx <= 15) return { row: 6, col: 16 - idx };
+  return { row: 21 - idx, col: 1 };
+}
+
+function renderMonopoly(container, st, animState = null) {
+  const board = st.board || [];
+  const props = animState && animState.props ? animState.props : (st.properties || {});
+  const uPos = animState ? animState.uPos : st.user_pos;
+  const rPos = animState ? animState.rPos : st.robot_pos;
+  const uCash = animState ? animState.uCash : st.user_cash;
+  const rCash = animState ? animState.rCash : st.robot_cash;
+
+  const userDeeds = Object.entries(props)
+    .filter(([, v]) => v.owner === "user")
+    .map(([k]) => board[parseInt(k, 10)]);
+  const robotDeeds = Object.entries(props)
+    .filter(([, v]) => v.owner === "robot")
+    .map(([k]) => board[parseInt(k, 10)]);
+
+  const lastEvt = st.last_event;
+  const focusIdx = !animState && lastEvt && lastEvt.final_pos !== undefined ? lastEvt.final_pos : -1;
+
+  const perimeterHtml = board
+    .map((c) => {
+      const pos = getMonopolyGridPos(c.idx);
+      const pr = props[String(c.idx)];
+      const isCorner = c.idx === 0 || c.idx === 5 || c.idx === 10 || c.idx === 15;
+      let cls = "mono-cell" + (isCorner ? " corner-cell" : "");
+      if (pr && pr.owner === "user") cls += " owned-user";
+      if (pr && pr.owner === "robot") cls += " owned-robot";
+      if (c.idx === focusIdx) cls += " landed-focus";
+
+      const cornerFlow = c.idx === 0 ? "➔" : c.idx === 5 ? "↓" : c.idx === 10 ? "←" : c.idx === 15 ? "↑" : "";
+      const buildingsSvg = pr && pr.level > 0 ? svgPropertyBuildings(pr.level) : "";
+
+      let footHtml = "";
+      if (c.type === "prop") {
+        if (!pr) footHtml = `<div class="mono-foot">R$${c.price}</div>`;
+        else if (pr.owner === "user") footHtml = `<div class="mono-foot tag-user">SEU</div>`;
+        else footHtml = `<div class="mono-foot tag-robot">ROBÔ</div>`;
+      } else if (c.type === "tax") {
+        footHtml = `<div class="mono-foot" style="color:#fca5a5;">-R$${c.amount}</div>`;
+      } else if (isCorner) {
+        footHtml = `<div class="mono-foot" style="color:#94a3b8;">${cornerFlow}</div>`;
+      }
+
+      return `
+        <div class="${cls}" data-mono-cell="${c.idx}" style="grid-row:${pos.row};grid-column:${pos.col};" onclick="inspectMonopolyCell(${c.idx})">
+          ${c.type === "prop" ? `<div class="mono-color-bar" style="background:${c.color};">${buildingsSvg}</div>` : ""}
+          <div class="mono-art">${c.emoji}</div>
+          <div class="mono-name">${MONO_ULTRA_SHORT[c.idx] || c.short}</div>
+          ${footHtml}
+        </div>`;
+    })
+    .join("");
+
+  const ld = st.last_dice;
+  const d1 = animState ? animState.d1 : (ld ? ld.d1 : 6);
+  const d2 = animState ? animState.d2 : (ld ? ld.d2 : 6);
+  const diceRobot = animState ? animState.who === "robot" : (ld && ld.who === "robot");
+  const diceRolling = Boolean(animState && animState.rolling);
+
+  // Carta de Destaque no Centro do Tabuleiro
+  let spotlightHtml = "";
+  if (animState && animState.rolling) {
+    spotlightHtml = `
+      <div style="font-size:0.74rem;font-weight:800;color:#fde047;margin-top:4px;">
+        🎲 ${animState.who === "robot" ? "Robô rolando os dados..." : "Rolando seus dados..."}
+      </div>`;
+  } else if (animState && animState.walkingMsg) {
+    spotlightHtml = `
+      <div style="font-size:0.76rem;font-weight:900;color:#67e8f9;margin-top:4px;">
+        ${animState.walkingMsg}
+      </div>`;
+  } else if (lastEvt && lastEvt.banner) {
+    const stripeColor = lastEvt.color || (lastEvt.who === "robot" ? "#a855f7" : "#22d3ee");
+    spotlightHtml = `
+      <div class="mono-spotlight-card">
+        <div class="mono-spotlight-stripe" style="background:${stripeColor};"></div>
+        <div class="mono-spotlight-title">${lastEvt.banner}</div>
+        <div class="mono-spotlight-sub">${lastEvt.sub || ""}</div>
+      </div>`;
+  } else {
+    spotlightHtml = `
+      <div style="font-size:0.7rem;color:#94a3b8;padding:4px;">
+        Role os dados para percorrer o Tocantins e construir seu império!<br>
+        <span style="color:#67e8f9;font-size:0.63rem;">Toque em qualquer terreno p/ ver aluguéis.</span>
+      </div>`;
+  }
+
+  const centerHtml = `
+    <div class="mono-center">
+      <div style="width:100%;display:flex;justify-content:space-between;font-size:0.64rem;font-weight:800;color:#cbd5e1;">
+        <span>🗓️ Rodada ${st.round}/${st.max_rounds}</span>
+        <span style="color:#fde68a;">🅿️ Cofre: R$ ${st.jackpot}</span>
+      </div>
+
+  const canRollMono = (st.turn === "user" && st.phase === "await_roll" && !window.IS_ROBOT_SPEAKING && !animState && st.status !== "finished");
+
+      <div id="mono-dice-stage" class="dice-3d-row ${canRollMono ? 'die-clickable pulse-glow' : ''}" 
+           onclick="${canRollMono ? "sendGameAction('monopoly','roll')" : "onGameItemClicked('monopoly')"}"
+           style="margin:3px 0; cursor:${canRollMono ? 'pointer' : 'default'};">
+        ${svgDie3D(d1, diceRobot, diceRolling)}
+        ${svgDie3D(d2, diceRobot, diceRolling)}
+      </div>
+      <div class="die-action-hint">
+        ${st.status === "finished" ? "" :
+          (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
+          (canRollMono ? '<span class="badge-tap-roll">👆 Toque nos dados para rolar</span>' :
+          (st.turn === "robot" ? '<span class="badge-robot-turn">🤖 Vez do Robô</span>' : '')))}
+      </div>
+
+      ${spotlightHtml}
+    </div>
+  `;
+
+  const turnBanner =
+    st.status === "finished"
+      ? `<div class="turn-banner user-turn"><span>🎩 Fim do Campeonato Imobiliário!</span></div>`
+      : window.IS_ROBOT_SPEAKING
+      ? `<div class="turn-banner speaking-turn" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;"><span>🗣️ ROBÔ FALANDO...</span><span>Aguarde a narração</span></div>`
+      : st.turn === "user"
+      ? `<div class="turn-banner user-turn"><span>🧑 SUA VEZ! ${st.phase === "decision" ? "Decida sobre o imóvel abaixo" : "Toque nos dados no centro para rolar"}</span><span>R$ ${uCash}</span></div>`
+      : `<div class="turn-banner robot-turn"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span>Aguarde a jogada</span></div>`;
+
+  let controls = "";
+  if (animState) {
+    controls = `<div style="text-align:center;padding:6px;font-size:0.75rem;color:#67e8f9;font-weight:700;">🚶 Movendo peão pelo tabuleiro...</div>`;
+  } else if (st.status === "finished") {
+    const fs = st.final_summary || {};
+    controls = `
+      <div style="text-align:center;padding:8px 0;">
+        <h3>${st.winner === "user" ? "🎩 Magnata Campeão (+60 🪙)!" : "🤖 O Robô Dominou o Mercado!"}</h3>
+        <p style="font-size:0.76rem;color:var(--text-muted);margin:5px 0 10px;">
+          Patrimônio Total — Você: <strong>R$ ${fs.user_net_worth ?? st.user_cash}</strong> | Robô: <strong>R$ ${fs.robot_net_worth ?? st.robot_cash}</strong>
+        </p>
+        <button class="btn btn-cyan btn-block" onclick="restartCurrentGame()">🔄 Nova Partida</button>
+      </div>`;
+  } else if (st.turn === "user" && st.phase === "await_roll") {
+    const robotHasProps = robotDeeds.length > 0;
+    const hasAux = (st.user_jail > 0 && st.user_cash >= 80) || robotHasProps || (st.round >= 4);
+    if (hasAux) {
+      controls = `
+        <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:6px;">
+          ${st.user_jail > 0 && st.user_cash >= 80 ? `<button class="btn btn-amber" style="flex:1;" onclick="sendGameAction('monopoly','pay_bail')">🔓 Pagar Fiança (R$ 80)</button>` : ""}
+          ${robotHasProps ? `<button class="btn btn-ghost" style="flex:1;" onclick="openTradePickerModal()">🤝 Negociar Terreno</button>` : ""}
+          ${st.round >= 4 ? `<button class="btn btn-ghost" onclick="sendGameAction('monopoly','finish_now')">🏁 Apurar</button>` : ""}
+        </div>`;
+    }
+  } else if (st.turn === "user" && st.phase === "decision") {
+    if (st.pending_buy !== null && st.pending_buy !== undefined) {
+      const cell = board[st.pending_buy];
+      controls = `
+        <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-top:6px;">
+          <button class="btn btn-green" onclick="sendGameAction('monopoly','buy')">🏠 Comprar ${cell.short} (R$ ${cell.price})</button>
+          <button class="btn btn-ghost" onclick="sendGameAction('monopoly','skip_decision')">Passar Vez</button>
+        </div>`;
+    } else if (st.pending_upgrade !== null && st.pending_upgrade !== undefined) {
+      const cell = board[st.pending_upgrade];
+      controls = `
+        <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-top:6px;">
+          <button class="btn btn-amber" onclick="sendGameAction('monopoly','upgrade',{cell_index:${st.pending_upgrade}})">🏗️ Construir Casa (R$ ${cell.house_cost})</button>
+          <button class="btn btn-ghost" onclick="sendGameAction('monopoly','skip_decision')">Passar Vez</button>
+        </div>`;
+    }
+  }
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;padding:10px;">
+      ${turnBanner}
+
+      <div class="mono-wallets">
+        <div class="mono-wallet-card user-w">
+          <div class="mono-wallet-top">
+            <span style="color:#67e8f9;">🧑 Você ${st.user_jail > 0 && !animState ? "⛓️" : ""}</span>
+            <span style="font-size:0.64rem;color:#94a3b8;">${userDeeds.length} imóveis</span>
+          </div>
+          <div class="mono-cash-val">R$ ${uCash}</div>
+          <div class="mono-deeds-strip">
+            ${userDeeds.map((d) => `<span class="mono-deed-dot" style="background:${d.color};" title="${d.name}"></span>`).join("") || `<span style="font-size:0.58rem;color:#64748b;">Sem escrituras</span>`}
+          </div>
+        </div>
+
+        <div class="mono-wallet-card robot-w">
+          <div class="mono-wallet-top">
+            <span style="color:#d8b4fe;">🤖 Robô ${st.robot_jail > 0 && !animState ? "⛓️" : ""}</span>
+            <span style="font-size:0.64rem;color:#94a3b8;">${robotDeeds.length} imóveis</span>
+          </div>
+          <div class="mono-cash-val">R$ ${rCash}</div>
+          <div class="mono-deeds-strip">
+            ${robotDeeds.map((d) => `<span class="mono-deed-dot" style="background:${d.color};" title="${d.name}"></span>`).join("") || `<span style="font-size:0.58rem;color:#64748b;">Sem escrituras</span>`}
+          </div>
+        </div>
+      </div>
+
+      <div class="mono-board-wrap board-stage-wrap" id="mono-stage">
+        <div class="mono-board">
+          ${perimeterHtml}
+          ${centerHtml}
+        </div>
+        <div class="pawns-overlay">
+          <div class="game-pawn pawn-user" id="mono-pawn-user">${svgPawn("user", !animState && st.user_jail > 0)}</div>
+          <div class="game-pawn pawn-robot" id="mono-pawn-robot">${svgPawn("robot", !animState && st.robot_jail > 0)}</div>
+        </div>
+      </div>
+
+      ${controls}
+      <div class="game-log">${(st.log || []).map((l) => `<div>${l}</div>`).join("")}</div>
+    </div>
+  `;
+
+  requestAnimationFrame(() => {
+    positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot");
+  });
+}
+
+async function animateMonopolyTurn(container, prevState, nextState, evt) {
+  if (evt.type === "buy" || evt.type === "upgrade" || evt.type === "trade" || evt.type === "bail") {
+    renderMonopoly(container, nextState);
+    await sleep(40);
+    const stage = document.getElementById("mono-stage");
+    const targetIdx = evt.cell_idx !== undefined ? evt.cell_idx : 5;
+    const cellEl = stage?.querySelector(`[data-mono-cell="${targetIdx}"]`);
+    if (evt.type === "buy") {
+      GameSFX.coin(true);
+      spawnBoardPop(stage, cellEl, "🏠 Comprado!", "pos");
+    } else if (evt.type === "upgrade") {
+      GameSFX.ladder();
+      spawnBoardPop(stage, cellEl, "🏗️ Construiu!", "gold");
+    } else if (evt.type === "bail") {
+      GameSFX.coin(true);
+      spawnBoardPop(stage, cellEl, "🔓 Livre!", "pos");
+    } else if (evt.accepted) {
+      GameSFX.coin(true);
+      spawnBoardPop(stage, cellEl, "🤝 Seu!", "pos");
+    } else {
+      GameSFX.coin(false);
+    }
+    await sleep(420);
+    return;
+  }
+
+  if (evt.type !== "roll" && evt.type !== "jail_stay") return;
+
+  const isRobot = evt.who === "robot";
+  let curU = isRobot ? nextState.user_pos : evt.from_pos;
+  let curR = isRobot ? evt.from_pos : nextState.robot_pos;
+  const oldProps = prevState ? prevState.properties : nextState.properties;
+  const oldUCash = prevState ? prevState.user_cash : nextState.user_cash;
+  const oldRCash = prevState ? prevState.robot_cash : nextState.robot_cash;
+
+  renderMonopoly(container, nextState, {
+    uPos: curU,
+    rPos: curR,
+    uCash: oldUCash,
+    rCash: oldRCash,
+    props: oldProps,
+    d1: 1,
+    d2: 6,
+    who: evt.who,
+    rolling: true,
+  });
+  await sleep(40);
+
+  // 1. Dados 3D quicando no centro
+  const diceStage = document.getElementById("mono-dice-stage");
+  for (let i = 0; i < 8; i++) {
+    const r1 = ((i * 2) % 6) + 1;
+    const r2 = ((i * 3 + 1) % 6) + 1;
+    if (diceStage) diceStage.innerHTML = svgDie3D(r1, isRobot, true) + svgDie3D(r2, isRobot, true);
+    GameSFX.diceTick();
+    await sleep(90);
+  }
+  if (diceStage) diceStage.innerHTML = svgDie3D(evt.d1, isRobot, false) + svgDie3D(evt.d2, isRobot, false);
+  await sleep(300);
+
+  const stage = document.getElementById("mono-stage");
+  const pawnEl = document.getElementById(isRobot ? "mono-pawn-robot" : "mono-pawn-user");
+
+  if (evt.type === "jail_stay") {
+    const jailCell = stage?.querySelector(`[data-mono-cell="${isRobot ? curR : curU}"]`);
+    GameSFX.coin(false);
+    spawnBoardPop(stage, jailCell, "⛓️ Sem Dupla!", "neg");
+    await sleep(600);
+    return;
+  }
+
+  // 2. Caminhada passo a passo pelas casas do tabuleiro
+  for (const stepIdx of evt.steps_path || []) {
+    if (isRobot) curR = stepIdx;
+    else curU = stepIdx;
+
+    stage?.querySelectorAll(".mono-cell.step-active").forEach((el) => el.classList.remove("step-active"));
+    const cellEl = stage?.querySelector(`[data-mono-cell="${stepIdx}"]`);
+    if (cellEl) cellEl.classList.add("step-active");
+
+    if (pawnEl) {
+      pawnEl.classList.remove("hopping");
+      void pawnEl.offsetWidth;
+      pawnEl.classList.add("hopping");
+    }
+    positionBoardPawns("mono-stage", "data-mono-cell", curU, curR, "mono-pawn-user", "mono-pawn-robot");
+    GameSFX.step(isRobot);
+
+    // Se pisou no Início (0) recebendo salário!
+    if (stepIdx === 0 && evt.passed_start) {
+      GameSFX.coin(true);
+      spawnBoardPop(stage, cellEl, "+R$ 200 Salário! 💵", "pos");
+    }
+    await sleep(195);
+  }
+
+  // 3. Se caiu em "Vá para a Prisão!" (casa 15 -> voa até casa 5)
+  if (evt.outcome === "go_to_jail") {
+    const policeCell = stage?.querySelector(`[data-mono-cell="15"]`);
+    spawnBoardPop(stage, policeCell, "🚓 POLÍCIA!", "neg");
+    stage?.classList.add("siren-flash");
+    GameSFX.siren();
+    await sleep(360);
+
+    if (pawnEl) pawnEl.classList.add("police-fly");
+    if (isRobot) curR = 5;
+    else curU = 5;
+    positionBoardPawns("mono-stage", "data-mono-cell", curU, curR, "mono-pawn-user", "mono-pawn-robot");
+    await sleep(740);
+    if (pawnEl) pawnEl.classList.remove("police-fly");
+    return;
+  }
+
+  // 4. Pop-up de dinheiro ganho ou pago na casa de destino
+  const landedCell = stage?.querySelector(`[data-mono-cell="${evt.landed_pos}"]`);
+  const delta = isRobot ? evt.cash_delta_robot : evt.cash_delta_user;
+  const adjustedDelta = evt.passed_start ? delta - 200 : delta;
+  if (adjustedDelta > 0) {
+    GameSFX.coin(true);
+    spawnBoardPop(stage, landedCell, `+R$ ${adjustedDelta}`, "pos");
+    await sleep(520);
+  } else if (adjustedDelta < 0) {
+    GameSFX.coin(false);
+    spawnBoardPop(stage, landedCell, `-R$ ${Math.abs(adjustedDelta)}`, "neg");
+    await sleep(520);
+  } else {
+    await sleep(320);
+  }
+}
+
+function inspectMonopolyCell(idx) {
+  if (IS_ANIMATING) return;
+  const st = window.APP_STATE.activeGames.monopoly;
+  if (!st) return;
+  const c = st.board[idx];
+  const pr = st.properties[String(idx)];
+
+  if (c.type !== "prop") {
+    openModal(`
+      <h3 style="margin-bottom:6px;">${c.emoji} ${c.name}</h3>
+      <p style="font-size:0.82rem;color:var(--text-muted);margin-bottom:14px;">Espaço especial do tabuleiro.</p>
+      <button class="btn btn-ghost btn-block" onclick="closeModal()">Fechar</button>
+    `);
+    return;
+  }
+
+  const ownerTxt = !pr ? "Disponível no Banco" : pr.owner === "user" ? "🧑 Sua Propriedade" : "🤖 Propriedade do Robô";
+  const canUpgrade = pr && pr.owner === "user" && pr.level < 4 && st.turn === "user" && st.user_cash >= c.house_cost;
+  const canOffer = pr && pr.owner === "robot" && st.turn === "user";
+
+  openModal(`
+    <div style="height:10px;border-radius:6px;background:${c.color};margin-bottom:10px;"></div>
+    <h3 style="margin-bottom:4px;">${c.emoji} ${c.name}</h3>
+    <p style="font-size:0.78rem;color:var(--cyan);margin-bottom:10px;">${ownerTxt} ${pr ? `• Construções: ${pr.level}/4` : ""}</p>
+    <div style="background:#020617;padding:10px;border-radius:12px;font-size:0.76rem;line-height:1.55;margin-bottom:12px;">
+      <div>Preço do Terreno: <strong>R$ ${c.price}</strong> | Construir Casa: <strong>R$ ${c.house_cost}</strong></div>
+      <div>Aluguel Terreno: R$ ${c.rent[0]} • 1 Casa: R$ ${c.rent[1]} • 2 Casas: R$ ${c.rent[2]}</div>
+      <div>3 Casas: R$ ${c.rent[3]} • 🏨 Hotel Completo: <strong style="color:#fde047;">R$ ${c.rent[4]}</strong></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      ${canUpgrade ? `<button class="btn btn-amber btn-block" onclick="closeModal();sendGameAction('monopoly','upgrade',{cell_index:${idx}})">🏗️ Construir Casa/Hotel (R$ ${c.house_cost})</button>` : ""}
+      ${canOffer ? `
+        <div style="display:flex;gap:6px;">
+          <input type="number" id="trade-offer-inp" class="input-dark" value="${Math.round((c.price + pr.level * c.house_cost) * 1.45)}" min="50" step="10">
+          <button class="btn btn-purple" onclick="submitTradeOffer(${idx})">🤝 Ofertar</button>
+        </div>` : ""}
+      <button class="btn btn-ghost btn-block" onclick="closeModal()">Fechar</button>
+    </div>
+  `);
+}
+
+function openTradePickerModal() {
+  const st = window.APP_STATE.activeGames.monopoly;
+  if (!st) return;
+  const robotProps = Object.entries(st.properties)
+    .filter(([, v]) => v.owner === "robot")
+    .map(([k]) => st.board[parseInt(k, 10)]);
+
+  if (!robotProps.length) return;
+  openModal(`
+    <h3 style="margin-bottom:8px;">🤝 Comprar Imóvel do Robô</h3>
+    <p style="font-size:0.76rem;color:var(--text-muted);margin-bottom:10px;">Toque em uma propriedade do Robô para fazer uma proposta em dinheiro:</p>
+    <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:12px;">
+      ${robotProps
+        .map(
+          (c) => `<button class="btn btn-ghost" style="justify-content:space-between;" onclick="inspectMonopolyCell(${c.idx})">
+            <span><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${c.color};margin-right:6px;"></span>${c.emoji} ${c.name}</span>
+            <span style="color:#fde68a;">Negociar →</span>
+          </button>`
+        )
+        .join("")}
+    </div>
+    <button class="btn btn-ghost btn-block" onclick="closeModal()">Cancelar</button>
+  `);
+}
+
+function submitTradeOffer(idx) {
+  const val = parseInt(document.getElementById("trade-offer-inp").value || "0", 10);
+  closeModal();
+  sendGameAction("monopoly", "propose_trade", { cell_index: idx, offer: val });
+}
+
+// ============================================================================
+// 3. JOGO DA VIDA (ROLETA REALISTA 1-10 + ESTRADA EM SERPENTINA COM CARROS)
+// ============================================================================
+function getLifeSerpentineGridPos(idx) {
+  const row = Math.floor(idx / 5);
+  const colInRow = idx % 5;
+  const col = row % 2 === 0 ? colInRow + 1 : 5 - colInRow;
+  return { row: row + 1, col, goingLeft: row % 2 === 1 };
+}
+
+function positionLifeCars(uPos, rPos, uInfo, rInfo) {
+  const stage = document.getElementById("life-road-stage");
+  const uCar = document.getElementById("life-car-user");
+  const rCar = document.getElementById("life-car-robot");
+  if (!stage) return;
+
+  const same = uPos === rPos;
+  const uCell = stage.querySelector(`[data-life-stop="${uPos}"]`);
+  const rCell = stage.querySelector(`[data-life-stop="${rPos}"]`);
+
+  if (uCar && uCell) {
+    const gp = getLifeSerpentineGridPos(uPos);
+    uCar.innerHTML = svgLifeCar("user", uInfo, gp.goingLeft);
+    const pt = getCellCenter(stage, uCell);
+    uCar.style.left = `${pt.x + (same ? -7 : 0)}px`;
+    uCar.style.top = `${pt.y + (same ? -8 : -2)}px`;
+  }
+  if (rCar && rCell) {
+    const gp = getLifeSerpentineGridPos(rPos);
+    rCar.innerHTML = svgLifeCar("robot", rInfo, gp.goingLeft);
+    const pt = getCellCenter(stage, rCell);
+    rCar.style.left = `${pt.x + (same ? 7 : 0)}px`;
+    rCar.style.top = `${pt.y + (same ? 8 : 2)}px`;
+  }
+}
+
+function drawLifeRoadHighwaySVG() {
+  const svg = document.getElementById("life-road-svg");
+  const stage = document.getElementById("life-road-stage");
+  if (!svg || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  if (!rect.width) return;
+  svg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
+
+  const pts = [];
+  for (let i = 0; i <= 24; i++) {
+    const el = stage.querySelector(`[data-life-stop="${i}"]`);
+    if (el) pts.push(getCellCenter(stage, el));
+  }
+  if (pts.length < 2) return;
+
+  const d = pts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  svg.innerHTML = `
+    <path d="${d}" fill="none" stroke="#1e293b" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${d}" fill="none" stroke="#facc15" stroke-width="2" stroke-dasharray="5 6" stroke-linecap="round" stroke-linejoin="round" opacity="0.75"/>
+  `;
+}
+
+function renderLife(container, st, animOverride = null) {
+  if (st.phase === "choose_path") {
+    container.innerHTML = `
+      <div class="card" style="margin-top:0;text-align:center;">
+        <h3 style="margin-bottom:6px;">🌅 Como Você Quer Começar Sua Vida?</h3>
+        <p style="font-size:0.76rem;color:var(--text-muted);margin-bottom:14px;">
+          Escolha seu caminho! Você receberá seu salário toda vez que passar por um <strong style="color:#34d399;">💰 Dia do Pagamento</strong> na estrada!
+        </p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="item-card" style="cursor:pointer;border-color:var(--cyan);" onclick="sendGameAction('life','choose_path',{path:'college'})">
+            <div style="font-size:2.4rem;">🎓</div>
+            <div class="item-name">Faculdade</div>
+            <div class="item-desc">Inicia com <strong>R$ 650</strong>, mas garante super salários (<strong>R$ 620 a R$ 700</strong>)!</div>
+            <span class="btn btn-cyan btn-block" style="padding:8px;">Escolher</span>
+          </div>
+          <div class="item-card" style="cursor:pointer;border-color:var(--purple);" onclick="sendGameAction('life','choose_path',{path:'career'})">
+            <div style="font-size:2.4rem;">🚀</div>
+            <div class="item-name">Carreira Direta</div>
+            <div class="item-desc">Sai na frente com <strong>R$ 1.150</strong> no bolso e salário imediato (<strong>R$ 440 a R$ 470</strong>)!</div>
+            <span class="btn btn-purple btn-block" style="padding:8px;">Escolher</span>
+          </div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const u = st.user;
+  const r = st.robot;
+  const uPos = animOverride ? animOverride.uPos : u.pos;
+  const rPos = animOverride ? animOverride.rPos : r.pos;
+  const hubLabel = animOverride && animOverride.hubText ? animOverride.hubText : (st.last_spin ? st.last_spin.val : "1-10");
+  const evt = st.last_event;
+
+  const turnBanner =
+    st.status === "finished"
+      ? `<div class="turn-banner user-turn"><span>🏝️ Fim da Jornada da Vida!</span></div>`
+      : window.IS_ROBOT_SPEAKING
+      ? `<div class="turn-banner speaking-turn" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;"><span>🗣️ ROBÔ FALANDO...</span><span>Aguarde a narração</span></div>`
+      : st.turn === "user"
+      ? `<div class="turn-banner user-turn"><span>🧑 SUA VEZ! ${st.phase === "choose_house" ? "Escolha seu imóvel abaixo" : "Toque na roleta para girar"}</span><span>Casa ${uPos}/24</span></div>`
+      : `<div class="turn-banner robot-turn"><span>🤖 VEZ DO ROBÔ GIRAR A ROLETA...</span><span>Casa ${rPos}/24</span></div>`;
+
+  let actionBlock = "";
+  if (animOverride) {
+    actionBlock = `<div style="text-align:center;padding:6px;font-size:0.75rem;color:#c084fc;font-weight:700;">🎡 ${animOverride.statusMsg || "Girando a roleta..."}</div>`;
+  } else if (st.status === "finished") {
+    const sc = st.scores || {};
+    actionBlock = `
+      <div style="text-align:center;padding:8px 0;">
+        <h3>${st.winner === "user" ? "🏝️ Vida Lendária! Você Venceu (+50 🪙)!" : "🤖 O Robô Teve a Aposentadoria Mais Rica!"}</h3>
+        <p style="font-size:0.76rem;color:var(--text-muted);margin:6px 0 10px;">
+          Pontuação Final — Você: <strong>${sc.user_score} pts</strong> | Robô: <strong>${sc.robot_score} pts</strong>
+        </p>
+        <button class="btn btn-cyan btn-block" onclick="restartCurrentGame()">🔄 Viver Nova Jornada</button>
+      </div>`;
+  } else if (st.phase === "choose_house") {
+    actionBlock = `
+      <div style="background:rgba(15,23,42,0.92);border:1.5px solid #60a5fa;padding:10px;border-radius:14px;margin-bottom:8px;">
+        <div style="font-weight:900;font-size:0.84rem;color:#93c5fd;margin-bottom:8px;">🏡 Feirão de Imóveis! Escolha sua casa nova:</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px;">
+          ${(st.houses_catalog || [])
+            .map(
+              (h) => `
+              <div class="item-card" style="padding:7px;align-items:center;text-align:center;opacity:${u.cash < h.cost ? "0.45" : "1"};cursor:${u.cash < h.cost ? "not-allowed" : "pointer"};"
+                   onclick="${u.cash >= h.cost ? `sendGameAction('life','buy_house',{house_id:'${h.id}'})` : ""}">
+                ${svgLifeHouseArt(h.id)}
+                <div style="font-size:0.66rem;font-weight:800;line-height:1.1;">${h.name}</div>
+                <div style="font-size:0.62rem;color:#fde047;font-weight:900;">R$ ${h.cost}</div>
+                <span style="font-size:0.58rem;color:#6ee7b7;">+${h.joy} 😊</span>
+              </div>`
+            )
+            .join("")}
+        </div>
+        <button class="btn btn-ghost btn-block" style="padding:8px;font-size:0.76rem;" onclick="sendGameAction('life','buy_house',{house_id:'skip'})">Guardar dinheiro e seguir viagem →</button>
+      </div>`;
+  }
+
+  const roadStopsHtml = (st.board || [])
+    .map((c) => {
+      const gp = getLifeSerpentineGridPos(c.idx);
+      let cls = "life-stop";
+      if (c.type === "payday") cls += " payday";
+      else if (c.type === "house") cls += " house";
+      else if (c.type === "retire") cls += " retire";
+      else if (c.type === "marriage" || c.type === "pet" || c.type === "promotion" || c.type === "lottery") cls += " milestone";
+
+      let dirArrow = "";
+      if (c.idx < 24) {
+        if ((c.idx + 1) % 5 === 0) dirArrow = "⤵";
+        else dirArrow = gp.goingLeft ? "←" : "→";
+      }
+
+      return `
+        <div class="${cls}" data-life-stop="${c.idx}" style="grid-row:${gp.row};grid-column:${gp.col};">
+          <span class="life-stop-num">${c.idx}</span>
+          <span class="life-stop-dir">${dirArrow}</span>
+          <span class="life-stop-ico">${c.emoji}</span>
+          <span class="life-stop-lbl">${c.name}</span>
+        </div>`;
+    })
+    .join("");
+
+  const eventTitle = animOverride && animOverride.banner ? animOverride.banner : (evt && evt.banner ? evt.banner : "🌅 Estrada Aberta!");
+  const eventSub = animOverride && animOverride.sub ? animOverride.sub : (evt && evt.sub ? evt.sub : "Gire a roleta para avançar com seu conversível pela pista!");
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;padding:10px;">
+      ${turnBanner}
+
+      <div class="life-profiles">
+        <div class="life-profile-card u-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#67e8f9;font-size:0.76rem;">🚙 Você</strong>
+            <span>${u.married ? "💍" : ""}${u.pet ? "🐶" : ""}${u.house ? u.house.emoji : ""}</span>
+          </div>
+          <div style="font-size:0.64rem;color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${u.career || "-"}</div>
+          <div class="life-badges-row">
+            <span class="life-pill" style="color:#fde68a;">💵 R$${u.cash}</span>
+            <span class="life-pill" style="color:#6ee7b7;">💼 +R$${u.salary}</span>
+            <span class="life-pill" style="color:#f9a8d4;">😊 ${u.joy}</span>
+          </div>
+        </div>
+
+        <div class="life-profile-card r-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#d8b4fe;font-size:0.76rem;">🛸 Robô</strong>
+            <span>${r.married ? "💍" : ""}${r.house ? r.house.emoji : ""}</span>
+          </div>
+          <div style="font-size:0.64rem;color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.career_emoji || "🤖"} ${r.career}</div>
+          <div class="life-badges-row">
+            <span class="life-pill" style="color:#fde68a;">💵 R$${r.cash}</span>
+            <span class="life-pill" style="color:#6ee7b7;">💼 +R$${r.salary}</span>
+            <span class="life-pill" style="color:#f9a8d4;">😊 ${r.joy}</span>
+          </div>
+        </div>
+      </div>
+
+  const canSpin = (st.turn === "user" && st.phase === "spin" && !window.IS_ROBOT_SPEAKING && !animOverride && st.status !== "finished");
+
+      <!-- Palco da Roleta Giratória + Evento Atual -->
+      <div class="life-wheel-stage">
+        <div class="life-wheel-box ${canSpin ? 'wheel-clickable pulse-glow' : ''}" 
+             onclick="${canSpin ? "sendGameAction('life','spin')" : "onGameItemClicked('life')"}" 
+             style="cursor:${canSpin ? 'pointer' : 'default'};">
+          <div class="life-wheel-pointer" id="life-wheel-pointer">
+            <svg viewBox="0 0 28 32" width="26" height="30">
+              <polygon points="14,30 3,6 25,6" fill="#ef4444" stroke="#ffffff" stroke-width="2.2"/>
+              <circle cx="14" cy="8" r="4" fill="#fde047"/>
+            </svg>
+          </div>
+          <div class="life-wheel-rotor" id="life-wheel-rotor" style="transform:rotate(${WHEEL_ROTATION_DEG}deg);">
+            ${svgLifeWheelRotor()}
+          </div>
+          <div class="life-wheel-hub-overlay" id="life-wheel-hub">${hubLabel}</div>
+        </div>
+
+        <div style="flex:1;">
+          <div class="die-action-hint" style="justify-content:flex-start;margin-bottom:6px;">
+            ${st.status === "finished" ? "" :
+              (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
+              (canSpin ? '<span class="badge-tap-roll">👆 Toque na roleta para girar</span>' :
+              '<span class="badge-robot-turn">🤖 Vez do Robô</span>'))}
+          </div>
+          <div class="life-event-card">
+          <div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;font-weight:800;">Último Acontecimento</div>
+          <div style="font-size:0.84rem;font-weight:900;color:#fff;margin:3px 0;">${eventTitle}</div>
+          <div style="font-size:0.7rem;color:#cbd5e1;line-height:1.32;">${eventSub}</div>
+        </div>
+        </div>
+      </div>
+
+      ${actionBlock}
+
+      <!-- Estrada da Vida em Serpentina com Carros Animados -->
+      <div class="life-road-map board-stage-wrap" id="life-road-stage">
+        <svg class="life-road-svg-bg" id="life-road-svg"></svg>
+        <div class="life-road-grid">${roadStopsHtml}</div>
+        <div class="pawns-overlay">
+          <div class="life-car-pawn" id="life-car-user"></div>
+          <div class="life-car-pawn" id="life-car-robot"></div>
+        </div>
+      </div>
+
+      <div class="game-log">${(st.log || []).map((l) => `<div>${l}</div>`).join("")}</div>
+    </div>
+  `;
+
+  requestAnimationFrame(() => {
+    drawLifeRoadHighwaySVG();
+    positionLifeCars(uPos, rPos, u, r);
+  });
+}
+
+async function spinWheelPhysics(targetVal) {
+  const rotor = document.getElementById("life-wheel-rotor");
+  const pointer = document.getElementById("life-wheel-pointer");
+  const hub = document.getElementById("life-wheel-hub");
+  if (!rotor) return;
+
+  const startDeg = WHEEL_ROTATION_DEG;
+  const sliceCenter = (targetVal - 1) * 36;
+  const desiredMod = (360 - sliceCenter) % 360;
+  const currentMod = ((startDeg % 360) + 360) % 360;
+  let deltaMod = (desiredMod - currentMod + 360) % 360;
+  const jitter = (Math.random() - 0.5) * 12;
+  const totalDelta = 360 * 5 + deltaMod + jitter;
+  const endDeg = startDeg + totalDelta;
+
+  const duration = 2150;
+  const t0 = performance.now();
+  let lastPegBucket = Math.floor((startDeg + 18) / 36);
+
+  await new Promise((resolve) => {
+    function frame(now) {
+      const p = Math.min(1, (now - t0) / duration);
+      const ease = 1 - Math.pow(1 - p, 3.6);
+      const curDeg = startDeg + totalDelta * ease;
+      rotor.style.transform = `rotate(${curDeg.toFixed(1)}deg)`;
+
+      const pegBucket = Math.floor((curDeg + 18) / 36);
+      if (pegBucket > lastPegBucket) {
+        lastPegBucket = pegBucket;
+        const shownSlice = (((10 - (pegBucket % 10)) % 10) + 10) % 10 + 1;
+        if (hub) hub.textContent = shownSlice;
+        if (pointer) {
+          pointer.classList.add("tick-kick");
+          setTimeout(() => pointer.classList.remove("tick-kick"), 50);
+        }
+        GameSFX.wheelTick();
+      }
+
+      if (p < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        WHEEL_ROTATION_DEG = endDeg;
+        if (hub) hub.textContent = targetVal;
+        resolve();
+      }
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+async function animateLifeTurn(container, prevState, nextState, evt) {
+  if (evt.type === "house_bought") {
+    GameSFX.coin(true);
+    return;
+  }
+  if (evt.type !== "spin") return;
+
+  const isRobot = evt.who === "robot";
+  let curU = isRobot ? nextState.user.pos : evt.from_pos;
+  let curR = isRobot ? evt.from_pos : nextState.robot.pos;
+  const uInfoPrev = prevState && prevState.user ? prevState.user : nextState.user;
+  const rInfoPrev = prevState && prevState.robot ? prevState.robot : nextState.robot;
+
+  renderLife(container, prevState || nextState, {
+    uPos: curU,
+    rPos: curR,
+    hubText: "...",
+    banner: isRobot ? "🤖 Robô girando a roleta!" : "🎡 Girando a roleta!",
+    sub: "Olhe a roda desacelerando...",
+    statusMsg: "Aguardando a roleta parar...",
+  });
+  await sleep(50);
+
+  // 1. Física da Roleta Girando com Ponteiro Oscilante
+  await spinWheelPhysics(evt.val);
+  await sleep(280);
+
+  // 2. Carro dirigindo casa por casa pela Estrada da Vida
+  const stage = document.getElementById("life-road-stage");
+  const carEl = document.getElementById(isRobot ? "life-car-robot" : "life-car-user");
+  if (carEl) carEl.classList.add("driving");
+
+  const paydaysSet = new Set(evt.paydays_hit || []);
+
+  for (const stepIdx of evt.steps_path || []) {
+    if (isRobot) curR = stepIdx;
+    else curU = stepIdx;
+
+    stage?.querySelectorAll(".life-stop.step-active").forEach((el) => el.classList.remove("step-active"));
+    const stopEl = stage?.querySelector(`[data-life-stop="${stepIdx}"]`);
+    if (stopEl) stopEl.classList.add("step-active");
+
+    positionLifeCars(curU, curR, uInfoPrev, rInfoPrev);
+    GameSFX.step(isRobot);
+
+    if (paydaysSet.has(stepIdx)) {
+      GameSFX.coin(true);
+      spawnBoardPop(stage, stopEl, `💰 +R$ ${evt.salary_each}!`, "pos");
+    }
+    await sleep(215);
+  }
+
+  if (carEl) carEl.classList.remove("driving");
+
+  const finalStop = stage?.querySelector(`[data-life-stop="${evt.to_pos}"]`);
+  if (evt.joy_delta && evt.joy_delta > 0) {
+    spawnBoardPop(stage, finalStop, `+${evt.joy_delta} 😊`, "gold");
+  }
+  await sleep(460);
+}
+
+// ============================================================================
+// 4. JOKENPÔ AO VIVO (ARENA DE DUELO COM JO-KEN-PÔ E ONDA DE IMPACTO)
+// ============================================================================
+function renderJokenpo(container, st, animDuel = null) {
+  const names = { rock: "Pedra", paper: "Papel", scissors: "Tesoura" };
+  const lr = st.last_round;
+
+  const uHandChoice = animDuel ? animDuel.uChoice : (lr ? lr.user : "rock");
+  const rHandChoice = animDuel ? animDuel.rChoice : (lr ? lr.robot : "rock");
+  const pumping = Boolean(animDuel && animDuel.pumping);
+  const boom = Boolean(animDuel && animDuel.boom);
+  const vsText = animDuel ? animDuel.vsText : "VS";
+
+  let uExtra = "";
+  let rExtra = "";
+  let bannerTxt = "Escolha sua jogada abaixo para desafiar o Robô!";
+  if (!animDuel && lr) {
+    if (lr.result === "user") {
+      uExtra = "win-pop";
+      rExtra = "lose-dim";
+      bannerTxt = `✅ ${names[lr.user]} vence ${names[lr.robot]}! Ponto para Você!`;
+    } else if (lr.result === "robot") {
+      rExtra = "win-pop";
+      uExtra = "lose-dim";
+      bannerTxt = `🤖 ${names[lr.robot]} vence ${names[lr.user]}! Ponto do Robô!`;
+    } else {
+      bannerTxt = `⚡ Empate eletrizante! Ambos jogaram ${names[lr.user]}!`;
+    }
+  } else if (animDuel) {
+    bannerTxt = "Prepare-se para o impacto...";
+  }
+
+  const uScore = animDuel ? animDuel.uScore : st.user_score;
+  const rScore = animDuel ? animDuel.rScore : st.robot_score;
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;text-align:center;">
+      <div style="display:flex;justify-content:space-around;align-items:center;margin-bottom:10px;">
+        <div>
+          <div style="font-size:0.75rem;font-weight:800;color:#67e8f9;">🧑 Você</div>
+          <div class="jkp-orbs">
+            <span class="jkp-orb ${uScore >= 1 ? "lit-cyan" : ""}"></span>
+            <span class="jkp-orb ${uScore >= 2 ? "lit-cyan" : ""}"></span>
+          </div>
+        </div>
+        <div style="font-size:0.74rem;font-weight:800;color:var(--text-muted);">MELHOR DE 3</div>
+        <div>
+          <div style="font-size:0.75rem;font-weight:800;color:#d8b4fe;">🤖 Robô</div>
+          <div class="jkp-orbs">
+            <span class="jkp-orb ${rScore >= 1 ? "lit-purple" : ""}"></span>
+            <span class="jkp-orb ${rScore >= 2 ? "lit-purple" : ""}"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="jkp-stage">
+        <div class="jkp-duel-row">
+          <div class="jkp-fighter-hand ${pumping ? "pump-left" : ""} ${uExtra}">
+            ${svgJokenpoHand(uHandChoice, "user")}
+          </div>
+          <div class="jkp-vs-badge" id="jkp-vs-text">${vsText}</div>
+          <div class="jkp-shockwave ${boom ? "boom" : ""}"></div>
+          <div class="jkp-fighter-hand ${pumping ? "pump-right" : ""} ${rExtra}">
+            ${svgJokenpoHand(rHandChoice, "robot")}
+          </div>
+        </div>
+        <div style="font-size:0.8rem;font-weight:800;color:#f1f5f9;margin-top:6px;">${bannerTxt}</div>
+      </div>
+
+      ${
+        st.status === "finished" && !animDuel
+          ? `<div>
+               <h3 style="margin-bottom:10px;">${st.winner === "user" ? "🏆 Campeão do Jokenpô (+25 🪙)!" : "🤖 Vitória do Robô na Série!"}</h3>
+               <button class="btn btn-cyan btn-block" onclick="restartCurrentGame()">🔄 Jogar Nova Série</button>
+             </div>`
+          : `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:9px;">
+               <button class="jkp-choice-btn" ${animDuel ? "disabled" : ""} onclick="sendGameAction('jokenpo','play',{choice:'rock'})">
+                 ${svgJokenpoHand("rock", "user").replace('width="84" height="84"', 'width="48" height="48"')}
+                 <span>Pedra</span>
+               </button>
+               <button class="jkp-choice-btn" ${animDuel ? "disabled" : ""} onclick="sendGameAction('jokenpo','play',{choice:'paper'})">
+                 ${svgJokenpoHand("paper", "user").replace('width="84" height="84"', 'width="48" height="48"')}
+                 <span>Papel</span>
+               </button>
+               <button class="jkp-choice-btn" ${animDuel ? "disabled" : ""} onclick="sendGameAction('jokenpo','play',{choice:'scissors'})">
+                 ${svgJokenpoHand("scissors", "user").replace('width="84" height="84"', 'width="48" height="48"')}
+                 <span>Tesoura</span>
+               </button>
+             </div>`
+      }
+    </div>
+  `;
+}
+
+async function animateJokenpoTurn(container, prevState, nextState, evt) {
+  const prevU = prevState ? prevState.user_score : 0;
+  const prevR = prevState ? prevState.robot_score : 0;
+
+  renderJokenpo(container, nextState, {
+    uChoice: "rock",
+    rChoice: "rock",
+    pumping: true,
+    boom: false,
+    vsText: "JO...",
+    uScore: prevU,
+    rScore: prevR,
+  });
+
+  const vsEl = document.getElementById("jkp-vs-text");
+  GameSFX.step(false);
+  await sleep(330);
+  if (vsEl) vsEl.textContent = "KEN...";
+  GameSFX.step(true);
+  await sleep(330);
+  if (vsEl) vsEl.textContent = "PÔ!!";
+  GameSFX.step(false);
+  await sleep(310);
+
+  // Revelação com onda de choque!
+  renderJokenpo(container, nextState, {
+    uChoice: evt.user,
+    rChoice: evt.robot,
+    pumping: false,
+    boom: true,
+    vsText: "⚡",
+    uScore: nextState.user_score,
+    rScore: nextState.robot_score,
+  });
+
+  if (evt.result === "user") GameSFX.coin(true);
+  else if (evt.result === "robot") GameSFX.coin(false);
+  else GameSFX.wheelTick();
+
+  await sleep(620);
+}
+
+// ============================================================================
+// 5. CAÇA AO TESOURO (ILHA TROPICAL + PÁ ESCAVANDO + RADAR TÉRMICO)
+// ============================================================================
+function renderTreasure(container, st, diggingIdx = -1, shakeBomb = false) {
+  const mapIcon = { mega: "👑", gem: "💎", bomb: "💣", sand: "🐚" };
+  const boardSource = st.status === "finished" && st.revealed_board ? st.revealed_board : st.cells;
+  const hints = st.cell_hints || [];
+  const thermalPct = st.thermal_pct ?? 15;
+
+  const gridHtml = boardSource
+    .map((val, idx) => {
+      const opened = diggingIdx === idx ? false : st.cells[idx] !== null;
+      const showVal = opened || (st.status === "finished" && diggingIdx === -1) ? val : null;
+      const hLvl = hints[idx] ? `heat-${hints[idx]}` : "";
+      const isDigging = diggingIdx === idx;
+
+      return `
+        <div class="treasure-cell ${opened ? `open ${hLvl}` : ""} ${isDigging ? "digging-anim" : ""}"
+             data-trs-cell="${idx}"
+             style="${!opened && st.status === "finished" && diggingIdx === -1 ? "opacity:0.62;" : ""}"
+             onclick="${!opened && st.status !== "finished" && diggingIdx === -1 ? `sendGameAction('treasure','dig',{cell:${idx}})` : ""}">
+          ${isDigging ? "⛏️" : showVal ? mapIcon[showVal] || "🐚" : `<span style="font-size:0.9rem;opacity:0.45;">🏝️</span>`}
+        </div>`;
+    })
+    .join("");
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;padding:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.82rem;font-weight:900;">
+        <span>⛏️ Pás: ${"⛏️".repeat(Math.max(0, st.picks_left)) || "0"} (${st.picks_left})</span>
+        <span style="color:#fde68a;">🪙 BotCoins: +${st.coins_won}</span>
+      </div>
+
+      <!-- Termômetro / Radar Térmico Animado -->
+      <div class="trs-radar-wrap">
+        <div style="display:flex;justify-content:space-between;font-size:0.65rem;font-weight:800;color:#cbd5e1;">
+          <span>❄️ Congelando</span>
+          <span>🌤️ Morno</span>
+          <span>🔥 PELANDO!</span>
+        </div>
+        <div class="trs-thermo-track">
+          <div class="trs-thermo-needle" style="left:${thermalPct}%;"></div>
+        </div>
+        <div style="margin-top:7px;font-size:0.76rem;font-weight:800;text-align:center;color:#f8fafc;">
+          ${st.last_hint}
+        </div>
+      </div>
+
+      <div class="trs-ocean-frame board-stage-wrap ${shakeBomb ? "bomb-shake" : ""}" id="trs-stage">
+        <div class="treasure-grid">${gridHtml}</div>
+      </div>
+
+      ${st.status === "finished" && diggingIdx === -1 ? `<button class="btn btn-cyan btn-block" onclick="restartCurrentGame()">🗺️ Explorar Nova Ilha</button>` : ""}
+    </div>
+  `;
+}
+
+async function animateTreasureTurn(container, prevState, nextState, evt) {
+  renderTreasure(container, prevState || nextState, evt.cell, false);
+  GameSFX.step(false);
+  await sleep(380);
+
+  const isBomb = evt.found === "bomb";
+  renderTreasure(container, nextState, -1, isBomb);
+  await sleep(30);
+
+  const stage = document.getElementById("trs-stage");
+  const cellEl = stage?.querySelector(`[data-trs-cell="${evt.cell}"]`);
+
+  if (evt.found === "mega") {
+    GameSFX.ladder();
+    spawnBoardPop(stage, cellEl, "👑 +60 🪙 BAÚ!", "gold");
+  } else if (evt.found === "gem") {
+    GameSFX.coin(true);
+    spawnBoardPop(stage, cellEl, "💎 +15 🪙", "pos");
+  } else if (isBomb) {
+    GameSFX.boom();
+    spawnBoardPop(stage, cellEl, "💣 ARMADILHA!", "neg");
+  } else if (evt.heat_level === "hot") {
+    GameSFX.coin(true);
+    spawnBoardPop(stage, cellEl, "🔥 PELANDO!", "gold");
+  }
+  await sleep(420);
+}
+
+// ============================================================================
+// 6. ORÁCULO DE SILÍCIO (ESFERA MÍSTICA SVG VIVA + CARTA TAROT 3D)
+// ============================================================================
+function svgCrystalBallScene() {
+  return `
+    <svg viewBox="0 0 150 158" width="144" height="152">
+      <defs>
+        <radialGradient id="orbGlow" cx="45%" cy="40%" r="55%">
+          <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.9"/>
+          <stop offset="50%" stop-color="#9333ea" stop-opacity="0.78"/>
+          <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0.98"/>
+        </radialGradient>
+      </defs>
+      <!-- Base / Pedestal -->
+      <path d="M40 146 L110 146 L98 118 L52 118 Z" fill="#1e293b" stroke="#22d3ee" stroke-width="2"/>
+      <ellipse cx="75" cy="146" rx="40" ry="6" fill="#0f172a" stroke="#a855f7" stroke-width="2"/>
+      <!-- Esfera de Cristal -->
+      <circle cx="75" cy="68" r="54" fill="url(#orbGlow)" stroke="#e9d5ff" stroke-width="2.5"/>
+      <!-- Nebulosa Giratória -->
+      <g class="orc-nebula-spin">
+        <ellipse cx="75" cy="68" rx="38" ry="15" fill="none" stroke="rgba(34,211,238,0.55)" stroke-width="2" stroke-dasharray="8 6"/>
+        <ellipse cx="75" cy="68" rx="16" ry="38" fill="none" stroke="rgba(244,114,182,0.55)" stroke-width="2" stroke-dasharray="6 6"/>
+        <circle cx="58" cy="54" r="3" fill="#fde047"/>
+        <circle cx="94" cy="80" r="2.5" fill="#ffffff"/>
+        <circle cx="84" cy="48" r="2" fill="#67e8f9"/>
+      </g>
+      <!-- Reflexo do Vidro -->
+      <path d="M42 46 A38 38 0 0 1 72 24" fill="none" stroke="rgba(255,255,255,0.75)" stroke-width="4.5" stroke-linecap="round"/>
+    </svg>`;
+}
+
+function renderOracle(container, st, channeling = false, cardFlipped = true) {
+  const chips = [
+    "Vou ganhar no Banco Imobiliário hoje?",
+    "Devo pedir um lanche especial hoje?",
+    "Essa semana vai dar tudo certo?",
+  ];
+  const latest = st.history && st.history[0];
+
+  container.innerHTML = `
+    <div class="card" style="margin-top:0;text-align:center;">
+      <div class="orc-crystal-wrap ${channeling ? "channeling" : ""}" onclick="askOracleInput()" title="Toque para consultar o Oráculo">
+        ${svgCrystalBallScene()}
+      </div>
+
+      <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;">
+        ${channeling ? "⚡ Canalizando os astros de silício na esfera..." : "Faça uma pergunta ou toque na Bola de Cristal!"}
+      </p>
+
+      ${
+        latest || channeling
+          ? `
+        <div class="orc-card-scene">
+          <div class="orc-prophecy-card ${!channeling && cardFlipped ? "flipped" : ""}" id="orc-card-3d">
+            <div class="orc-card-face orc-card-back">
+              <span>✨ REVELANDO ARCANO DE SILÍCIO... ✨</span>
+            </div>
+            <div class="orc-card-face orc-card-front" style="border-color:${(latest && latest.color) || "#22d3ee"};">
+              <div style="font-size:0.68rem;font-weight:900;text-transform:uppercase;color:${(latest && latest.color) || "#67e8f9"};letter-spacing:0.05em;">
+                ${(latest && latest.card_icon) || "🔮"} ${escapeHtml((latest && latest.card_title) || "Profecia")}
+              </div>
+              <div style="font-size:0.72rem;color:#94a3b8;margin:4px 0;">"${escapeHtml((latest && latest.question) || "")}"</div>
+              <div style="font-size:0.86rem;font-weight:800;color:#fff;line-height:1.35;">
+                ${escapeHtml((latest && latest.answer) || "")}
+              </div>
+            </div>
+          </div>
+        </div>`
+          : ""
+      }
+
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input type="text" id="oracle-inp" class="input-dark" placeholder="Digite sua pergunta mística..." ${channeling ? "disabled" : ""}>
+        <button class="btn btn-purple" ${channeling ? "disabled" : ""} onclick="askOracleInput()">Consultar</button>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:8px;">
+        ${chips
+          .map(
+            (q) =>
+              `<button class="btn btn-ghost" style="font-size:0.68rem;padding:6px 10px;" ${channeling ? "disabled" : ""} onclick="sendGameAction('oracle','ask',{question:'${q}'})">${q}</button>`
+          )
+          .join("")}
+      </div>
+
+      <div class="game-log" style="text-align:left;">
+        ${(st.history || [])
+          .map(
+            (h) =>
+              `<div><strong>${h.card_icon || "🔮"} ${escapeHtml(h.question)}</strong><br><span style="color:#d8b4fe;">→ ${escapeHtml(h.answer)}</span></div>`
+          )
+          .join("") || "<div>Nenhuma profecia revelada ainda.</div>"}
+      </div>
+    </div>
+  `;
+}
+
+async function animateOracleTurn(container, prevState, nextState) {
+  renderOracle(container, nextState, true, false);
+  GameSFX.magic();
+  await sleep(1050);
+
+  renderOracle(container, nextState, false, false);
+  await sleep(60);
+  const cardEl = document.getElementById("orc-card-3d");
+  if (cardEl) cardEl.classList.add("flipped");
+  GameSFX.coin(true);
+  await sleep(750);
+}
+
+function askOracleInput() {
+  if (BUSY_ACTION || IS_ANIMATING) return;
+  const inp = document.getElementById("oracle-inp");
+  const q = (inp && inp.value.trim()) || "O destino sorri para mim hoje?";
+  if (inp) inp.value = "";
+  sendGameAction("oracle", "ask", { question: q });
+}

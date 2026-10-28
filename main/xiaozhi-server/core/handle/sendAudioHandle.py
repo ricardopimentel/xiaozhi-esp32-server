@@ -28,6 +28,7 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
         conn.tts.tts_audio_first_sentence = False
 
     if sentenceType == SentenceType.FIRST:
+        conn.client_is_speaking = True
         # 同一句子的后续消息加入流控队列，其他情况立即发送
         if (
             hasattr(conn, "audio_rate_controller")
@@ -50,9 +51,39 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
     # 发送结束消息（如果是最后一个文本）
     # 通话需要维持speaking状态
     if not conn.calling and sentenceType == SentenceType.LAST:
-        await send_tts_message(conn, "stop", None)
+        # Fala espontanea, companion app, jogos ou encerramento programado: envia standby
+        if conn.close_after_chat or getattr(conn, 'is_proactive_turn', False) or getattr(conn, 'is_companion_turn', False):
+            conn.close_after_chat = False
+            conn.is_proactive_turn = False
+            conn.is_companion_turn = False
+            conn.server_standby = True
+            conn.standby_after_tts_ts = time.time()
+            conn.reset_audio_states()
+            conn.logger.bind(tag=TAG).info(
+                'Fala concluida (retornando a Idle/Standby sem abrir microfone).'
+            )
+            await send_tts_message(conn, 'standby', None)
+            return
+
         if conn.close_after_chat:
+            try:
+                from core.console.proactive_service import get_proactive_service
+                if get_proactive_service().get_config().get("enabled", True):
+                    conn.close_after_chat = False
+                    conn.server_standby = True
+                    conn.standby_after_tts_ts = time.time()
+                    conn.reset_audio_states()
+                    conn.logger.bind(tag=TAG).info(
+                        "Conversa encerrada (close_after_chat): aguardando término da fala e enviando robô para Standby."
+                    )
+                    await send_tts_message(conn, "standby", None)
+                    return
+            except Exception:
+                pass
+            await send_tts_message(conn, "stop", None)
             await conn.close()
+        else:
+            await send_tts_message(conn, "stop", None)
 
 
 async def _wait_for_audio_completion(conn: "ConnectionHandler"):
@@ -223,7 +254,9 @@ def _start_background_sender(conn: "ConnectionHandler", rate_controller, flow_co
         if conn.client_abort:
             raise asyncio.CancelledError("客户端已中止")
 
-        conn.last_activity_time = time.time() * 1000
+        now_ms = time.time() * 1000
+        conn.last_activity_time = now_ms
+        conn.last_voice_activity_time = now_ms
         await _do_send_audio(conn, packet, flow_control)
 
     # 使用 start_sending 启动后台循环
@@ -247,7 +280,9 @@ async def _send_audio_with_rate_control(
         if conn.client_abort:
             return
 
-        conn.last_activity_time = time.time() * 1000
+        now_ms = time.time() * 1000
+        conn.last_activity_time = now_ms
+        conn.last_voice_activity_time = now_ms
 
         if send_delay_ms > 0:
             # 自定义节奏模式：所有包入队按 send_delay 发（关闭预缓冲）
@@ -274,7 +309,8 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
         await _send_to_mqtt_gateway(conn, opus_packet, timestamp, sequence)
     else:
         # 直接发送opus数据包
-        await conn.websocket.send(opus_packet)
+        if getattr(conn, "websocket", None) is not None:
+            await conn.websocket.send(opus_packet)
 
     # 更新流控状态
     flow_control["packet_count"] = packet_index + 1
@@ -290,31 +326,39 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
         message["text"] = textUtils.check_emoji(text)
 
     # TTS播放结束
-    if state == "stop":
+    if state == "stop" or (state == "standby" and getattr(conn, "client_is_speaking", False)):
         # 保存当前的 sentence_id，用于后续判断是否是当前轮次
         current_sentence_id = conn.sentence_id
         # 播放提示音
-        tts_notify = conn.config.get("enable_stop_tts_notify", False)
-        if tts_notify:
-            stop_tts_notify_voice = conn.config.get(
-                "stop_tts_notify_voice", "config/assets/tts_notify.mp3"
-            )
-            audios = await audio_to_data(stop_tts_notify_voice, is_opus=True)
-            await sendAudio(conn, audios)
+        if state == "stop":
+            tts_notify = conn.config.get("enable_stop_tts_notify", False)
+            if tts_notify:
+                stop_tts_notify_voice = conn.config.get(
+                    "stop_tts_notify_voice", "config/assets/tts_notify.mp3"
+                )
+                audios = await audio_to_data(stop_tts_notify_voice, is_opus=True)
+                await sendAudio(conn, audios)
         # 等待所有音频包发送完成
         await _wait_for_audio_completion(conn)
+        if state == "standby":
+            # Aguarda os últimos pacotes do buffer do ESP32 terminarem de tocar no alto-falante
+            await asyncio.sleep(0.5)
 
         # 检查是否是当前轮次
-        if current_sentence_id != conn.sentence_id:
+        if state == "stop" and current_sentence_id != conn.sentence_id:
             return
 
         # 停止音频发送循环（仅在流控器已初始化时调用）
         if hasattr(conn, "audio_rate_controller") and conn.audio_rate_controller:
             conn.audio_rate_controller.stop_sending()
         conn.clearSpeakStatus()
+        now_ms = time.time() * 1000
+        conn.last_activity_time = now_ms
+        conn.last_voice_activity_time = now_ms
 
     # 发送消息到客户端
-    await conn.websocket.send(json.dumps(message))
+    if getattr(conn, "websocket", None) is not None:
+        await conn.websocket.send(json.dumps(message))
 
 
 async def send_stt_message(conn: "ConnectionHandler", text):
@@ -340,9 +384,10 @@ async def send_stt_message(conn: "ConnectionHandler", text):
         # 如果不是JSON格式，直接使用原始文本
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
-    await conn.websocket.send(
-        json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
-    )
+    if getattr(conn, "websocket", None) is not None:
+        await conn.websocket.send(
+            json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
+        )
     await send_tts_message(conn, "start")
     # 发送start消息后客户端状态会处于说话中状态，同步服务端状态
     conn.client_is_speaking = True
@@ -350,9 +395,10 @@ async def send_stt_message(conn: "ConnectionHandler", text):
 
 async def send_display_message(conn: "ConnectionHandler", text):
     """发送纯显示消息"""
-    message = {
-        "type": "stt",
-        "text": text,
-        "session_id": conn.session_id
-    }
-    await conn.websocket.send(json.dumps(message))
+    if getattr(conn, "websocket", None) is not None:
+        message = {
+            "type": "stt",
+            "text": text,
+            "session_id": conn.session_id
+        }
+        await conn.websocket.send(json.dumps(message))

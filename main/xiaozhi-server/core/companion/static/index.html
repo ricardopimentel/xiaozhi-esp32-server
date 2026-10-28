@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#070b14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Meu Robô • Companion App</title>
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/app/manifest.json">
+  <link rel="stylesheet" href="/app/static/style.css?v=7">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+  <script>
+    window.deferredInstallPrompt = null;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      window.deferredInstallPrompt = e;
+      window.dispatchEvent(new CustomEvent('pwa-prompt-ready'));
+    });
+  </script>
+</head>
+<body>
+  <div class="toast-container" id="toast-container"></div>
+
+  <div class="app-shell">
+    <!-- Topbar Fixa -->
+    <header class="topbar">
+      <div class="pet-brand" onclick="promptPetRename()" title="Toque para alterar o apelido">
+        <span class="conn-dot" id="conn-dot"></span>
+        <div class="pet-title-wrap">
+          <h1><span id="pet-name-display">Luquinhas</span> <span style="font-size:0.72rem;opacity:0.6;">✏️</span></h1>
+          <span class="sub" id="robot-status-sub">Conectando ao robô...</span>
+        </div>
+      </div>
+      <div class="topbar-actions" style="display:flex;align-items:center;gap:8px;">
+        <button class="install-pill-btn" id="topbar-install-btn" onclick="triggerAppInstall()" title="Instalar aplicativo no celular">
+          <span>📲</span> <span>Instalar</span>
+        </button>
+        <div class="coins-pill" title="BotCoins - Ganhe cuidando e jogando!">
+          <span>🪙</span>
+          <span id="botcoins-val">250</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Banner de Instalacao do App (PWA) -->
+    <div id="pwa-install-banner" class="pwa-install-banner" style="display:none;">
+      <div class="pwa-install-content">
+        <div class="pwa-install-icon">📲</div>
+        <div class="pwa-install-text">
+          <div class="pwa-install-title">Instalar Meu Robô</div>
+          <div class="pwa-install-sub">Toque para adicionar à sua tela inicial</div>
+        </div>
+      </div>
+      <button class="btn btn-cyan btn-sm" id="btn-install-app" onclick="triggerAppInstall()">Instalar</button>
+      <button class="pwa-close-btn" onclick="dismissInstallBanner()" title="Fechar">✕</button>
+    </div>
+
+    <!-- ================================================================== -->
+    <!-- ABA 1: PET & STATUS EM TEMPO REAL                                  -->
+    <!-- ================================================================== -->
+    <section id="tab-pet" class="tab-section active">
+      <div class="robot-stage-card">
+        <div class="oled-bezel" id="oled-bezel">
+          <div class="fx-layer" id="fx-layer"></div>
+          <div class="oled-accessory" id="oled-accessory"></div>
+          <div class="oled-eyes" id="oled-eyes">
+            <div class="oled-eye"></div>
+            <div class="oled-eye"></div>
+          </div>
+          <div class="oled-mouth" id="oled-mouth"></div>
+          <span class="pet-hint-badge">👋 Deslize ou toque para fazer carinho</span>
+        </div>
+
+        <div class="speech-bubble">
+          <span class="spk-icon">💬</span>
+          <span id="robot-speech-text">Oi! Abre um jogo aí ou me manda um lanche!</span>
+        </div>
+
+        <div class="sensor-strip">
+          <div class="sensor-pill">
+            <span class="val" id="sens-temp">--°C</span>
+            <span class="lbl">🌡️ Quarto</span>
+          </div>
+          <div class="sensor-pill">
+            <span class="val" id="sens-hum">--%</span>
+            <span class="lbl">💧 Umidade</span>
+          </div>
+          <div class="sensor-pill">
+            <span class="val" id="sens-light">--%</span>
+            <span class="lbl">💡 Luz</span>
+          </div>
+          <div class="sensor-pill">
+            <span class="val" id="sens-age">1d</span>
+            <span class="lbl">🎂 Idade</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Alerta se estiver doente -->
+      <div id="sick-alert" class="card" style="display:none;border-color:#ef4444;background:rgba(127,29,29,0.35);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div>
+            <strong style="color:#fca5a5;font-size:0.88rem;">🤒 Seu robô está doentinho!</strong>
+            <p style="font-size:0.74rem;color:#fecaca;margin-top:2px;">Dê um remédio na Farmácia para curá-lo.</p>
+          </div>
+          <button class="btn btn-green" onclick="quickHeal()">💊 Curar</button>
+        </div>
+      </div>
+
+      <!-- Barras do Tamagotchi -->
+      <div class="card">
+        <div class="card-title">
+          <span>❤️ Sinais Vitais do Tamagotchi</span>
+          <span id="emo-badge" style="font-size:0.74rem;color:var(--cyan);">Feliz</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-head"><span>🍔 Energia / Fome</span><span id="val-hunger">80%</span></div>
+            <div class="progress-track"><div class="progress-fill fill-hunger" id="bar-hunger" style="width:80%;"></div></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-head"><span>🎮 Brincadeira</span><span id="val-fun">75%</span></div>
+            <div class="progress-track"><div class="progress-fill fill-fun" id="bar-fun" style="width:75%;"></div></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-head"><span>💚 Saúde</span><span id="val-health">95%</span></div>
+            <div class="progress-track"><div class="progress-fill fill-health" id="bar-health" style="width:95%;"></div></div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-head"><span>💖 Vínculo</span><span id="val-bond">40</span></div>
+            <div class="progress-track"><div class="progress-fill fill-bond" id="bar-bond" style="width:40%;"></div></div>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;">
+          <button class="btn btn-amber" onclick="switchTab('care')">🍔 Lanche</button>
+          <button class="btn btn-purple" onclick="switchTab('games')">🎲 Jogar</button>
+          <button class="btn btn-cyan" onclick="doPet()">💖 Cafuné</button>
+        </div>
+      </div>
+
+      <!-- Companheiro de Foco Pomodoro (Estilo Eilik) -->
+      <div class="card">
+        <div class="card-title">
+          <span>🍅 Foco Pomodoro com o Robô</span>
+          <span id="pomo-status-pill" style="font-size:0.72rem;color:var(--text-muted);">Inativo</span>
+        </div>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;">
+          O robô coloca óculos de leitura na tela, fica em silêncio estudando com você e comemora no final (+25 🪙)!
+        </p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <select id="pomo-minutes" class="input-dark" style="width:auto;min-width:115px;">
+            <option value="25">25 min (Padrão)</option>
+            <option value="15">15 min (Rápido)</option>
+            <option value="45">45 min (Deep)</option>
+            <option value="5">5 min (Teste)</option>
+          </select>
+          <div id="pomo-timer-text" style="font-size:1.35rem;font-weight:900;color:var(--cyan);font-variant-numeric:tabular-nums;">25:00</div>
+          <button class="btn btn-cyan" id="btn-pomo-toggle" onclick="togglePomodoro()">▶ Iniciar</button>
+        </div>
+      </div>
+
+      <!-- Rotina Diária Autônoma -->
+      <div class="card">
+        <div class="card-title">
+          <span>🕒 Rotina Atual na Mesa</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div id="routine-icon" style="font-size:2rem;background:rgba(34,211,238,0.1);padding:10px;border-radius:14px;">🤖</div>
+          <div>
+            <div id="routine-title" style="font-weight:800;font-size:0.9rem;">Companheiro de Bancada</div>
+            <div id="routine-desc" style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">Atento na mesa e pronto para interagir.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- ABA 2: CUIDAR (GASTRONOMIA & FARMÁCIA)                             -->
+    <!-- ================================================================== -->
+    <section id="tab-care" class="tab-section">
+      <div class="card" style="margin-top:0;">
+        <div class="card-title">
+          <span>🍔 Festival Gastronômico</span>
+          <span style="font-size:0.72rem;color:var(--text-muted);">Reações reais na tela & voz!</span>
+        </div>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:12px;">
+          Escolha um prato para enviar direto ao robô. Experimente dar pimenta ou açaí gelado para ver a reação dele!
+        </p>
+        <div class="catalog-grid" id="foods-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>💊 Maleta Médica & Farmácia</span>
+          <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.72rem;" onclick="runMedicalScan()">🩺 Check-up</button>
+        </div>
+        <div id="scan-result-box" style="display:none;margin-bottom:10px;padding:9px 11px;border-radius:11px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);font-size:0.76rem;color:#a7f3d0;"></div>
+        <div class="catalog-grid" id="meds-grid"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- ABA 3: JOGOS HÍBRIDOS (CELULAR + ROBÔ FÍSICO)                      -->
+    <!-- ================================================================== -->
+    <section id="tab-games" class="tab-section">
+      <!-- Lista de Jogos -->
+      <div id="games-hub-view">
+        <div class="card" style="margin-top:0;background:linear-gradient(135deg,rgba(139,92,246,0.22),rgba(6,182,212,0.14));border-color:rgba(168,85,247,0.35);">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <h2 style="font-size:1.02rem;font-weight:900;">🎲 Arena Híbrida Smartphone + Robô</h2>
+              <p style="font-size:0.74rem;color:#cbd5e1;margin-top:3px;">
+                Você joga no celular e o robô rola dados/roleta na tela dele, fala e sobe a <strong>% de Brincadeira</strong>!
+              </p>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;text-align:center;font-size:0.72rem;">
+            <div style="background:rgba(2,6,23,0.5);padding:6px;border-radius:10px;"><strong id="gstat-played">0</strong><br><span style="color:var(--text-muted)">Partidas</span></div>
+            <div style="background:rgba(2,6,23,0.5);padding:6px;border-radius:10px;"><strong id="gstat-won" style="color:var(--green)">0</strong><br><span style="color:var(--text-muted)">Suas Vitórias</span></div>
+            <div style="background:rgba(2,6,23,0.5);padding:6px;border-radius:10px;"><strong id="gstat-dice" style="color:var(--cyan)">0</strong><br><span style="color:var(--text-muted)">Dados Rolados</span></div>
+          </div>
+        </div>
+
+        <div class="games-hub-grid" style="margin-top:12px;">
+          <div class="game-hub-card" onclick="openGame('monopoly')">
+            <div class="game-hub-icon" style="background:rgba(245,158,11,0.16);border-color:rgba(245,158,11,0.4);">🎩</div>
+            <div class="game-hub-info">
+              <h3>Banco Imobiliário • Edição Tocantins</h3>
+              <p>Compre Palmas, Paraíso, Jalapão e Ipanema! 2 dados na tela do robô, aluguéis, hotéis, prisão com grades e negociação ao vivo.</p>
+            </div>
+          </div>
+
+          <div class="game-hub-card" onclick="openGame('life')">
+            <div class="game-hub-icon" style="background:rgba(236,72,153,0.16);border-color:rgba(236,72,153,0.4);">🎡</div>
+            <div class="game-hub-info">
+              <h3>Jogo da Vida • Pocket Life</h3>
+              <p>Gire a roleta colorida 1–10 na tela do robô! Escolha faculdade ou carreira, receba salários, compre mansão e aposente rico.</p>
+            </div>
+          </div>
+
+          <div class="game-hub-card" onclick="openGame('snakes_ladders')">
+            <div class="game-hub-icon" style="background:rgba(16,185,129,0.16);border-color:rgba(16,185,129,0.4);">🪜</div>
+            <div class="game-hub-info">
+              <h3>Escadas e Escorregadores</h3>
+              <p>Corrida até a casa 36! Role o dado agitando o celular ou clicando, suba escadas e veja o robô chorar quando escorregar!</p>
+            </div>
+          </div>
+
+          <div class="game-hub-card" onclick="openGame('jokenpo')">
+            <div class="game-hub-icon">✌️</div>
+            <div class="game-hub-info">
+              <h3>Jokenpô Ao Vivo (Melhor de 3)</h3>
+              <p>Pedra, Papel e Tesoura sincronizado: o robô revela a jogada na tela LCD no mesmo instante que você!</p>
+            </div>
+          </div>
+
+          <div class="game-hub-card" onclick="openGame('treasure')">
+            <div class="game-hub-icon">💎</div>
+            <div class="game-hub-info">
+              <h3>Caça ao Tesouro (Quente ou Frio)</h3>
+              <p>Escave a ilha 5x5 olhando para o rosto físico do robô: ele fica apaixonado quando está quente e congela quando está longe!</p>
+            </div>
+          </div>
+
+          <div class="game-hub-card" onclick="openGame('oracle')">
+            <div class="game-hub-icon" style="background:rgba(168,85,247,0.18);border-color:rgba(168,85,247,0.45);">🔮</div>
+            <div class="game-hub-info">
+              <h3>Oráculo & Bola de Cristal</h3>
+              <p>Faça qualquer pergunta e veja a Bola de Cristal brilhar na tela do robô com uma profecia falada!</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Arena Ativa -->
+      <div id="game-arena-view" style="display:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;">
+          <button class="btn btn-ghost" style="padding:7px 10px;font-size:0.78rem;" onclick="closeGameArena()">← Jogos</button>
+          <strong id="arena-title" style="font-size:0.88rem;text-align:center;flex:1;">Jogo</strong>
+          <div style="display:flex;gap:5px;">
+            <button class="btn btn-ghost" id="btn-arena-sfx" style="padding:7px 9px;font-size:0.82rem;" onclick="toggleGameSound()" title="Som dos jogos">🔊</button>
+            <button class="btn btn-ghost" style="padding:7px 10px;font-size:0.78rem;" onclick="restartCurrentGame()">🔄 Novo</button>
+          </div>
+        </div>
+
+        <div class="speech-bubble" style="margin-top:0;margin-bottom:10px;justify-content:space-between;align-items:center;">
+          <div style="display:flex;align-items:center;gap:7px;">
+            <span>🤖</span>
+            <span id="arena-speech" style="font-size:0.78rem;">Preparado para jogar!</span>
+          </div>
+          <span class="mini-badge" style="background:rgba(6,182,212,0.2);color:#67e8f9;flex-shrink:0;" id="arena-fun-pill">🎮 75%</span>
+        </div>
+
+        <div id="arena-body"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- ABA 4: LOJA DE ACESSÓRIOS & ÁLBUM DE CONQUISTAS                    -->
+    <!-- ================================================================== -->
+    <section id="tab-shop" class="tab-section">
+      <div class="card" style="margin-top:0;">
+        <div class="card-title">
+          <span>👑 Guarda-Roupa na Tela do Robô</span>
+          <span style="font-size:0.72rem;color:var(--cyan);">Aparece no LCD físico!</span>
+        </div>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-bottom:12px;">
+          Use suas BotCoins 🪙 para desbloquear chapéus, coroas e óculos que ficam desenhados no rosto do robô!
+        </p>
+        <div class="catalog-grid" id="accessories-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🏆 Álbum de Figurinhas & Conquistas</span>
+          <span id="ach-count-label" style="font-size:0.75rem;color:#fde68a;">0 / 12</span>
+        </div>
+        <div class="catalog-grid" id="achievements-grid"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================== -->
+    <!-- ABA 5: AO VIVO (MODO FESTA DJ & ESTÚDIO DE EXPRESSÕES)             -->
+    <!-- ================================================================== -->
+    <section id="tab-live" class="tab-section">
+      <div class="card" style="margin-top:0;background:linear-gradient(135deg,rgba(236,72,153,0.2),rgba(139,92,246,0.2));border-color:rgba(236,72,153,0.4);">
+        <div class="card-title">
+          <span>🎉 Modo Festa & Dance Party</span>
+          <span class="mini-badge" style="background:#ec4899;color:#fff;">Estilo EMO</span>
+        </div>
+        <p style="font-size:0.76rem;color:#e2e8f0;margin-bottom:10px;">
+          Ativa equalizador neon RGB e confetes na tela física do robô, aumenta a brincadeira em +12% e anima o ambiente!
+        </p>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.76rem;color:#cbd5e1;margin-bottom:12px;cursor:pointer;">
+          <input type="checkbox" id="chk-sync-ha">
+          <span>Sincronizar efeito colorido nas lâmpadas Home Assistant</span>
+        </label>
+        <button class="btn btn-purple btn-block" onclick="triggerDanceParty()">🎧 Soltar Modo Festa Agora!</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🗣️ Fazer o Robô Falar</span>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <input type="text" id="input-custom-speech" class="input-dark" placeholder="Digite algo para o robô falar na mesa..." maxlength="200">
+          <button class="btn btn-cyan" onclick="sendCustomSpeech()">Enviar</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>🎭 Soundboard de Reações no Rosto</span>
+        </div>
+        <p style="font-size:0.74rem;color:var(--text-muted);margin-bottom:10px;">
+          Toque para disparar instantaneamente uma expressão no visor do seu robô:
+        </p>
+        <div class="catalog-grid" id="puppet-grid" style="grid-template-columns:repeat(2,1fr);"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal Universal -->
+  <div class="modal-backdrop" id="app-modal" onclick="if(event.target===this)closeModal()">
+    <div class="modal-card" id="modal-content"></div>
+  </div>
+
+  <!-- Navegação Inferior -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" data-tab="pet" onclick="switchTab('pet')">
+      <span class="ico">🤖</span>
+      <span>Meu Pet</span>
+    </button>
+    <button class="nav-btn" data-tab="care" onclick="switchTab('care')">
+      <span class="ico">🍔</span>
+      <span>Cuidar</span>
+    </button>
+    <button class="nav-btn" data-tab="games" onclick="switchTab('games')">
+      <span class="ico">🎲</span>
+      <span>Jogos</span>
+    </button>
+    <button class="nav-btn" data-tab="shop" onclick="switchTab('shop')">
+      <span class="ico">👑</span>
+      <span>Loja</span>
+    </button>
+    <button class="nav-btn" data-tab="live" onclick="switchTab('live')">
+      <span class="ico">🎭</span>
+      <span>Ao Vivo</span>
+    </button>
+  </nav>
+
+  <!-- Modal Guia de Instalacao -->
+  <div id="install-guide-modal" class="modal-backdrop" onclick="if(event.target===this)closeInstallGuide()">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;display:flex;align-items:center;gap:8px;font-size:1.1rem;color:#f8fafc;">📲 Instalar Meu Robô</h3>
+        <button class="pwa-close-btn" onclick="closeInstallGuide()">✕</button>
+      </div>
+      <p style="font-size:0.86rem;color:#cbd5e1;line-height:1.45;margin-bottom:14px;">
+        Adicione o app à tela inicial do seu celular para abrir direto em tela cheia, sem barras de navegação!
+      </p>
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:12px;padding:12px;margin-bottom:12px;font-size:0.84rem;">
+        <div style="font-weight:700;color:#22d3ee;margin-bottom:6px;">No Samsung Internet / Google Chrome:</div>
+        <ol style="margin:0;padding-left:18px;color:#94a3b8;line-height:1.5;">
+          <li>Toque no menu de <strong>3 pontinhos (⋮)</strong> ou no ícone de menu no rodapé.</li>
+          <li>Selecione <strong>"Instalar aplicativo"</strong> ou <strong>"Adicionar à tela inicial"</strong>.</li>
+        </ol>
+      </div>
+      <div style="background:#020617;border:1px solid #1e293b;border-radius:12px;padding:12px;margin-bottom:16px;font-size:0.84rem;">
+        <div style="font-weight:700;color:#a855f7;margin-bottom:6px;">No iPhone (Safari):</div>
+        <ol style="margin:0;padding-left:18px;color:#94a3b8;line-height:1.5;">
+          <li>Toque no botão <strong>Compartilhar</strong> (quadrado com seta).</li>
+          <li>Role para baixo e selecione <strong>"Adicionar à Tela de Início"</strong>.</li>
+        </ol>
+      </div>
+      <button class="btn btn-cyan btn-block" onclick="closeInstallGuide()">Entendido!</button>
+    </div>
+  </div>
+
+  <script src="/app/static/app.js?v=7"></script>
+  <script src="/app/static/games.js?v=7"></script>
+</body>
+</html>
