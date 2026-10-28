@@ -33,15 +33,29 @@ window.onRobotSpeakingChanged = (speaking) => {
   }
 };
 
-function onGameItemClicked(gameType) {
-  if (window.IS_ROBOT_SPEAKING) {
-    showToast("🗣️ Aguarde o robô terminar de falar...");
-    return;
-  }
+function triggerRobotTurnNow(gameType) {
+  if (BUSY_ACTION || IS_ANIMATING) return;
   const st = window.APP_STATE.activeGames[gameType];
   if (!st || st.status === "finished") return;
   if (st.turn === "robot") {
-    showToast("🤖 É a vez do robô jogar agora!");
+    showToast("🤖 Fazendo jogada do robô...");
+    sendGameAction(gameType, "robot_turn", {});
+  }
+}
+
+function onGameItemClicked(gameType) {
+  const st = window.APP_STATE.activeGames[gameType];
+  if (!st || st.status === "finished") return;
+  if (st.turn === "robot") {
+    if (!BUSY_ACTION && !IS_ANIMATING) {
+      triggerRobotTurnNow(gameType);
+    } else {
+      showToast("✨ Concluindo animação...");
+    }
+    return;
+  }
+  if (window.IS_ROBOT_SPEAKING) {
+    showToast("🗣️ Aguarde o robô terminar de falar...");
     return;
   }
   if (IS_ANIMATING || BUSY_ACTION) {
@@ -431,6 +445,7 @@ async function sendGameAction(gameType, action, payload = {}) {
     ? JSON.parse(JSON.stringify(window.APP_STATE.activeGames[gameType]))
     : null;
 
+  let latestGame = null;
   try {
     const res = await apiPost("/api/app/game/action", {
       game_type: gameType,
@@ -438,6 +453,7 @@ async function sendGameAction(gameType, action, payload = {}) {
       payload,
     });
     if (res.success && res.game) {
+      latestGame = res.game;
       window.APP_STATE.activeGames[gameType] = res.game;
       if (res.speech) {
         setRobotSpeaking(true, Math.max(2600, res.speech.length * 85));
@@ -449,15 +465,15 @@ async function sendGameAction(gameType, action, payload = {}) {
       }
       if (CURRENT_GAME === gameType) {
         renderGameArena(gameType, res.game);
-        if (!window.IS_ROBOT_SPEAKING) {
-          scheduleRobotTurnIfNeeded(gameType, res.game);
-        }
       }
     }
     return res;
   } finally {
     IS_ANIMATING = false;
     BUSY_ACTION = false;
+    if (CURRENT_GAME && latestGame) {
+      scheduleRobotTurnIfNeeded(CURRENT_GAME, latestGame);
+    }
   }
 }
 
@@ -507,16 +523,24 @@ function scheduleRobotTurnIfNeeded(gameType, state) {
 
   if (!isRobotTurn) return;
 
-  // Se o robô estiver falando ou animando, não dispara ainda. Aguardará o término da fala.
+  // Se o robô ainda estiver falando ou ocupado com animação, NÃO descarta: tenta novamente em 400ms!
   if (window.IS_ROBOT_SPEAKING || IS_ANIMATING || BUSY_ACTION) {
+    ROBOT_TURN_TIMER = setTimeout(() => {
+      if (CURRENT_GAME === gameType) {
+        scheduleRobotTurnIfNeeded(gameType, window.APP_STATE.activeGames[gameType] || state);
+      }
+    }, 400);
     return;
   }
 
+  // Liberado: aguarda 650ms de pausa natural e joga
   ROBOT_TURN_TIMER = setTimeout(() => {
     if (CURRENT_GAME === gameType && !BUSY_ACTION && !IS_ANIMATING && !window.IS_ROBOT_SPEAKING) {
       sendGameAction(gameType, "robot_turn", {});
+    } else if (CURRENT_GAME === gameType) {
+      scheduleRobotTurnIfNeeded(gameType, window.APP_STATE.activeGames[gameType] || state);
     }
-  }, 600);
+  }, 650);
 }
 
 // ============================================================================
@@ -997,7 +1021,7 @@ function renderMonopoly(container, st, animState = null) {
       ? `<div class="turn-banner speaking-turn" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;"><span>🗣️ ROBÔ FALANDO...</span><span>Aguarde a narração</span></div>`
       : st.turn === "user"
       ? `<div class="turn-banner user-turn"><span>🧑 SUA VEZ! ${st.phase === "decision" ? "Decida sobre o imóvel abaixo" : "Toque nos dados no centro para rolar"}</span><span>R$ ${uCash}</span></div>`
-      : `<div class="turn-banner robot-turn"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span>Aguarde a jogada</span></div>`;
+      : `<div class="turn-banner robot-turn" onclick="triggerRobotTurnNow('snakes_ladders')" style="cursor:pointer;" title="Toque para jogar pelo robô se desejar"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span style="font-size:0.72rem;opacity:0.85;">Aguarde ou toque ⚡</span></div>`;
 
   let controls = "";
   if (animState) {
