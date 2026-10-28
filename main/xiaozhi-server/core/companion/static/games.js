@@ -194,6 +194,43 @@ const GameSFX = {
       setTimeout(() => playTone(f, 0.18, "sine", 0.1), i * 110)
     );
   },
+  cardDraw() {
+    haptic(15);
+    playTone(520, 0.07, "triangle", 0.13, 840);
+  },
+  cardSnap() {
+    haptic(25);
+    playTone(850, 0.05, "square", 0.16, 210);
+  },
+  cardSwoosh() {
+    playTone(340, 0.12, "sine", 0.11, 720);
+  },
+  cardSlide() {
+    haptic(10);
+    playTone(420, 0.06, "triangle", 0.09, 310);
+  },
+  wildBoom() {
+    haptic([40, 30, 70]);
+    [330, 440, 554, 659, 880].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.18, "sine", 0.14), i * 45)
+    );
+    playTone(130, 0.35, "sawtooth", 0.22, 55);
+  },
+  skip() {
+    haptic([30, 20, 30]);
+    playTone(720, 0.12, "sawtooth", 0.15, 260);
+  },
+  unoAlert() {
+    haptic([30, 30, 50, 40, 60]);
+    [587, 740, 880, 1175].forEach((f, i) =>
+      setTimeout(() => playTone(f, 0.16, "triangle", 0.18), i * 80)
+    );
+  },
+  penaltyAlert() {
+    haptic([50, 40, 50]);
+    playTone(310, 0.14, "sawtooth", 0.2, 160);
+    setTimeout(() => playTone(260, 0.18, "sawtooth", 0.22, 120), 160);
+  },
 };
 
 function toggleGameSound() {
@@ -2273,10 +2310,11 @@ function renderUno(container, st) {
 
   container.innerHTML = `
     <div class="uno-arena-wrapper">
+      <div id="uno-anim-layer" class="uno-anim-layer"></div>
       ${bannerHtml}
 
       <!-- Top: Robô Companion -->
-      <div class="uno-robot-section">
+      <div class="uno-robot-section" id="uno-robot-target">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:0.84rem;">
             <span>🤖 Robô</span>
@@ -2293,6 +2331,7 @@ function renderUno(container, st) {
       <div class="uno-table-center">
         <!-- Monte de Compras -->
         <div class="uno-pile-box uno-draw-pile ${isUserTurn && !window.IS_ROBOT_SPEAKING ? 'pile-clickable' : ''}"
+             id="uno-draw-pile-target"
              onclick="${isUserTurn && !window.IS_ROBOT_SPEAKING ? 'drawUnoCard()' : ''}">
           <div class="uno-pile-stack">
             <div class="uno-stack-under under-2"></div>
@@ -2315,7 +2354,7 @@ function renderUno(container, st) {
         </div>
 
         <!-- Monte de Descarte -->
-        <div class="uno-pile-box uno-discard-pile" style="filter:drop-shadow(0 0 12px ${activeColorHex}66);">
+        <div class="uno-pile-box uno-discard-pile" id="uno-discard-pile-target" style="filter:drop-shadow(0 0 12px ${activeColorHex}66);">
           <div class="uno-top-card-wrapper">
             ${svgUnoCard(st.top_card, false, false)}
           </div>
@@ -2326,7 +2365,7 @@ function renderUno(container, st) {
       </div>
 
       <!-- Bottom: Mão do Usuário -->
-      <div class="uno-user-section">
+      <div class="uno-user-section" id="uno-user-target">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <div style="font-weight:700;font-size:0.84rem;color:#f8fafc;">
             🃏 Sua Mão <span style="color:var(--text-muted);font-size:0.75rem;">(${userHand.length} cartas)</span>
@@ -2346,22 +2385,245 @@ function renderUno(container, st) {
   `;
 }
 
+async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, isUser) {
+  const cardEl = document.createElement("div");
+  cardEl.className = "uno-flying-card";
+  const hasFace = Boolean(isUser && cardObj);
+  cardEl.innerHTML = hasFace ? svgUnoCard(cardObj, false, false) : svgUnoBackCard(false);
+  cardEl.style.left = `${fromPos.x - 33}px`;
+  cardEl.style.top = `${fromPos.y - 48}px`;
+  layer.appendChild(cardEl);
+
+  if (typeof GameSFX !== "undefined" && GameSFX.cardDraw) GameSFX.cardDraw();
+
+  const dxCenter = centerPos.x - fromPos.x;
+  const dyCenter = centerPos.y - fromPos.y;
+
+  // Fase 1: Sai do monte e vem pro centro da mesa (aumenta para mostrar qual carta é)
+  if (cardEl.animate) {
+    const popAnim = cardEl.animate([
+      {
+        transform: "translate(0, 0) scale(0.8) rotate(-8deg)",
+        opacity: 0.8
+      },
+      {
+        transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.25 : 1.05}) rotate(0deg)`,
+        opacity: 1
+      }
+    ], {
+      duration: 320,
+      easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+      fill: "forwards"
+    });
+    await popAnim.finished;
+  } else {
+    cardEl.style.transform = `translate(${dxCenter}px, ${dyCenter}px) scale(1.15)`;
+    await new Promise(r => setTimeout(r, 320));
+  }
+
+  // Pausa dramática para o jogador ver a carta sorteada
+  await new Promise(r => setTimeout(r, hasFace ? 350 : 180));
+
+  if (typeof GameSFX !== "undefined" && GameSFX.cardSlide) GameSFX.cardSlide();
+
+  // Fase 2: Desliza até a mão/deck do jogador
+  const dxDest = toPos.x - fromPos.x;
+  const dyDest = toPos.y - fromPos.y;
+
+  if (cardEl.animate) {
+    const dropAnim = cardEl.animate([
+      {
+        transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.25 : 1.05}) rotate(0deg)`,
+        opacity: 1
+      },
+      {
+        transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 4 : -4}deg)`,
+        opacity: 0.1
+      }
+    ], {
+      duration: 320,
+      easing: "cubic-bezier(0.32, 0, 0.67, 0)",
+      fill: "forwards"
+    });
+    await dropAnim.finished;
+  }
+  cardEl.remove();
+}
+
+function spawnUnoColorWave(layer, centerPos, color) {
+  const hex = UNO_COLOR_HEX[color] || "#22d3ee";
+  const wave = document.createElement("div");
+  wave.className = "uno-color-wave";
+  wave.style.left = `${centerPos.x}px`;
+  wave.style.top = `${centerPos.y}px`;
+  wave.style.borderColor = hex;
+  wave.style.boxShadow = `0 0 35px ${hex}`;
+  layer.appendChild(wave);
+  if (wave.animate) {
+    wave.animate([
+      { transform: "translate(-50%, -50%) scale(0.2)", opacity: 0.9 },
+      { transform: "translate(-50%, -50%) scale(2.8)", opacity: 0 }
+    ], {
+      duration: 650,
+      easing: "ease-out"
+    }).finished.then(() => wave.remove());
+  } else {
+    setTimeout(() => wave.remove(), 650);
+  }
+}
+
+function spawnUnoEffectStamp(layer, pos, text) {
+  const stamp = document.createElement("div");
+  stamp.className = "uno-effect-stamp";
+  stamp.textContent = text;
+  stamp.style.left = `${pos.x}px`;
+  stamp.style.top = `${pos.y}px`;
+  layer.appendChild(stamp);
+  if (stamp.animate) {
+    stamp.animate([
+      { transform: "translate(-50%, -50%) scale(0.4) rotate(-10deg)", opacity: 0 },
+      { transform: "translate(-50%, -50%) scale(1.18) rotate(4deg)", opacity: 1, offset: 0.35 },
+      { transform: "translate(-50%, -50%) scale(1) rotate(0deg)", opacity: 1, offset: 0.7 },
+      { transform: "translate(-50%, -50%) scale(1.08) translateY(-14px)", opacity: 0 }
+    ], {
+      duration: 850,
+      easing: "ease-out"
+    }).finished.then(() => stamp.remove());
+  } else {
+    setTimeout(() => stamp.remove(), 850);
+  }
+}
+
 async function animateUnoTurn(container, prevState, nextState) {
   if (!nextState) return;
+  const evt = nextState.last_event || nextState.last_action;
+  if (!evt) return;
+
   IS_ANIMATING = true;
   try {
-    const act = nextState.last_action;
-    if (act && act.action === "play") {
-      if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
-      const discard = container.querySelector(".uno-discard-pile");
-      if (discard) {
-        discard.classList.add("uno-card-bounce");
-        setTimeout(() => discard.classList.remove("uno-card-bounce"), 500);
-      }
-    } else if (act && act.action === "draw") {
-      if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
+    const layer = container.querySelector("#uno-anim-layer");
+    const drawPileEl = container.querySelector("#uno-draw-pile-target");
+    const discardPileEl = container.querySelector("#uno-discard-pile-target");
+    const robotTargetEl = container.querySelector("#uno-robot-target");
+    const userTargetEl = container.querySelector("#uno-user-target");
+    const wrapperEl = container.querySelector(".uno-arena-wrapper");
+
+    if (!layer || !drawPileEl || !discardPileEl || !wrapperEl) {
+      return;
     }
-    await new Promise(r => setTimeout(r, 450));
+
+    const wrapperRect = wrapperEl.getBoundingClientRect();
+
+    function getCenter(el) {
+      if (!el) return { x: wrapperRect.width / 2, y: wrapperRect.height / 2 };
+      const r = el.getBoundingClientRect();
+      return {
+        x: r.left - wrapperRect.left + r.width / 2,
+        y: r.top - wrapperRect.top + r.height / 2,
+      };
+    }
+
+    const drawCenter = getCenter(drawPileEl);
+    const discardCenter = getCenter(discardPileEl);
+    const robotCenter = getCenter(robotTargetEl);
+    const userCenter = getCenter(userTargetEl);
+    const tableCenter = { x: wrapperRect.width / 2, y: wrapperRect.height / 2 };
+
+    // 1. AÇÃO: JOGAR CARTA (play)
+    if (evt.action === "play" && evt.card) {
+      const fromCenter = evt.player === "user" ? userCenter : robotCenter;
+
+      const flyCard = document.createElement("div");
+      flyCard.className = "uno-flying-card";
+      flyCard.innerHTML = svgUnoCard(evt.card, false, false);
+      flyCard.style.left = `${fromCenter.x - 33}px`;
+      flyCard.style.top = `${fromCenter.y - 48}px`;
+      layer.appendChild(flyCard);
+
+      if (typeof GameSFX !== "undefined" && GameSFX.cardSwoosh) GameSFX.cardSwoosh();
+
+      if (flyCard.animate) {
+        const flyAnim = flyCard.animate([
+          {
+            transform: `translate(0, 0) scale(${evt.player === "user" ? 1.05 : 0.85}) rotate(${evt.player === "user" ? -8 : 12}deg)`,
+            opacity: 1
+          },
+          {
+            transform: `translate(${discardCenter.x - fromCenter.x}px, ${discardCenter.y - fromCenter.y}px) scale(1) rotate(${Math.floor(Math.random() * 16) - 8}deg)`,
+            opacity: 1
+          }
+        ], {
+          duration: 380,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "forwards"
+        });
+        await flyAnim.finished;
+      }
+      flyCard.remove();
+
+      if (typeof GameSFX !== "undefined" && GameSFX.cardSnap) GameSFX.cardSnap();
+      discardPileEl.classList.add("uno-card-bounce");
+      setTimeout(() => discardPileEl.classList.remove("uno-card-bounce"), 500);
+
+      if (evt.card.color === "wild") {
+        if (typeof GameSFX !== "undefined" && GameSFX.wildBoom) GameSFX.wildBoom();
+        spawnUnoColorWave(layer, discardCenter, evt.color || "wild");
+      } else if (evt.effect === "skip") {
+        if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
+        spawnUnoEffectStamp(layer, evt.player === "user" ? robotCenter : userCenter, "🚫 BLOQUEADO!");
+      } else if (evt.effect === "reverse") {
+        if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
+        spawnUnoEffectStamp(layer, tableCenter, "⇄ INVERTIDO!");
+      }
+
+      await new Promise(r => setTimeout(r, 180));
+
+      // Se a jogada gerou compra forçada (+2 ou +4)
+      if (evt.target && (evt.drawn_count > 0 || (evt.drawn_cards && evt.drawn_cards.length > 0))) {
+        const isTargetUser = evt.target === "user";
+        const cardsList = evt.drawn_cards || Array(evt.drawn_count).fill(null);
+        const toPos = isTargetUser ? userCenter : robotCenter;
+
+        for (let i = 0; i < cardsList.length; i++) {
+          const cardObj = cardsList[i];
+          await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser);
+          await new Promise(r => setTimeout(r, 120));
+        }
+      }
+
+      // Se houve penalidade por esquecer de gritar UNO (+2)
+      if (evt.penalty_drawn && evt.penalty_drawn.length > 0) {
+        if (typeof GameSFX !== "undefined" && GameSFX.penaltyAlert) GameSFX.penaltyAlert();
+        spawnUnoEffectStamp(layer, userCenter, "⚠️ PENALIDADE UNO (+2)!");
+        await new Promise(r => setTimeout(r, 350));
+        for (let cardObj of evt.penalty_drawn) {
+          await animateCardFromDeck(layer, drawCenter, userCenter, tableCenter, cardObj, true);
+          await new Promise(r => setTimeout(r, 120));
+        }
+      }
+
+      // Se o robô gritou UNO
+      if (evt.uno_shouted) {
+        if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
+        spawnUnoEffectStamp(layer, robotCenter, "🔥 ROBÔ GRITOU UNO!");
+        await new Promise(r => setTimeout(r, 400));
+      }
+    }
+
+    // 2. AÇÃO: COMPRA DO MONTE (draw)
+    else if (evt.action === "draw") {
+      const isTargetUser = evt.target === "user" || evt.player === "user";
+      const toPos = isTargetUser ? userCenter : robotCenter;
+      const cardObj = (evt.drawn_cards && evt.drawn_cards[0]) || evt.card || null;
+      await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser);
+    }
+
+    // 3. AÇÃO: GRITAR UNO (call_uno)
+    else if (evt.action === "call_uno") {
+      if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
+      spawnUnoEffectStamp(layer, userCenter, "🔔 UNO!");
+      await new Promise(r => setTimeout(r, 450));
+    }
   } finally {
     IS_ANIMATING = false;
   }

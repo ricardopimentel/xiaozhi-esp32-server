@@ -1749,243 +1749,336 @@ class CompanionGameEngine:
         }
 
     async def _act_uno(self, state: Dict[str, Any], action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        if state.get("status") == "finished":
-            return {"success": False, "error": "A partida já terminou."}
+            if state.get("status") == "finished":
+                return {"success": False, "error": "A partida já terminou."}
 
-        if action == "call_uno":
-            state["user_uno_called"] = True
-            speech = "Gritou UNO! Tô de olho, falta só uma... não vou deixar fácil!"
-            state["log"].insert(0, "🔔 Você gritou UNO!")
-            state["log"] = state["log"][:15]
-            return {"success": True, "speech": speech}
+            seq = self._next_seq(state)
 
-        if action == "draw_card":
-            if state["turn"] != "user":
-                return {"success": False, "error": "Não é sua vez."}
-            self._recycle_uno_deck(state)
-            if not state["deck"]:
-                return {"success": False, "error": "Baralho vazio."}
-            drawn = state["deck"].pop()
-            state["user_hand"].append(drawn)
-            state["user_uno_called"] = False
-            if self._is_uno_playable(drawn, state["top_card"], state["current_color"]):
-                speech = "Comprou uma carta e ela serve! Pode jogar se quiser, ou passar a vez!"
-                log = f"Você comprou {self._format_uno_card(drawn)} e pode jogar!"
-            else:
-                state["turn"] = "robot"
-                speech = "Comprou do monte e não serviu pra nada! Minha vez!"
-                log = f"Você comprou uma carta que não serve e passou a vez."
-            state["last_action"] = {"player": "user", "action": "draw", "card": drawn}
-            state["log"].insert(0, log)
-            state["log"] = state["log"][:15]
-            return {"success": True, "speech": speech}
-
-        if action == "pass_turn":
-            if state["turn"] != "user":
-                return {"success": False, "error": "Não é sua vez."}
-            state["turn"] = "robot"
-            speech = "Passou a vez! Agora é com a inteligência artificial aqui!"
-            state["log"].insert(0, "Você passou a vez para o robô.")
-            state["log"] = state["log"][:15]
-            return {"success": True, "speech": speech}
-
-        if action == "play_card":
-            if state["turn"] != "user":
-                return {"success": False, "error": "Não é sua vez."}
-            card_id = payload.get("card_id")
-            card = next((c for c in state["user_hand"] if c["id"] == card_id), None)
-            if not card:
-                return {"success": False, "error": "Carta não encontrada na sua mão."}
-            if not self._is_uno_playable(card, state["top_card"], state["current_color"]):
-                return {"success": False, "error": "Essa carta não pode ser jogada agora."}
-
-            chosen_color = payload.get("chosen_color")
-            if card["color"] == "wild":
-                if chosen_color not in self.UNO_COLORS:
-                    chosen_color = "red"
-                new_color = chosen_color
-            else:
-                new_color = card["color"]
-
-            state["user_hand"].remove(card)
-            state["discard_pile"].append(card)
-            state["top_card"] = card
-            state["current_color"] = new_color
-
-            if len(state["user_hand"]) == 0:
-                state["status"] = "finished"
-                state["winner"] = "user"
-                unlocked = await self._reward_play(fun_gain=15, bond_gain=3, botcoins_gain=50, game_finished=True, user_won=True)
-                speech = "Não acredito! Você zerou a mão e me venceu no Uno! Sorte de principiante, exijo revanche!"
-                state["last_action"] = {"player": "user", "action": "play", "card": card, "color": new_color}
-                state["log"].insert(0, "🎉 Você venceu a partida de UNO!")
+            if action == "call_uno":
+                state["user_uno_called"] = True
+                speech = "Gritou UNO! Tô de olho, falta só uma... não vou deixar fácil!"
+                state["log"].insert(0, "🔔 Você gritou UNO!")
                 state["log"] = state["log"][:15]
-                return {"success": True, "speech": speech, "unlocked": unlocked}
+                evt = {"seq": seq, "player": "user", "action": "call_uno"}
+                state["last_action"] = evt
+                state["last_event"] = evt
+                return {"success": True, "speech": speech}
 
-            speech_penalty = ""
-            if len(state["user_hand"]) == 1:
-                if not state["user_uno_called"]:
-                    self._recycle_uno_deck(state)
-                    p1 = state["deck"].pop() if state["deck"] else None
-                    self._recycle_uno_deck(state)
-                    p2 = state["deck"].pop() if state["deck"] else None
-                    if p1: state["user_hand"].append(p1)
-                    if p2: state["user_hand"].append(p2)
-                    speech_penalty = "Peguei você no pulo! Esqueceu de gritar UNO antes de jogar, compra duas cartas de penalidade! "
-                    state["log"].insert(0, "⚠️ Penalidade: Esqueceu de gritar UNO (+2 cartas)!")
-                else:
-                    speech_penalty = "Ouvi seu grito de UNO! Tá por uma, mas não vai ganhar fácil! "
-            else:
-                state["user_uno_called"] = False
-
-            card_fmt = self._format_uno_card(card)
-            color_name = self.UNO_COLOR_NAMES.get(new_color, new_color)
-
-            if card["type"] == "skip":
-                state["turn"] = "user"
-                speech = speech_penalty + f"Carta de Bloqueio {card_fmt}! Você me pulou e joga de novo!"
-                log = f"Você jogou Bloqueio! Robô pulado e você joga de novo."
-            elif card["type"] == "reverse":
-                state["turn"] = "user"
-                speech = speech_penalty + f"Inverteu a direção no mano a mano! Você joga de novo!"
-                log = f"Você jogou Inverter e joga de novo."
-            elif card["type"] == "draw2":
-                self._recycle_uno_deck(state)
-                for _ in range(2):
-                    if state["deck"]: state["robot_hand"].append(state["deck"].pop())
-                state["turn"] = "user"
-                speech = speech_penalty + f"Mais dois pra mim?! Toma aqui meu ódio e você ainda joga de novo!"
-                log = f"Você jogou +2! O robô comprou 2 cartas e perdeu a vez."
-            elif card["type"] == "wild4":
-                self._recycle_uno_deck(state)
-                for _ in range(4):
-                    if state["deck"]: state["robot_hand"].append(state["deck"].pop())
-                state["turn"] = "user"
-                speech = speech_penalty + f"Curinga Mais Quatro! Puxei 4 cartas e a nova cor é {color_name}. Pode jogar de novo!"
-                log = f"Você jogou Curinga +4! Robô comprou 4 cartas. Nova cor: {color_name}."
-            elif card["type"] == "wild":
-                state["turn"] = "robot"
-                speech = speech_penalty + f"Curinga na mesa! Escolheu {color_name}... deixa eu ver o que tenho aqui."
-                log = f"Você jogou Curinga! Nova cor: {color_name}."
-            else:
-                state["turn"] = "robot"
-                speech = speech_penalty + f"Jogou um {card_fmt}. Beleza, minha vez de responder!"
-                log = f"Você jogou {card_fmt}."
-
-            state["last_action"] = {"player": "user", "action": "play", "card": card, "color": new_color}
-            state["log"].insert(0, log)
-            state["log"] = state["log"][:15]
-            return {"success": True, "speech": speech}
-
-        if action == "robot_turn":
-            if state["turn"] != "robot":
-                return {"success": False, "error": "Não é a vez do robô."}
-
-            playable = [c for c in state["robot_hand"] if self._is_uno_playable(c, state["top_card"], state["current_color"])]
-            if not playable:
+            if action == "draw_card":
+                if state["turn"] != "user":
+                    return {"success": False, "error": "Não é sua vez."}
                 self._recycle_uno_deck(state)
                 if not state["deck"]:
-                    state["turn"] = "user"
-                    return {"success": True, "speech": "Acabaram as cartas do monte! Sua vez!"}
+                    return {"success": False, "error": "Baralho vazio."}
                 drawn = state["deck"].pop()
-                state["robot_hand"].append(drawn)
+                state["user_hand"].append(drawn)
+                state["user_uno_called"] = False
                 if self._is_uno_playable(drawn, state["top_card"], state["current_color"]):
-                    card_to_play = drawn
+                    speech = "Comprou uma carta e ela serve! Pode jogar se quiser, ou passar a vez!"
+                    log = f"Você comprou {self._format_uno_card(drawn)} e pode jogar!"
                 else:
-                    state["turn"] = "user"
-                    speech = "Não tenho carta compatível... puxei uma do monte e passo a vez!"
-                    log = "Robô comprou do monte e passou a vez."
-                    state["last_action"] = {"player": "robot", "action": "draw"}
-                    state["log"].insert(0, log)
-                    state["log"] = state["log"][:15]
-                    return {"success": True, "speech": speech}
-            else:
-                def score_card(c):
-                    user_cards = len(state["user_hand"])
-                    if user_cards <= 2:
-                        if c["type"] == "wild4": return 100
-                        if c["type"] == "draw2": return 90
-                        if c["type"] in ("skip", "reverse"): return 80
-                    if c["type"] == "number" and c["color"] == state["current_color"]:
-                        return 50 + (c.get("value") or 0)
-                    if c["type"] == "number":
-                        return 40 + (c.get("value") or 0)
-                    if c["type"] in ("skip", "reverse"):
-                        return 30
-                    if c["type"] == "draw2":
-                        return 25
-                    if c["type"] == "wild":
-                        return 10
-                    if c["type"] == "wild4":
-                        return 5
-                    return 0
-                card_to_play = max(playable, key=score_card)
-
-            state["robot_hand"].remove(card_to_play)
-            state["discard_pile"].append(card_to_play)
-            state["top_card"] = card_to_play
-
-            if card_to_play["color"] == "wild":
-                color_counts = {col: sum(1 for c in state["robot_hand"] if c.get("color") == col) for col in self.UNO_COLORS}
-                best_color = max(color_counts, key=color_counts.get)
-                state["current_color"] = best_color
-            else:
-                state["current_color"] = card_to_play["color"]
-
-            if len(state["robot_hand"]) == 0:
-                state["status"] = "finished"
-                state["winner"] = "robot"
-                unlocked = await self._reward_play(fun_gain=10, bond_gain=2, botcoins_gain=10, game_finished=True, user_won=False)
-                await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
-                speech = "BATI! GANHEI NO UNO! Quem é o mestre cibernético dos baralhos agora? Aceita que dói menos!"
-                log = "🤖 O robô bateu e venceu o jogo!"
-                state["last_action"] = {"player": "robot", "action": "play", "card": card_to_play, "color": state["current_color"]}
+                    state["turn"] = "robot"
+                    speech = "Comprou do monte e não serviu pra nada! Minha vez!"
+                    log = f"Você comprou uma carta que não serve e passou a vez."
+                evt = {
+                    "seq": seq,
+                    "player": "user",
+                    "action": "draw",
+                    "card": drawn,
+                    "drawn_cards": [drawn],
+                    "drawn_count": 1,
+                    "target": "user"
+                }
+                state["last_action"] = evt
+                state["last_event"] = evt
                 state["log"].insert(0, log)
                 state["log"] = state["log"][:15]
-                return {"success": True, "speech": speech, "unlocked": unlocked}
+                return {"success": True, "speech": speech}
 
-            uno_shout = ""
-            if len(state["robot_hand"]) == 1:
-                state["robot_uno_called"] = True
-                uno_shout = "UNO! FALTA SÓ UMA! Fica esperto! "
+            if action == "pass_turn":
+                if state["turn"] != "user":
+                    return {"success": False, "error": "Não é sua vez."}
+                state["turn"] = "robot"
+                speech = "Passou a vez! Agora é com a inteligência artificial aqui!"
+                state["log"].insert(0, "Você passou a vez para o robô.")
+                state["log"] = state["log"][:15]
+                evt = {"seq": seq, "player": "user", "action": "pass"}
+                state["last_action"] = evt
+                state["last_event"] = evt
+                return {"success": True, "speech": speech}
 
-            color_name = self.UNO_COLOR_NAMES.get(state["current_color"], state["current_color"])
-            card_fmt = self._format_uno_card(card_to_play)
+            if action == "play_card":
+                if state["turn"] != "user":
+                    return {"success": False, "error": "Não é sua vez."}
+                card_id = payload.get("card_id")
+                card = next((c for c in state["user_hand"] if c["id"] == card_id), None)
+                if not card:
+                    return {"success": False, "error": "Carta não encontrada na sua mão."}
+                if not self._is_uno_playable(card, state["top_card"], state["current_color"]):
+                    return {"success": False, "error": "Essa carta não pode ser jogada agora."}
 
-            if card_to_play["type"] == "skip":
-                state["turn"] = "robot"
-                speech = uno_shout + f"Joguei Bloqueio {card_fmt}! Pulei você e jogo de novo!"
-                log = f"Robô jogou Bloqueio! Você foi pulado e o robô joga de novo."
-            elif card_to_play["type"] == "reverse":
-                state["turn"] = "robot"
-                speech = uno_shout + f"Inverter {card_fmt}! Como somos só nós dois, eu jogo novamente!"
-                log = f"Robô jogou Inverter e joga de novo."
-            elif card_to_play["type"] == "draw2":
-                self._recycle_uno_deck(state)
-                for _ in range(2):
-                    if state["deck"]: state["user_hand"].append(state["deck"].pop())
-                state["user_uno_called"] = False
-                state["turn"] = "robot"
-                speech = uno_shout + f"Toma um Mais Dois {card_fmt}! Compra duas cartinhas e a vez ainda é minha!"
-                log = f"Robô jogou +2! Você comprou 2 cartas e o robô joga de novo."
-            elif card_to_play["type"] == "wild4":
-                self._recycle_uno_deck(state)
-                for _ in range(4):
-                    if state["deck"]: state["user_hand"].append(state["deck"].pop())
-                state["user_uno_called"] = False
-                state["turn"] = "robot"
-                speech = uno_shout + f"Curinga Mais Quatro na sua cara! Compra quatro cartas do monte e a nova cor é {color_name}! E eu ainda jogo de novo!"
-                log = f"Robô jogou Curinga +4! Você comprou 4 cartas. Nova cor: {color_name}."
-            elif card_to_play["type"] == "wild":
-                state["turn"] = "user"
-                speech = uno_shout + f"Joguei Curinga e escolhi a cor {color_name}! Quero ver se você tem!"
-                log = f"Robô jogou Curinga! Nova cor: {color_name}."
-            else:
-                state["turn"] = "user"
-                speech = uno_shout + f"Mandei um {card_fmt}. Sua vez, humano!"
-                log = f"Robô jogou {card_fmt}."
+                chosen_color = payload.get("chosen_color")
+                if card["color"] == "wild":
+                    if chosen_color not in self.UNO_COLORS:
+                        chosen_color = "red"
+                    new_color = chosen_color
+                else:
+                    new_color = card["color"]
 
-            state["last_action"] = {"player": "robot", "action": "play", "card": card_to_play, "color": state["current_color"]}
-            state["log"].insert(0, log)
-            state["log"] = state["log"][:15]
-            return {"success": True, "speech": speech}
+                state["user_hand"].remove(card)
+                state["discard_pile"].append(card)
+                state["top_card"] = card
+                state["current_color"] = new_color
+
+                if len(state["user_hand"]) == 0:
+                    state["status"] = "finished"
+                    state["winner"] = "user"
+                    unlocked = await self._reward_play(fun_gain=15, bond_gain=3, botcoins_gain=50, game_finished=True, user_won=True)
+                    speech = "Não acredito! Você zerou a mão e me venceu no Uno! Sorte de principiante, exijo revanche!"
+                    evt = {"seq": seq, "player": "user", "action": "play", "card": card, "color": new_color, "effect": card["type"], "finished": True}
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, "🎉 Você venceu a partida de UNO!")
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
+
+                speech_penalty = ""
+                penalty_drawn = []
+                if len(state["user_hand"]) == 1:
+                    if not state["user_uno_called"]:
+                        self._recycle_uno_deck(state)
+                        p1 = state["deck"].pop() if state["deck"] else None
+                        self._recycle_uno_deck(state)
+                        p2 = state["deck"].pop() if state["deck"] else None
+                        if p1:
+                            state["user_hand"].append(p1)
+                            penalty_drawn.append(p1)
+                        if p2:
+                            state["user_hand"].append(p2)
+                            penalty_drawn.append(p2)
+                        speech_penalty = "Peguei você no pulo! Esqueceu de gritar UNO antes de jogar, compra duas cartas de penalidade! "
+                        state["log"].insert(0, "⚠️ Penalidade: Esqueceu de gritar UNO (+2 cartas)!")
+                    else:
+                        speech_penalty = "Ouvi seu grito de UNO! Tá por uma, mas não vai ganhar fácil! "
+                else:
+                    state["user_uno_called"] = False
+
+                card_fmt = self._format_uno_card(card)
+                color_name = self.UNO_COLOR_NAMES.get(new_color, new_color)
+
+                evt = {
+                    "seq": seq,
+                    "player": "user",
+                    "action": "play",
+                    "card": card,
+                    "color": new_color,
+                    "effect": card["type"],
+                    "penalty_drawn": penalty_drawn
+                }
+
+                if card["type"] == "skip":
+                    state["turn"] = "user"
+                    speech = speech_penalty + f"Carta de Bloqueio {card_fmt}! Você me pulou e joga de novo!"
+                    log = f"Você jogou Bloqueio! Robô pulado e você joga de novo."
+                elif card["type"] == "reverse":
+                    state["turn"] = "user"
+                    speech = speech_penalty + f"Inverteu a direção no mano a mano! Você joga de novo!"
+                    log = f"Você jogou Inverter e joga de novo."
+                elif card["type"] == "draw2":
+                    self._recycle_uno_deck(state)
+                    drawn_cards = []
+                    for _ in range(2):
+                        if state["deck"]:
+                            c = state["deck"].pop()
+                            drawn_cards.append(c)
+                            state["robot_hand"].append(c)
+                    state["turn"] = "user"
+                    evt["drawn_count"] = len(drawn_cards)
+                    evt["target"] = "robot"
+                    speech = speech_penalty + f"Mais dois pra mim?! Toma aqui meu ódio e você ainda joga de novo!"
+                    log = f"Você jogou +2! O robô comprou 2 cartas e perdeu a vez."
+                elif card["type"] == "wild4":
+                    self._recycle_uno_deck(state)
+                    drawn_cards = []
+                    for _ in range(4):
+                        if state["deck"]:
+                            c = state["deck"].pop()
+                            drawn_cards.append(c)
+                            state["robot_hand"].append(c)
+                    state["turn"] = "user"
+                    evt["drawn_count"] = len(drawn_cards)
+                    evt["target"] = "robot"
+                    speech = speech_penalty + f"Curinga Mais Quatro! Puxei 4 cartas e a nova cor é {color_name}. Pode jogar de novo!"
+                    log = f"Você jogou Curinga +4! Robô comprou 4 cartas. Nova cor: {color_name}."
+                elif card["type"] == "wild":
+                    state["turn"] = "robot"
+                    speech = speech_penalty + f"Curinga na mesa! Escolheu {color_name}... deixa eu ver o que tenho aqui."
+                    log = f"Você jogou Curinga! Nova cor: {color_name}."
+                else:
+                    state["turn"] = "robot"
+                    speech = speech_penalty + f"Jogou um {card_fmt}. Beleza, minha vez de responder!"
+                    log = f"Você jogou {card_fmt}."
+
+                state["last_action"] = evt
+                state["last_event"] = evt
+                state["log"].insert(0, log)
+                state["log"] = state["log"][:15]
+                return {"success": True, "speech": speech}
+
+            if action == "robot_turn":
+                if state["turn"] != "robot":
+                    return {"success": False, "error": "Não é a vez do robô."}
+
+                playable = [c for c in state["robot_hand"] if self._is_uno_playable(c, state["top_card"], state["current_color"])]
+                if not playable:
+                    self._recycle_uno_deck(state)
+                    if not state["deck"]:
+                        state["turn"] = "user"
+                        return {"success": True, "speech": "Acabaram as cartas do monte! Sua vez!"}
+                    drawn = state["deck"].pop()
+                    state["robot_hand"].append(drawn)
+                    if self._is_uno_playable(drawn, state["top_card"], state["current_color"]):
+                        card_to_play = drawn
+                    else:
+                        state["turn"] = "user"
+                        speech = "Não tenho carta compatível... puxei uma do monte e passo a vez!"
+                        log = "Robô comprou do monte e passou a vez."
+                        evt = {
+                            "seq": seq,
+                            "player": "robot",
+                            "action": "draw",
+                            "drawn_count": 1,
+                            "target": "robot"
+                        }
+                        state["last_action"] = evt
+                        state["last_event"] = evt
+                        state["log"].insert(0, log)
+                        state["log"] = state["log"][:15]
+                        return {"success": True, "speech": speech}
+                else:
+                    def score_card(c):
+                        user_cards = len(state["user_hand"])
+                        if user_cards <= 2:
+                            if c["type"] == "wild4": return 100
+                            if c["type"] == "draw2": return 90
+                            if c["type"] in ("skip", "reverse"): return 80
+                        if c["type"] == "number" and c["color"] == state["current_color"]:
+                            return 50 + (c.get("value") or 0)
+                        if c["type"] == "number":
+                            return 40 + (c.get("value") or 0)
+                        if c["type"] in ("skip", "reverse"):
+                            return 30
+                        if c["type"] == "draw2":
+                            return 25
+                        if c["type"] == "wild":
+                            return 10
+                        if c["type"] == "wild4":
+                            return 5
+                        return 0
+                    card_to_play = max(playable, key=score_card)
+
+                state["robot_hand"].remove(card_to_play)
+                state["discard_pile"].append(card_to_play)
+                state["top_card"] = card_to_play
+
+                if card_to_play["color"] == "wild":
+                    color_counts = {col: sum(1 for c in state["robot_hand"] if c.get("color") == col) for col in self.UNO_COLORS}
+                    best_color = max(color_counts, key=color_counts.get)
+                    state["current_color"] = best_color
+                else:
+                    state["current_color"] = card_to_play["color"]
+
+                if len(state["robot_hand"]) == 0:
+                    state["status"] = "finished"
+                    state["winner"] = "robot"
+                    unlocked = await self._reward_play(fun_gain=10, bond_gain=2, botcoins_gain=10, game_finished=True, user_won=False)
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
+                    speech = "BATI! GANHEI NO UNO! Quem é o mestre cibernético dos baralhos agora? Aceita que dói menos!"
+                    log = "🤖 O robô bateu e venceu o jogo!"
+                    evt = {
+                        "seq": seq,
+                        "player": "robot",
+                        "action": "play",
+                        "card": card_to_play,
+                        "color": state["current_color"],
+                        "effect": card_to_play["type"],
+                        "finished": True
+                    }
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, log)
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
+
+                uno_shout = ""
+                uno_shouted = False
+                if len(state["robot_hand"]) == 1:
+                    state["robot_uno_called"] = True
+                    uno_shout = "UNO! FALTA SÓ UMA! Fica esperto! "
+                    uno_shouted = True
+
+                color_name = self.UNO_COLOR_NAMES.get(state["current_color"], state["current_color"])
+                card_fmt = self._format_uno_card(card_to_play)
+
+                evt = {
+                    "seq": seq,
+                    "player": "robot",
+                    "action": "play",
+                    "card": card_to_play,
+                    "color": state["current_color"],
+                    "effect": card_to_play["type"],
+                    "uno_shouted": uno_shouted
+                }
+
+                if card_to_play["type"] == "skip":
+                    state["turn"] = "robot"
+                    speech = uno_shout + f"Joguei Bloqueio {card_fmt}! Pulei você e jogo de novo!"
+                    log = f"Robô jogou Bloqueio! Você foi pulado e o robô joga de novo."
+                elif card_to_play["type"] == "reverse":
+                    state["turn"] = "robot"
+                    speech = uno_shout + f"Inverter {card_fmt}! Como somos só nós dois, eu jogo novamente!"
+                    log = f"Robô jogou Inverter e joga de novo."
+                elif card_to_play["type"] == "draw2":
+                    self._recycle_uno_deck(state)
+                    drawn_cards = []
+                    for _ in range(2):
+                        if state["deck"]:
+                            c = state["deck"].pop()
+                            drawn_cards.append(c)
+                            state["user_hand"].append(c)
+                    state["user_uno_called"] = False
+                    state["turn"] = "robot"
+                    evt["drawn_cards"] = drawn_cards
+                    evt["drawn_count"] = len(drawn_cards)
+                    evt["target"] = "user"
+                    speech = uno_shout + f"Toma um Mais Dois {card_fmt}! Compra duas cartinhas e a vez ainda é minha!"
+                    log = f"Robô jogou +2! Você comprou 2 cartas e o robô joga de novo."
+                elif card_to_play["type"] == "wild4":
+                    self._recycle_uno_deck(state)
+                    drawn_cards = []
+                    for _ in range(4):
+                        if state["deck"]:
+                            c = state["deck"].pop()
+                            drawn_cards.append(c)
+                            state["user_hand"].append(c)
+                    state["user_uno_called"] = False
+                    state["turn"] = "robot"
+                    evt["drawn_cards"] = drawn_cards
+                    evt["drawn_count"] = len(drawn_cards)
+                    evt["target"] = "user"
+                    speech = uno_shout + f"Curinga Mais Quatro na sua cara! Compra quatro cartas do monte e a nova cor é {color_name}! E eu ainda jogo de novo!"
+                    log = f"Robô jogou Curinga +4! Você comprou 4 cartas. Nova cor: {color_name}."
+                elif card_to_play["type"] == "wild":
+                    state["turn"] = "user"
+                    speech = uno_shout + f"Joguei Curinga e escolhi a cor {color_name}! Quero ver se você tem!"
+                    log = f"Robô jogou Curinga! Nova cor: {color_name}."
+                else:
+                    state["turn"] = "user"
+                    speech = uno_shout + f"Mandei um {card_fmt}. Sua vez, humano!"
+                    log = f"Robô jogou {card_fmt}."
+
+                state["last_action"] = evt
+                state["last_event"] = evt
+                state["log"].insert(0, log)
+                state["log"] = state["log"][:15]
+                return {"success": True, "speech": speech}
