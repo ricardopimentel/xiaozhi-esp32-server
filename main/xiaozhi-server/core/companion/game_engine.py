@@ -201,6 +201,14 @@ class CompanionGameEngine:
             await self.start_game(game_type)
         state = self.sessions[game_type]
 
+        if action == "robot_turn":
+            # Aguarda qualquer fala anterior concluir no alto-falante antes de iniciar a jogada do robô
+            wait_time = 0.0
+            while self.service.is_speaking() and wait_time < 16.0:
+                await asyncio.sleep(0.2)
+                wait_time += 0.2
+            await asyncio.sleep(0.6)
+
         if game_type == "snakes_ladders":
             res = await self._act_snakes_ladders(state, action, payload)
         elif game_type == "monopoly":

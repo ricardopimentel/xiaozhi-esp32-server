@@ -19,7 +19,7 @@ function setRobotSpeaking(speaking, durationMs) {
         renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
         scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
       }
-    }, durationMs || 3000);
+    }, durationMs || 6500);
   }
 }
 
@@ -217,7 +217,20 @@ function svgPawn(who, jailed = false) {
           <circle cx="18.5" cy="20" r="1.7" fill="#0f172a"/>
           <circle cx="25.5" cy="20" r="1.7" fill="#0f172a"/>
           <path d="M18.5 24 Q22 27 25.5 24" stroke="#0f172a" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-          ${jailed ? `<path d="M8 6 V44 M17 6 V44 M27 6 V44 M36 6 V44" stroke="#94a3b8" stroke-width="2.3"/>` : ""}
+          ${jailed ? `
+          <g class="svg-jail-bars">
+            <rect x="3" y="3" width="38" height="44" fill="none" stroke="#334155" stroke-width="2.5" rx="3"/>
+            <line x1="10" y1="3" x2="10" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="18" y1="3" x2="18" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="26" y1="3" x2="26" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="34" y1="3" x2="34" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="3" y1="14" x2="41" y2="14" stroke="#94a3b8" stroke-width="2.5"/>
+            <line x1="3" y1="34" x2="41" y2="34" stroke="#94a3b8" stroke-width="2.5"/>
+            <circle cx="10" cy="14" r="1.4" fill="#ffffff"/>
+            <circle cx="26" cy="14" r="1.4" fill="#ffffff"/>
+            <circle cx="10" cy="34" r="1.4" fill="#ffffff"/>
+            <circle cx="26" cy="34" r="1.4" fill="#ffffff"/>
+          </g>` : ""}
         </svg>
       </div>`;
   }
@@ -232,7 +245,20 @@ function svgPawn(who, jailed = false) {
         <rect x="15.5" y="16.5" width="4.2" height="5.5" rx="1.5" fill="#22d3ee"/>
         <rect x="24.3" y="16.5" width="4.2" height="5.5" rx="1.5" fill="#22d3ee"/>
         <path d="M13 43 L16 32 L28 32 L31 43 Z" fill="#7e22ce" stroke="#f3e8ff" stroke-width="1.8"/>
-        ${jailed ? `<path d="M8 6 V44 M17 6 V44 M27 6 V44 M36 6 V44" stroke="#cbd5e1" stroke-width="2.3"/>` : ""}
+        ${jailed ? `
+          <g class="svg-jail-bars">
+            <rect x="3" y="3" width="38" height="44" fill="none" stroke="#334155" stroke-width="2.5" rx="3"/>
+            <line x1="10" y1="3" x2="10" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="18" y1="3" x2="18" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="26" y1="3" x2="26" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="34" y1="3" x2="34" y2="47" stroke="#f1f5f9" stroke-width="2.6"/>
+            <line x1="3" y1="14" x2="41" y2="14" stroke="#94a3b8" stroke-width="2.5"/>
+            <line x1="3" y1="34" x2="41" y2="34" stroke="#94a3b8" stroke-width="2.5"/>
+            <circle cx="10" cy="14" r="1.4" fill="#ffffff"/>
+            <circle cx="26" cy="14" r="1.4" fill="#ffffff"/>
+            <circle cx="10" cy="34" r="1.4" fill="#ffffff"/>
+            <circle cx="26" cy="34" r="1.4" fill="#ffffff"/>
+          </g>` : ""}
       </svg>
     </div>`;
 }
@@ -456,7 +482,7 @@ async function sendGameAction(gameType, action, payload = {}) {
       latestGame = res.game;
       window.APP_STATE.activeGames[gameType] = res.game;
       if (res.speech) {
-        setRobotSpeaking(true, Math.max(2600, res.speech.length * 85));
+        setRobotSpeaking(true, Math.max(5000, res.speech.length * 140 + 3500));
       }
       const newSeq = res.game.action_seq || 0;
       if (CURRENT_GAME === gameType && newSeq > (LAST_ANIMATED_SEQ[gameType] || 0)) {
@@ -925,10 +951,27 @@ function renderMonopoly(container, st, animState = null) {
       const pos = getMonopolyGridPos(c.idx);
       const pr = props[String(c.idx)];
       const isCorner = c.idx === 0 || c.idx === 5 || c.idx === 10 || c.idx === 15;
+      const isJailCell = c.idx === 5;
+      const someoneInJail = isJailCell && (st.robot_jail > 0 || st.user_jail > 0);
       let cls = "mono-cell" + (isCorner ? " corner-cell" : "");
       if (pr && pr.owner === "user") cls += " owned-user";
       if (pr && pr.owner === "robot") cls += " owned-robot";
       if (c.idx === focusIdx) cls += " landed-focus";
+      if (someoneInJail) cls += " cell-jail-active";
+
+      const jailOverlayHtml = someoneInJail
+        ? `<div class="mono-jail-bars-overlay">
+             <svg viewBox="0 0 40 40" width="100%" height="100%">
+               <line x1="8" y1="0" x2="8" y2="40" stroke="#f1f5f9" stroke-width="2.6"/>
+               <line x1="16" y1="0" x2="16" y2="40" stroke="#f1f5f9" stroke-width="2.6"/>
+               <line x1="24" y1="0" x2="24" y2="40" stroke="#f1f5f9" stroke-width="2.6"/>
+               <line x1="32" y1="0" x2="32" y2="40" stroke="#f1f5f9" stroke-width="2.6"/>
+               <line x1="0" y1="12" x2="40" y2="12" stroke="#94a3b8" stroke-width="2.2"/>
+               <line x1="0" y1="28" x2="40" y2="28" stroke="#94a3b8" stroke-width="2.2"/>
+             </svg>
+             <span class="jail-badge-tag">${st.robot_jail > 0 && st.user_jail > 0 ? "AMBOS" : (st.robot_jail > 0 ? "ROBÔ" : "VOCÊ")}</span>
+           </div>`
+        : "";
 
       const cornerFlow = c.idx === 0 ? "➔" : c.idx === 5 ? "↓" : c.idx === 10 ? "←" : c.idx === 15 ? "↑" : "";
       const buildingsSvg = pr && pr.level > 0 ? svgPropertyBuildings(pr.level) : "";
@@ -946,6 +989,7 @@ function renderMonopoly(container, st, animState = null) {
 
       return `
         <div class="${cls}" data-mono-cell="${c.idx}" style="grid-row:${pos.row};grid-column:${pos.col};" onclick="inspectMonopolyCell(${c.idx})">
+          ${jailOverlayHtml}
           ${c.type === "prop" ? `<div class="mono-color-bar" style="background:${c.color};">${buildingsSvg}</div>` : ""}
           <div class="mono-art">${c.emoji}</div>
           <div class="mono-name">${MONO_ULTRA_SHORT[c.idx] || c.short}</div>
@@ -1072,7 +1116,7 @@ function renderMonopoly(container, st, animState = null) {
       <div class="mono-wallets">
         <div class="mono-wallet-card user-w">
           <div class="mono-wallet-top">
-            <span style="color:#67e8f9;">🧑 Você ${st.user_jail > 0 && !animState ? "⛓️" : ""}</span>
+            <span style="color:#67e8f9;">🧑 Você</span>${st.user_jail > 0 && !animState ? `<span class="mono-jail-badge">⛓️ PRESO (${st.user_jail} rod.)</span>` : ""}
             <span style="font-size:0.64rem;color:#94a3b8;">${userDeeds.length} imóveis</span>
           </div>
           <div class="mono-cash-val">R$ ${uCash}</div>
@@ -1083,7 +1127,7 @@ function renderMonopoly(container, st, animState = null) {
 
         <div class="mono-wallet-card robot-w">
           <div class="mono-wallet-top">
-            <span style="color:#d8b4fe;">🤖 Robô ${st.robot_jail > 0 && !animState ? "⛓️" : ""}</span>
+            <span style="color:#d8b4fe;">🤖 Robô</span>${st.robot_jail > 0 && !animState ? `<span class="mono-jail-badge">⛓️ PRESO (${st.robot_jail} rod.)</span>` : ""}
             <span style="font-size:0.64rem;color:#94a3b8;">${robotDeeds.length} imóveis</span>
           </div>
           <div class="mono-cash-val">R$ ${rCash}</div>

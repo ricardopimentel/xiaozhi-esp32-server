@@ -348,6 +348,8 @@ class CompanionService:
         if self._speech_worker_task is None or self._speech_worker_task.done():
             self._speech_worker_task = asyncio.create_task(self._process_speech_queue())
 
+        # Notifica imediatamente que o robô vai falar para travar a interface antes mesmo do delay
+        await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "text": text})
         await self._speech_queue.put((text, max(0.0, float(delay_sec))))
         return True
 
@@ -365,7 +367,18 @@ class CompanionService:
             except Exception as e:
                 logger.bind(tag=TAG).error(f"Erro no worker de fala do Companion: {e}")
 
+    def is_speaking(self) -> bool:
+        if not self._speech_queue.empty():
+            return True
+        if getattr(self, "_is_speaking_now", False):
+            return True
+        conn = self.get_active_robot_conn()
+        if conn and getattr(conn, "client_is_speaking", False):
+            return True
+        return False
+
     def clear_speech_queue(self):
+        self._is_speaking_now = False
         while not self._speech_queue.empty():
             try:
                 self._speech_queue.get_nowait()
@@ -393,6 +406,7 @@ class CompanionService:
         if getattr(conn, "client_listen_mode", "") == "manual" and getattr(conn, "client_have_voice", False):
             return False
 
+        self._is_speaking_now = True
         try:
             from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 
@@ -431,17 +445,19 @@ class CompanionService:
             )
 
             # Aguarda a fala atual concluir antes de liberar a fila para a próxima
-            await asyncio.sleep(0.4)
-            timeout_play = max(5.0, len(text) * 0.11)
+            await asyncio.sleep(0.5)
+            timeout_play = max(7.5, len(text) * 0.15 + 4.0)
             start_play = time.time()
             while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
                 await asyncio.sleep(0.1)
-            await asyncio.sleep(0.2)
+            # Pausa natural de 0.5s após a conclusão do áudio no alto-falante
+            await asyncio.sleep(0.5)
             return True
         except Exception as e:
             logger.bind(tag=TAG).debug(f"Erro ao executar fala TTS do Companion: {e}")
             return False
         finally:
+            self._is_speaking_now = False
             if self._speech_queue.empty():
                 await self.broadcast_ws({"event": "robot_speaking", "speaking": False})
 
