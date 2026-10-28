@@ -964,14 +964,14 @@ function renderMonopoly(container, st, animState = null) {
       </div>`;
   }
 
+  const canRollMono = (st.turn === "user" && st.phase === "await_roll" && !window.IS_ROBOT_SPEAKING && !animState && st.status !== "finished");
+
   const centerHtml = `
     <div class="mono-center">
       <div style="width:100%;display:flex;justify-content:space-between;font-size:0.64rem;font-weight:800;color:#cbd5e1;">
         <span>🗓️ Rodada ${st.round}/${st.max_rounds}</span>
         <span style="color:#fde68a;">🅿️ Cofre: R$ ${st.jackpot}</span>
       </div>
-
-  const canRollMono = (st.turn === "user" && st.phase === "await_roll" && !window.IS_ROBOT_SPEAKING && !animState && st.status !== "finished");
 
       <div id="mono-dice-stage" class="dice-3d-row ${canRollMono ? 'die-clickable pulse-glow' : ''}" 
            onclick="${canRollMono ? "sendGameAction('monopoly','roll')" : "onGameItemClicked('monopoly')"}"
@@ -1455,6 +1455,8 @@ function renderLife(container, st, animOverride = null) {
   const eventTitle = animOverride && animOverride.banner ? animOverride.banner : (evt && evt.banner ? evt.banner : "🌅 Estrada Aberta!");
   const eventSub = animOverride && animOverride.sub ? animOverride.sub : (evt && evt.sub ? evt.sub : "Gire a roleta para avançar com seu conversível pela pista!");
 
+  const canSpin = (st.turn === "user" && st.phase === "spin" && !window.IS_ROBOT_SPEAKING && !animOverride && st.status !== "finished");
+
   container.innerHTML = `
     <div class="card" style="margin-top:0;padding:10px;">
       ${turnBanner}
@@ -1486,8 +1488,6 @@ function renderLife(container, st, animOverride = null) {
           </div>
         </div>
       </div>
-
-  const canSpin = (st.turn === "user" && st.phase === "spin" && !window.IS_ROBOT_SPEAKING && !animOverride && st.status !== "finished");
 
       <!-- Palco da Roleta Giratória + Evento Atual -->
       <div class="life-wheel-stage">
