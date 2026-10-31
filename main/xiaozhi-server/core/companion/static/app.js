@@ -150,6 +150,9 @@ function updateNavIndicator(tabId, animate = true) {
 window.addEventListener("resize", () => {
   if (window.APP_STATE && window.APP_STATE.currentTab) {
     updateNavIndicator(window.APP_STATE.currentTab, false);
+    if (window.APP_STATE.currentTab === "care") {
+      updateCareSubtabSlider(window.APP_STATE.careSubtab || "foods", false);
+    }
   }
 });
 
@@ -168,6 +171,12 @@ function switchTab(tabId) {
 
   // Move o card OLED com a carinha do robô para a tela de Cuidado quando estiver na aba Cuidar
   updateStageCardPlacement(tabId);
+
+  if (tabId === "care") {
+    requestAnimationFrame(() => {
+      updateCareSubtabSlider(window.APP_STATE.careSubtab || "foods", false);
+    });
+  }
 
   if (tabId === "live") {
     loadHaShoppingList();
@@ -321,6 +330,7 @@ function renderSnapshot(snap) {
 
 function switchCareSubtab(subtab) {
   haptic(15);
+  window.APP_STATE.careSubtab = subtab;
   const foodsBtn = document.getElementById("subtab-care-foods-btn");
   const medsBtn = document.getElementById("subtab-care-meds-btn");
   const foodsPanel = document.getElementById("care-panel-foods");
@@ -349,8 +359,37 @@ function switchCareSubtab(subtab) {
       medsPanel.classList.add("active");
     }
   }
+
+  // Animação do brilho de selecionado deslizando suavemente
+  updateCareSubtabSlider(subtab, true);
 }
 window.switchCareSubtab = switchCareSubtab;
+
+function updateCareSubtabSlider(subtab, animate = true) {
+  const current = subtab || (window.APP_STATE && window.APP_STATE.careSubtab) || "foods";
+  const nav = document.getElementById("care-subtabs-nav");
+  const slider = document.getElementById("care-subtab-slider");
+  const btn = document.getElementById(`subtab-care-${current}-btn`);
+  if (!nav || !slider || !btn) return;
+
+  const x = btn.offsetLeft;
+  const w = btn.offsetWidth;
+  if (!w) return;
+
+  if (!animate) {
+    const prevTransition = slider.style.transition;
+    slider.style.transition = "none";
+    slider.style.transform = `translateX(${x}px)`;
+    slider.style.width = `${w}px`;
+    slider.offsetHeight; // reflow
+    slider.style.transition = prevTransition;
+    return;
+  }
+
+  slider.style.transform = `translateX(${x}px)`;
+  slider.style.width = `${w}px`;
+}
+window.updateCareSubtabSlider = updateCareSubtabSlider;
 
 function renderCarousel(trackId, dotsId, items, renderCardFn) {
   const track = document.getElementById(trackId);

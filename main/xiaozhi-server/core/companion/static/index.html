@@ -9,9 +9,9 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=38">
+  <link rel="stylesheet" href="/app/static/style.css?v=39">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
-  <script src="/app/static/icons.js?v=38"></script>
+  <script src="/app/static/icons.js?v=39"></script>
   <script>
     window.deferredInstallPrompt = null;
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -401,8 +401,9 @@
       <!-- Slot receptor para o card da carinha OLED e sensores na tela de Cuidado -->
       <div id="care-stage-slot"></div>
 
-      <!-- Guias de Cuidado: Comidas vs Remédios -->
-      <div class="care-subtabs-nav">
+      <!-- Guias de Cuidado: Comidas vs Remédios com Slider Deslizante -->
+      <div class="care-subtabs-nav" id="care-subtabs-nav">
+        <div class="care-subtab-slider" id="care-subtab-slider"></div>
         <button class="care-subtab-btn active" id="subtab-care-foods-btn" onclick="switchCareSubtab('foods')">
           <span class="care-subtab-emoji">🍔</span>
           <span class="care-subtab-title">Comidas</span>
@@ -958,9 +959,9 @@
     </div>
   </div>
 
-  <script src="/app/static/icons.js?v=38"></script>
-  <script src="/app/static/faces_preview.js?v=38"></script>
-  <script src="/app/static/app.js?v=38"></script>
-  <script src="/app/static/games.js?v=38"></script>
+  <script src="/app/static/icons.js?v=39"></script>
+  <script src="/app/static/faces_preview.js?v=39"></script>
+  <script src="/app/static/app.js?v=39"></script>
+  <script src="/app/static/games.js?v=39"></script>
 </body>
 </html>
