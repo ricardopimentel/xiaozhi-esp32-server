@@ -3,6 +3,7 @@ import random
 import asyncio
 from typing import Dict, Any, Optional, List
 from config.logger import setup_logging
+from core.companion.millionaire_generator import MillionaireBank
 
 TAG = "CompanionGameEngine"
 logger = setup_logging()
@@ -111,6 +112,7 @@ class CompanionGameEngine:
     def __init__(self, companion_service):
         self.service = companion_service
         self.sessions: Dict[str, Dict[str, Any]] = {}
+        self.millionaire_bank = MillionaireBank(getattr(self.service, "data_dir", "data"))
 
     async def _reward_play(
         self,
@@ -2629,10 +2631,18 @@ class CompanionGameEngine:
 ]
 
     def _init_millionaire(self) -> Dict[str, Any]:
-        q_easy = list(self.MILLIONAIRE_QUESTIONS[0])
-        q_med = list(self.MILLIONAIRE_QUESTIONS[1])
-        q_hard = list(self.MILLIONAIRE_QUESTIONS[2])
-        q_mil = list(self.MILLIONAIRE_QUESTIONS[3])
+        # Abastece perguntas em segundo plano e mescla com banco persistente
+        if hasattr(self, "millionaire_bank"):
+            self.millionaire_bank.trigger_background_replenish(self.MILLIONAIRE_QUESTIONS)
+            q_easy = self.millionaire_bank.get_tier_pool(self.MILLIONAIRE_QUESTIONS[0], 0)
+            q_med = self.millionaire_bank.get_tier_pool(self.MILLIONAIRE_QUESTIONS[1], 1)
+            q_hard = self.millionaire_bank.get_tier_pool(self.MILLIONAIRE_QUESTIONS[2], 2)
+            q_mil = self.millionaire_bank.get_tier_pool(self.MILLIONAIRE_QUESTIONS[3], 3)
+        else:
+            q_easy = list(self.MILLIONAIRE_QUESTIONS[0])
+            q_med = list(self.MILLIONAIRE_QUESTIONS[1])
+            q_hard = list(self.MILLIONAIRE_QUESTIONS[2])
+            q_mil = list(self.MILLIONAIRE_QUESTIONS[3])
 
         random.shuffle(q_easy)
         random.shuffle(q_med)
@@ -2818,7 +2828,8 @@ class CompanionGameEngine:
 
             state["lifelines"]["skip"] = skips - 1
             tier_cat = min(2, curr_tier // 5)
-            pool = [item for item in self.MILLIONAIRE_QUESTIONS[tier_cat] if item["question"] != q["question"]]
+            tier_pool = self.millionaire_bank.get_tier_pool(self.MILLIONAIRE_QUESTIONS[tier_cat], tier_cat) if hasattr(self, "millionaire_bank") else self.MILLIONAIRE_QUESTIONS[tier_cat]
+            pool = [item for item in tier_pool if item["question"] != q["question"]]
             new_q = random.choice(pool) if pool else q
             state["current_question"] = new_q
             state["eliminated_options"] = []
