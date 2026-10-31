@@ -166,9 +166,28 @@ function switchTab(tabId) {
   updateNavIndicator(tabId, true);
   window.scrollTo({ top: 0, behavior: "smooth" });
 
+  // Move o card OLED com a carinha do robô para a tela de Cuidado quando estiver na aba Cuidar
+  updateStageCardPlacement(tabId);
+
   if (tabId === "live") {
     loadHaShoppingList();
     loadHaMediaPlayers();
+  }
+}
+
+function updateStageCardPlacement(tabId) {
+  const stageCard = document.querySelector(".robot-stage-card");
+  if (!stageCard) return;
+  if (tabId === "care") {
+    const careSlot = document.getElementById("care-stage-slot");
+    if (careSlot && stageCard.parentNode !== careSlot) {
+      careSlot.appendChild(stageCard);
+    }
+  } else {
+    const petSlot = document.getElementById("pet-stage-slot");
+    if (petSlot && stageCard.parentNode !== petSlot) {
+      petSlot.appendChild(stageCard);
+    }
   }
 }
 
@@ -300,13 +319,110 @@ function renderSnapshot(snap) {
   if (cats.puppet_reactions) renderPuppet(cats.puppet_reactions);
 }
 
-function renderFoods(foods) {
-  const grid = document.getElementById("foods-grid");
-  if (!grid) return;
-  const coinIcon = window.AppIcons ? window.AppIcons.get("coins", { size: 13, className: "text-amber" }) : "🪙";
-  grid.innerHTML = foods
+function switchCareSubtab(subtab) {
+  haptic(15);
+  const foodsBtn = document.getElementById("subtab-care-foods-btn");
+  const medsBtn = document.getElementById("subtab-care-meds-btn");
+  const foodsPanel = document.getElementById("care-panel-foods");
+  const medsPanel = document.getElementById("care-panel-meds");
+
+  if (subtab === "foods") {
+    if (foodsBtn) foodsBtn.classList.add("active");
+    if (medsBtn) medsBtn.classList.remove("active");
+    if (foodsPanel) {
+      foodsPanel.style.display = "block";
+      foodsPanel.classList.add("active");
+    }
+    if (medsPanel) {
+      medsPanel.style.display = "none";
+      medsPanel.classList.remove("active");
+    }
+  } else {
+    if (medsBtn) medsBtn.classList.add("active");
+    if (foodsBtn) foodsBtn.classList.remove("active");
+    if (foodsPanel) {
+      foodsPanel.style.display = "none";
+      foodsPanel.classList.remove("active");
+    }
+    if (medsPanel) {
+      medsPanel.style.display = "block";
+      medsPanel.classList.add("active");
+    }
+  }
+}
+window.switchCareSubtab = switchCareSubtab;
+
+function renderCarousel(trackId, dotsId, items, renderCardFn) {
+  const track = document.getElementById(trackId);
+  const dotsContainer = document.getElementById(dotsId);
+  if (!track || !items || !items.length) return;
+
+  // Lotes de 4 elementos por página
+  const pages = [];
+  for (let i = 0; i < items.length; i += 4) {
+    pages.push(items.slice(i, i + 4));
+  }
+
+  track.innerHTML = pages
     .map(
-      (f) => `
+      (pageItems, pageIdx) => `
+    <div class="carousel-page" data-page="${pageIdx}">
+      ${pageItems.map(renderCardFn).join("")}
+    </div>
+  `
+    )
+    .join("");
+
+  // Bolinhas indicadoras de slide (dots)
+  if (dotsContainer) {
+    if (pages.length <= 1) {
+      dotsContainer.innerHTML = "";
+    } else {
+      dotsContainer.innerHTML = pages
+        .map(
+          (_, idx) => `
+        <button class="carousel-dot ${idx === 0 ? "active" : ""}" data-page="${idx}" title="Página ${idx + 1}" onclick="scrollCarouselPage('${trackId}', ${idx})"></button>
+      `
+        )
+        .join("");
+    }
+  }
+
+  // Atualiza bolinha ativa conforme usuário desliza com o dedo
+  track.onscroll = () => {
+    if (!dotsContainer) return;
+    const pageWidth = track.clientWidth || 1;
+    const pageIdx = Math.round(track.scrollLeft / pageWidth);
+    const dots = dotsContainer.querySelectorAll(".carousel-dot");
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle("active", idx === pageIdx);
+    });
+  };
+}
+
+function scrollCarouselPage(trackId, pageIdx) {
+  haptic(10);
+  const track = document.getElementById(trackId);
+  if (!track) return;
+  const targetX = pageIdx * track.clientWidth;
+  track.scrollTo({ left: targetX, behavior: "smooth" });
+}
+window.scrollCarouselPage = scrollCarouselPage;
+
+function stepCarousel(trackId, direction) {
+  haptic(10);
+  const track = document.getElementById(trackId);
+  if (!track) return;
+  const pageWidth = track.clientWidth || 1;
+  const currentPage = Math.round(track.scrollLeft / pageWidth);
+  const newPage = Math.max(0, currentPage + direction);
+  track.scrollTo({ left: newPage * pageWidth, behavior: "smooth" });
+}
+window.stepCarousel = stepCarousel;
+
+function renderFoods(foods) {
+  const coinIcon = window.AppIcons ? window.AppIcons.get("coins", { size: 13, className: "text-amber" }) : "🪙";
+  renderCarousel("foods-carousel-track", "foods-carousel-dots", foods, (f) => `
     <div class="item-card" onclick="feedRobot('${f.id}', '${f.emoji}')">
       <div class="item-top">
         <span class="item-emoji">${f.emoji}</span>
@@ -322,18 +438,12 @@ function renderFoods(foods) {
         ${f.health_gain ? `<span class="mini-badge">+${f.health_gain}% Saúde</span>` : ""}
       </div>
     </div>
-  `
-    )
-    .join("");
+  `);
 }
 
 function renderMedicines(meds) {
-  const grid = document.getElementById("meds-grid");
-  if (!grid) return;
   const coinIcon = window.AppIcons ? window.AppIcons.get("coins", { size: 13, className: "text-amber" }) : "🪙";
-  grid.innerHTML = meds
-    .map(
-      (m) => `
+  renderCarousel("meds-carousel-track", "meds-carousel-dots", meds, (m) => `
     <div class="item-card" onclick="healRobot('${m.id}', '${m.emoji}')">
       <div class="item-top">
         <span class="item-emoji">${m.emoji}</span>
@@ -348,9 +458,7 @@ function renderMedicines(meds) {
         ${m.cures_sick ? `<span class="mini-badge" style="color:#6ee7b7;">Cura Doença</span>` : ""}
       </div>
     </div>
-  `
-    )
-    .join("");
+  `);
 }
 
 function renderAccessories(accs, prof) {

@@ -9,9 +9,9 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=37">
+  <link rel="stylesheet" href="/app/static/style.css?v=38">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
-  <script src="/app/static/icons.js?v=37"></script>
+  <script src="/app/static/icons.js?v=38"></script>
   <script>
     window.deferredInstallPrompt = null;
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -150,7 +150,8 @@
     <!-- ABA 1: PET & STATUS EM TEMPO REAL                                  -->
     <!-- ================================================================== -->
     <section id="tab-pet" class="tab-section active">
-      <div class="robot-stage-card">
+      <div id="pet-stage-slot">
+        <div class="robot-stage-card">
         <div class="oled-bezel" id="oled-bezel">
           <!-- Barra superior de status LCD simulada (Hora, WiFi, Bateria) com DYNAMIC ISLAND central -->
           <div class="oled-status-bar" id="oled-status-bar">
@@ -259,6 +260,7 @@
           </div>
         </div>
       </div>
+      </div> <!-- /#pet-stage-slot -->
 
       <!-- Alerta se estiver doente -->
       <div id="sick-alert" class="card" style="display:none;border-color:#ef4444;background:rgba(127,29,29,0.35);">
@@ -393,36 +395,84 @@
     </section>
 
     <!-- ================================================================== -->
-    <!-- ABA 2: CUIDAR (GASTRONOMIA & FARMÁCIA)                             -->
+    <!-- ABA 2: CUIDAR (GASTRONOMIA & FARMÁCIA COM CARROSSEL E ROSTO VIVO)    -->
     <!-- ================================================================== -->
     <section id="tab-care" class="tab-section">
-      <div class="card" style="margin-top:0;">
-        <div class="card-title">
-          <span style="display:inline-flex;align-items:center;gap:7px;">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-amber"><path d="M18 2v6a3 3 0 0 1-3 3 3 3 0 0 1-3-3V2"/><path d="M15 2v18"/><path d="M7 2v20"/><path d="M3 2v4a4 4 0 0 0 8 0V2"/></svg>
-            Festival Gastronômico
-          </span>
-          <span style="font-size:0.72rem;color:var(--text-muted);">Reações reais na tela & voz!</span>
-        </div>
-        <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:12px;">
-          Escolha um prato para enviar direto ao robô. Experimente dar pimenta ou açaí gelado para ver a reação dele!
-        </p>
-        <div class="catalog-grid" id="foods-grid"></div>
+      <!-- Slot receptor para o card da carinha OLED e sensores na tela de Cuidado -->
+      <div id="care-stage-slot"></div>
+
+      <!-- Guias de Cuidado: Comidas vs Remédios -->
+      <div class="care-subtabs-nav">
+        <button class="care-subtab-btn active" id="subtab-care-foods-btn" onclick="switchCareSubtab('foods')">
+          <span class="care-subtab-emoji">🍔</span>
+          <span class="care-subtab-title">Comidas</span>
+        </button>
+        <button class="care-subtab-btn" id="subtab-care-meds-btn" onclick="switchCareSubtab('meds')">
+          <span class="care-subtab-emoji">💊</span>
+          <span class="care-subtab-title">Remédios</span>
+        </button>
       </div>
 
-      <div class="card">
-        <div class="card-title">
-          <span style="display:inline-flex;align-items:center;gap:7px;">
-            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-green"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>
-            Maleta Médica & Farmácia
-          </span>
-          <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.72rem;" onclick="runMedicalScan()">
-            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-cyan"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg>
-            Check-up
-          </button>
+      <!-- PAINEL 1: COMIDAS (Festival Gastronômico com Carrossel de 4 itens por página) -->
+      <div id="care-panel-foods" class="care-panel active">
+        <div class="card" style="margin-top:0;">
+          <div class="card-title">
+            <span style="display:inline-flex;align-items:center;gap:7px;">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-amber"><path d="M18 2v6a3 3 0 0 1-3 3 3 3 0 0 1-3-3V2"/><path d="M15 2v18"/><path d="M7 2v20"/><path d="M3 2v4a4 4 0 0 0 8 0V2"/></svg>
+              Festival Gastronômico
+            </span>
+            <span class="carousel-hint-badge">Deslize para o lado ➔</span>
+          </div>
+          <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:12px;">
+            Escolha um prato para enviar direto ao robô. Deslize para o lado para navegar entre as opções (4 por página)!
+          </p>
+
+          <div class="carousel-container" id="foods-carousel-container">
+            <div class="carousel-track" id="foods-carousel-track"></div>
+            <div class="carousel-controls">
+              <button class="carousel-arrow-btn" onclick="stepCarousel('foods-carousel-track', -1)" aria-label="Página anterior">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <div class="carousel-dots" id="foods-carousel-dots"></div>
+              <button class="carousel-arrow-btn" onclick="stepCarousel('foods-carousel-track', 1)" aria-label="Próxima página">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
+          </div>
         </div>
-        <div id="scan-result-box" style="display:none;margin-bottom:10px;padding:9px 11px;border-radius:11px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);font-size:0.76rem;color:#a7f3d0;"></div>
-        <div class="catalog-grid" id="meds-grid"></div>
+      </div>
+
+      <!-- PAINEL 2: REMÉDIOS (Farmácia & Maleta Médica com Carrossel de 4 itens por página) -->
+      <div id="care-panel-meds" class="care-panel" style="display:none;">
+        <div class="card" style="margin-top:0;">
+          <div class="card-title">
+            <span style="display:inline-flex;align-items:center;gap:7px;">
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-green"><path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/><path d="m8.5 8.5 7 7"/></svg>
+              Maleta Médica & Farmácia
+            </span>
+            <button class="btn btn-ghost" style="padding:5px 10px;font-size:0.72rem;" onclick="runMedicalScan()">
+              <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-cyan"><path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3"/><path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4"/><circle cx="20" cy="10" r="2"/></svg>
+              Check-up
+            </button>
+          </div>
+          <div id="scan-result-box" style="display:none;margin-bottom:10px;padding:9px 11px;border-radius:11px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);font-size:0.76rem;color:#a7f3d0;"></div>
+          <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:12px;">
+            Tratamentos para manter a saúde do robô em 100%. Deslize para o lado para navegar entre as opções (4 por página)!
+          </p>
+
+          <div class="carousel-container" id="meds-carousel-container">
+            <div class="carousel-track" id="meds-carousel-track"></div>
+            <div class="carousel-controls">
+              <button class="carousel-arrow-btn" onclick="stepCarousel('meds-carousel-track', -1)" aria-label="Página anterior">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <div class="carousel-dots" id="meds-carousel-dots"></div>
+              <button class="carousel-arrow-btn" onclick="stepCarousel('meds-carousel-track', 1)" aria-label="Próxima página">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -908,9 +958,9 @@
     </div>
   </div>
 
-  <script src="/app/static/icons.js?v=37"></script>
-  <script src="/app/static/faces_preview.js?v=37"></script>
-  <script src="/app/static/app.js?v=37"></script>
-  <script src="/app/static/games.js?v=37"></script>
+  <script src="/app/static/icons.js?v=38"></script>
+  <script src="/app/static/faces_preview.js?v=38"></script>
+  <script src="/app/static/app.js?v=38"></script>
+  <script src="/app/static/games.js?v=38"></script>
 </body>
 </html>
