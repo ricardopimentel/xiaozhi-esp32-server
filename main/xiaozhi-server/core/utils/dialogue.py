@@ -166,6 +166,44 @@ class Dialogue:
                     else:
                         speakers_info += f"INSTRUCAO: Dialogo continuo com {cs_clean}.\n"
 
+                    # Injeção da carteira de BotCoins do usuário
+                    user_botcoins = None
+                    try:
+                        from core.console.user_service import UserService
+                        from core.companion.companion_service import get_companion_service
+                        u_svc = UserService.get_instance("data")
+                        comp_svc = get_companion_service("data")
+                        target_uid = "u_admin" if cs_clean.lower() == "ricardo" else None
+                        if not target_uid:
+                            for u in u_svc._load_users():
+                                if (u.get("speaker_name") or "").lower() == cs_clean.lower() or (u.get("name") or "").lower() == cs_clean.lower() or (u.get("username") or "").lower() == cs_clean.lower():
+                                    target_uid = u.get("id")
+                                    break
+                        if target_uid:
+                            u_prof = comp_svc.get_profile(user_id=target_uid)
+                            user_botcoins = int(u_prof.get("botcoins", 0))
+                    except Exception:
+                        pass
+
+                    if user_botcoins is not None:
+                        speakers_info += f"SALDO DE BOTCOINS DO USUÁRIO ({cs_clean}): {user_botcoins} moedas (🪙).\n"
+                        if user_botcoins <= 30:
+                            speakers_info += (
+                                f"DIRETRIZ DE ECONOMIA/IRONIA: O(A) {cs_clean} está quase falido(a) ou sem dinheiro ({user_botcoins} BotCoins)! "
+                                "Se o assunto for comida, compras, jogos, moedas ou sustento do pet, faça piadas irônicas, debochadas e sarcásticas sobre ele(a) estar sem grana, "
+                                "dizendo que você não aceita fiado, que sua lanchonete tá fechada pra caloteiro ou mandando ele(a) vencer partidas de Uno, Jokenpô ou Show do Milhão pra te sustentar!\n"
+                            )
+                        elif user_botcoins >= 200:
+                            speakers_info += (
+                                f"DIRETRIZ DE ECONOMIA: O(A) {cs_clean} está rico(a) de moedas ({user_botcoins} BotCoins). "
+                                "Se falarem de comida ou dinheiro, brinque dizendo que ele(a) é um verdadeiro magnata ou cobre um banquete caprichado!\n"
+                            )
+                        else:
+                            speakers_info += (
+                                f"DIRETRIZ DE ECONOMIA: O(A) {cs_clean} tem um saldo moderado de {user_botcoins} BotCoins. "
+                                "Dá para comprar lanches básicos, mas se quiser banquetes tem que economizar e vencer jogos.\n"
+                            )
+
                     if not has_ha:
                         speakers_info += (
                             f"RESTRIÇÃO DE SEGURANÇA DO HOME ASSISTANT: {cs_clean} NÃO tem permissão para controlar "

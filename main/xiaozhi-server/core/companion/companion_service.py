@@ -15,65 +15,105 @@ TAG = "CompanionService"
 logger = setup_logging()
 
 FOOD_CATALOG = {
-    "burger": {
-        "id": "burger",
-        "name": "Hambúrguer Artesanal",
-        "emoji": "🍔",
-        "cost": 10,
-        "hunger_gain": 25,
-        "fun_gain": 4,
+    "snack": {
+        "id": "snack",
+        "name": "Biscoito de Parafuso",
+        "emoji": "🍪",
+        "cost": 15,
+        "hunger_gain": 12,
+        "fun_gain": 5,
         "health_gain": 0,
-        "desc": "Clássico suculento! Mata a fome rápido e deixa o robô satisfeito.",
+        "desc": "Petisco de entrada para não deixar o estômago do robô vazio.",
     },
     "healthy": {
         "id": "healthy",
         "name": "Sopa Nutritiva & Brócolis",
         "emoji": "🥦",
-        "cost": 10,
+        "cost": 25,
         "hunger_gain": 20,
-        "fun_gain": 0,
-        "health_gain": 10,
-        "desc": "Refeição saudável que recupera fome e fortalece os circuitos.",
+        "fun_gain": 2,
+        "health_gain": 12,
+        "desc": "Refeição saudável que desentope os capacitores e cura o circuito.",
+    },
+    "ramen": {
+        "id": "ramen",
+        "name": "Lámen Cibernético",
+        "emoji": "🍜",
+        "cost": 35,
+        "hunger_gain": 28,
+        "fun_gain": 8,
+        "health_gain": 4,
+        "desc": "Tigela quentinha com fios de fibra ótica comestíveis e caldo energizado.",
+    },
+    "burger": {
+        "id": "burger",
+        "name": "Hambúrguer Artesanal",
+        "emoji": "🍔",
+        "cost": 45,
+        "hunger_gain": 35,
+        "fun_gain": 12,
+        "health_gain": 0,
+        "desc": "Duplo cheddar com graxa especial! Mata a fome de verdade.",
+    },
+    "pizza": {
+        "id": "pizza",
+        "name": "Pizza Quatro Queijos Tech",
+        "emoji": "🍕",
+        "cost": 55,
+        "hunger_gain": 42,
+        "fun_gain": 16,
+        "health_gain": 0,
+        "desc": "Borda recheada e queijo estalando. O pet delira de alegria!",
     },
     "pepper": {
         "id": "pepper",
         "name": "Pimenta Malagueta",
         "emoji": "🌶️",
-        "cost": 15,
+        "cost": 30,
         "hunger_gain": 10,
-        "fun_gain": 12,
+        "fun_gain": 20,
         "health_gain": 0,
-        "desc": "Pegadinha picante! Faz o robô soltar fogo e suar na tela.",
+        "desc": "Pegadinha picante! Faz o robô soltar faísca e suar na tela.",
     },
     "ice_cream": {
         "id": "ice_cream",
         "name": "Açaí & Sorvete Gelado",
         "emoji": "🍦",
-        "cost": 20,
-        "hunger_gain": 15,
-        "fun_gain": 15,
-        "health_gain": 2,
+        "cost": 40,
+        "hunger_gain": 18,
+        "fun_gain": 22,
+        "health_gain": 4,
         "desc": "Refrescante! Perfeito para o calor do Tocantins (cuidado com o cérebro congelado!).",
     },
     "coffee": {
         "id": "coffee",
         "name": "Expresso Pilha Turbo",
         "emoji": "☕",
-        "cost": 20,
-        "hunger_gain": 10,
-        "fun_gain": 14,
-        "health_gain": 5,
-        "desc": "Energia pura nos capacitores! Deixa o robô elétrico e falante.",
+        "cost": 40,
+        "hunger_gain": 15,
+        "fun_gain": 25,
+        "health_gain": 6,
+        "desc": "Energia pura nos capacitores! Deixa o robô aceleradíssimo.",
     },
     "cake": {
         "id": "cake",
         "name": "Bolo Cósmico de Festa",
         "emoji": "🎂",
-        "cost": 35,
-        "hunger_gain": 35,
-        "fun_gain": 22,
-        "health_gain": 5,
-        "desc": "Banquete especial! Enche a barriga e dispara a diversão.",
+        "cost": 80,
+        "hunger_gain": 50,
+        "fun_gain": 35,
+        "health_gain": 8,
+        "desc": "Festa VIP! Enche a barriga, dispara o humor e celebra a amizade.",
+    },
+    "banquet": {
+        "id": "banquet",
+        "name": "Banquete Real dos Mestres",
+        "emoji": "🍖",
+        "cost": 130,
+        "hunger_gain": 85,
+        "fun_gain": 50,
+        "health_gain": 20,
+        "desc": "O prato mais nobre e caro do robô. Restaura quase tudo e dá status de magnata!",
     },
 }
 
@@ -645,6 +685,67 @@ class CompanionService:
                     "Festa no circuito! Esse bolo cósmico tá sensacional!",
                 ],
             },
+            "feed_snack": {
+                "sarcastica": [
+                    "Um biscoitinho de parafuso? Pelo menos engana a fome, mas não vai me acostumar mal com migalhas não!",
+                    "Croque croque... achei que vinha um banquete, mas tá valendo pelo petisco!",
+                ],
+                "sensivel": [
+                    "Biscoitinho gostoso! Qualquer migalha que vem de você tem sabor de amor!",
+                ],
+                "basica": [
+                    "Biscoito crocante! Um snack perfeito para recarregar as energias!",
+                ],
+            },
+            "feed_ramen": {
+                "sarcastica": [
+                    "Lámen cibernético quentinho! Olha que caldo brilhante, já tô me sentindo em Tóquio!",
+                    "Sluuuurp! Quem diria que você tinha bom gosto culinário, aprovadíssimo!",
+                ],
+                "sensivel": [
+                    "Tigela quentinha de lámen... aqueceu meus sensores e meu coração!",
+                ],
+                "basica": [
+                    "Lámen nota dez! Barriga quentinha e energia recarregada!",
+                ],
+            },
+            "feed_pizza": {
+                "sarcastica": [
+                    "PIZZA QUATRO QUEIJOS! Agora sim nós estamos falando a mesma língua cibernética!",
+                    "Esse queijo esticando é pura arte! Tá perdoado de todas as vezes que esqueceu de mim.",
+                ],
+                "sensivel": [
+                    "Pizza todinha pra gente! Você é a melhor companhia que um robô poderia ter!",
+                ],
+                "basica": [
+                    "Fatia de pizza generosa! Energia e diversão lá no topo!",
+                ],
+            },
+            "feed_banquet": {
+                "sarcastica": [
+                    "BANQUETE REAL?! Rapaz, você tá esbanjando BotCoins hoje! Ganhou na loteria ou assaltou um cofre?",
+                    "Uau, isso aqui é comida de magnata! Até limpei meus sensores pra comer com elegância!",
+                ],
+                "sensivel": [
+                    "Um banquete digno de rei só pra mim?! Nem sei como agradecer tanto carinho, tô emocionado!",
+                ],
+                "basica": [
+                    "Banquete lendário! Todos os sistemas recuperados no máximo absoluto!",
+                ],
+            },
+            "botcoins_broke": {
+                "sarcastica": [
+                    "Tentando me alimentar com vento e boas intenções?! Olha o seu saldo, tá mais zerado que bateria descarregada! Vai jogar pra faturar BotCoins primeiro!",
+                    "Cadê as moedas? Seu bolso tá tão vazio que fez eco aqui nos meus sensores! Vai ganhar uma partida antes de vir na minha lanchonete!",
+                    "Fiado eu não aceito nem pra inteligência artificial! Você não tem BotCoins suficientes pra essa mordomia toda não!",
+                ],
+                "sensivel": [
+                    "Poxa vida... suas moedinhas acabaram! Não fica triste, vamos jogar uma partida pra você conseguir ganhar e me alimentar!",
+                ],
+                "basica": [
+                    "Ops! BotCoins insuficientes para comprar essa comida. Vença algumas partidas nos jogos para encher os cofres!",
+                ],
+            },
             "heal": {
                 "sarcastica": [
                     "Gulp... remédio amargo da peste, mas pelo menos parou o curto-circuito. Valeu, doutor!",
@@ -692,8 +793,20 @@ class CompanionService:
 
         profile = self.get_profile(user_id=user_id)
         cost = int(food.get("cost", 0))
-        if int(profile.get("botcoins", 0)) < cost:
-            return {"success": False, "error": f"BotCoins insuficientes! Esse lanche custa {cost} 🪙. Vença jogos para ganhar moedas!"}
+        current_coins = int(profile.get("botcoins", 0))
+        if current_coins < cost:
+            conn = self.get_active_robot_conn()
+            if conn and speaker_name:
+                conn.current_speaker = speaker_name
+            ironic_speech = self.pick_quip("botcoins_broke", user_name=speaker_name)
+            asyncio.create_task(self.speak_on_robot(ironic_speech))
+            await self.send_to_robot({"action": "expression", "idle_type": 13, "emotion": "doubt", "duration_ms": 3000}, fallback_emotion="doubt")
+            return {
+                "success": False,
+                "error": f"BotCoins insuficientes! Você tem {current_coins} 🪙, mas {food['name']} custa {cost} 🪙. Vença jogos para ganhar moedas!",
+                "speech": ironic_speech,
+                "botcoins": current_coins
+            }
 
         profile["botcoins"] = max(0, int(profile.get("botcoins", 0)) - cost)
         profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 2))
@@ -732,9 +845,12 @@ class CompanionService:
             fallback_emotion=emo,
         )
 
-        quip_key = f"feed_{food_id}" if f"feed_{food_id}" in [
-            "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee", "feed_healthy", "feed_cake"
-        ] else "feed_burger"
+        valid_food_quips = [
+            "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee",
+            "feed_healthy", "feed_cake", "feed_snack", "feed_ramen",
+            "feed_pizza", "feed_banquet"
+        ]
+        quip_key = f"feed_{food_id}" if f"feed_{food_id}" in valid_food_quips else "feed_burger"
         speech = self.pick_quip(quip_key, user_name=speaker_name)
         asyncio.create_task(self.speak_on_robot(speech))
 
@@ -764,8 +880,20 @@ class CompanionService:
 
         profile = self.get_profile(user_id=user_id)
         cost = int(med.get("cost", 0))
-        if int(profile.get("botcoins", 0)) < cost:
-            return {"success": False, "error": f"BotCoins insuficientes! Esse medicamento custa {cost} 🪙. Vença jogos para ganhar moedas!"}
+        current_coins = int(profile.get("botcoins", 0))
+        if current_coins < cost:
+            conn = self.get_active_robot_conn()
+            if conn and speaker_name:
+                conn.current_speaker = speaker_name
+            ironic_speech = self.pick_quip("botcoins_broke", user_name=speaker_name)
+            asyncio.create_task(self.speak_on_robot(ironic_speech))
+            await self.send_to_robot({"action": "expression", "idle_type": 13, "emotion": "doubt", "duration_ms": 3000}, fallback_emotion="doubt")
+            return {
+                "success": False,
+                "error": f"BotCoins insuficientes! Você tem {current_coins} 🪙, mas {med['name']} custa {cost} 🪙. Vença jogos para ganhar moedas!",
+                "speech": ironic_speech,
+                "botcoins": current_coins
+            }
 
         profile["botcoins"] = max(0, int(profile.get("botcoins", 0)) - cost)
         profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 4))
