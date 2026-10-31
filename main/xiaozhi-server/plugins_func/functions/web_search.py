@@ -1,4 +1,5 @@
 import httpx
+import urllib.parse
 from config.logger import setup_logging
 from plugins_func.register import (
     register_function,
@@ -15,7 +16,8 @@ TAG = __name__
 logger = setup_logging()
 
 _DEFAULT_DESCRIPTION = (
-    "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。"
+    "Ferramenta de pesquisa na web em tempo real. Use para buscar fatos, notícias, definições, personalidades, "
+    "história, resultados e conhecimentos da internet atualizados."
 )
 
 WEB_SEARCH_FUNCTION_DESC = {
@@ -28,13 +30,58 @@ WEB_SEARCH_FUNCTION_DESC = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "搜索关键词或问题",
+                    "description": "Termo de busca ou pergunta para pesquisar na internet",
                 }
             },
             "required": ["query"],
         },
     },
 }
+
+
+async def _search_free(query: str, max_results: int) -> str:
+    """Busca gratuita na Wikipedia e DuckDuckGo sem necessidade de chave de API."""
+    headers = {"User-Agent": "XiaoZhiCompanionBot/1.0 (https://github.com/ricardopimentel/RoboArduinoMega)"}
+    lines = [f"【Resultados da Pesquisa Web para: '{query}'】"]
+    found = False
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
+        # 1. Wikipedia Summary em Português
+        try:
+            url = (
+                f"https://pt.wikipedia.org/w/api.php?action=query&generator=search&"
+                f"gsrsearch={urllib.parse.quote(query)}&gsrlimit={max_results}&"
+                f"prop=extracts&exintro=1&explaintext=1&exchars=400&format=json"
+            )
+            r = await client.get(url)
+            if r.status_code == 200:
+                pages = r.json().get("query", {}).get("pages", {})
+                for idx, (pid, pdata) in enumerate(pages.items(), 1):
+                    title = pdata.get("title", "")
+                    extract = pdata.get("extract", "")
+                    if extract:
+                        lines.append(f"{idx}. Título: {title}\n   Resumo: {extract}")
+                        found = True
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Erro na busca Wikipedia free: {e}")
+
+        # 2. DuckDuckGo Instant Answer
+        try:
+            ddg_url = f"https://api.duckduckgo.com/?q={urllib.parse.quote(query)}&format=json&no_html=1&skip_disambig=1"
+            r_ddg = await client.get(ddg_url)
+            if r_ddg.status_code == 200:
+                ddg_data = r_ddg.json()
+                abstract = ddg_data.get("AbstractText", "")
+                if abstract and abstract not in "\n".join(lines):
+                    lines.append(f"Fonte DuckDuckGo: {abstract}")
+                    found = True
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Erro na busca DuckDuckGo free: {e}")
+
+    if not found:
+        return f"Não foram encontrados resultados públicos detalhados para '{query}'."
+
+    return "\n".join(lines)
 
 
 async def _search_metaso(api_key: str, query: str, max_results: int) -> str:
@@ -53,12 +100,9 @@ async def _search_metaso(api_key: str, query: str, max_results: int) -> str:
         "includeRawContent": False,
         "conciseSnippet": False,
     }
-    logger.bind(tag=TAG).debug(f"秘塔搜索请求 | URL: {url} | payload: {payload}")
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=3.0)) as client:
         response = await client.post(url, json=payload, headers=headers)
     data = response.json()
-    logger.bind(tag=TAG).debug(f"秘塔搜索响应 | status: {response.status_code}")
-
     webpages = data.get("webpages", [])
     if not webpages:
         return "未找到相关搜索结果。"
@@ -67,12 +111,7 @@ async def _search_metaso(api_key: str, query: str, max_results: int) -> str:
     for i, item in enumerate(webpages, 1):
         title = item.get("title", "无标题")
         snippet = item.get("summary", "")
-        date = item.get("date", "")
-        lines.append(f"{i}. 标题：{title}")
-        if date:
-            lines.append(f"   日期：{date}")
-        if snippet:
-            lines.append(f"   摘要：{snippet}")
+        lines.append(f"{i}. 标题：{title}\n   摘要：{snippet}")
 
     return "\n".join(lines)
 
@@ -90,106 +129,35 @@ async def _search_tavily(api_key: str, query: str, max_results: int) -> str:
         "search_depth": "advanced",
         "include_answer": "advanced",
     }
-    logger.bind(tag=TAG).debug(f"Tavily搜索请求 | URL: {url} | payload: {payload}")
     async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=3.0)) as client:
         response = await client.post(url, json=payload, headers=headers)
     data = response.json()
-    logger.bind(tag=TAG).debug(f"Tavily搜索响应 | status: {response.status_code} | data: {data}")
-
-    results = data.get("results", [])
-    if not results:
-        return "未找到相关搜索结果。"
-
     answer = data.get("answer", "")
-    lines = [f"【联网搜索结果】\n总结：{answer}"]
-    # for i, item in enumerate(results, 1):
-    #     title = item.get("title", "无标题")
-    #     summary = item.get("content", "")
-    #     lines.append(f"{i}. 标题：{title}")
-    #     if summary:
-    #         lines.append(f"   摘要：{summary}")
-
-    return "\n".join(lines)
-
-
-async def _search_serply(api_key: str, query: str, max_results: int) -> str:
-    """调用Serply搜索API"""
-    url = "https://api.serply.io/v1/search"
-    headers = {
-        "X-Api-Key": api_key,
-        "User-Agent": "xiaozhi-esp32-server",
-    }
-    # Serply单页最多返回10条，且返回条数可能略多于num，需要本地再截断一次
-    params = {"q": query, "num": min(max_results, 10)}
-    logger.bind(tag=TAG).debug(f"Serply搜索请求 | URL: {url} | params: {params}")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=3.0)) as client:
-        response = await client.get(url, params=params, headers=headers)
-    data = response.json()
-    logger.bind(tag=TAG).debug(f"Serply搜索响应 | status: {response.status_code}")
-
-    if response.status_code != 200:
-        detail = data.get("detail", "") if isinstance(data, dict) else ""
-        logger.bind(tag=TAG).error(
-            f"Serply搜索失败 | status: {response.status_code} | detail: {detail}"
-        )
-        return "联网搜索请求失败，请检查API Key是否正确。"
-
-    results = data.get("results", [])
-    if not results:
-        return "未找到相关搜索结果。"
-
-    lines = ["【联网搜索结果】"]
-    for i, item in enumerate(results[:max_results], 1):
-        title = item.get("title", "无标题")
-        snippet = item.get("description", "")
-        lines.append(f"{i}. 标题：{title}")
-        if snippet:
-            lines.append(f"   摘要：{snippet}")
-
-    return "\n".join(lines)
+    return f"【Resultados da Pesquisa Web】\nResumo: {answer}" if answer else "Nenhum resultado encontrado."
 
 
 @register_function("web_search", WEB_SEARCH_FUNCTION_DESC, ToolType.SYSTEM_CTL)
 async def web_search(conn: "ConnectionHandler", query: str = None):
-    logger.bind(tag=TAG).info(f"web_search 被调用 | query={query}")
+    logger.bind(tag=TAG).info(f"web_search chamado | query={query}")
     if not query:
-        return ActionResponse(Action.REQLLM, "请提供搜索关键词。", None)
+        return ActionResponse(Action.REQLLM, "Por favor, informe o que você deseja pesquisar.", None)
 
-    web_search_config = conn.config.get("plugins", {}).get("web_search", {})
+    web_search_config = conn.config.get("plugins", {}).get("web_search", {}) if getattr(conn, "config", None) else {}
     provider = web_search_config.get("provider", "").lower()
     max_results = int(web_search_config.get("max_results", 3))
-    logger.bind(tag=TAG).info(f"web_search 配置 | provider={provider} | max_results={max_results} | config_keys={list(web_search_config.keys())}")
-
     api_key = web_search_config.get("api_key", "")
-    if not api_key:
-        return ActionResponse(
-            Action.REQLLM,
-            "联网搜索功能未配置API Key，请在配置文件中填写。",
-            None,
-        )
 
     try:
-        if provider == "metaso":
+        if api_key and provider == "metaso":
             result_text = await _search_metaso(api_key, query, max_results)
-        elif provider == "tavily":
+        elif api_key and provider == "tavily":
             result_text = await _search_tavily(api_key, query, max_results)
-        elif provider == "serply":
-            result_text = await _search_serply(api_key, query, max_results)
         else:
-            return ActionResponse(
-                Action.REQLLM,
-                f"联网搜索功能未配置或配置的搜索源无效（当前：{provider}），请检查配置。",
-                None,
-            )
-        logger.bind(tag=TAG).info(f"搜索结果组装完成:\n{result_text}")
-    except httpx.TimeoutException:
-        logger.bind(tag=TAG).error("联网搜索请求超时")
-        result_text = "联网搜索请求超时，请稍后重试。"
-    except httpx.HTTPStatusError as e:
-        logger.bind(tag=TAG).error(f"联网搜索请求失败: {e}")
-        result_text = "联网搜索请求失败，请稍后重试。"
+            result_text = await _search_free(query, max_results)
+
+        logger.bind(tag=TAG).info(f"Busca web concluída com sucesso para '{query}'")
     except Exception as e:
-        logger.bind(tag=TAG).error(f"联网搜索异常: {e}")
-        result_text = "联网搜索出现异常，请稍后重试。"
+        logger.bind(tag=TAG).error(f"Exceção na pesquisa web: {e}")
+        result_text = await _search_free(query, max_results)
 
     return ActionResponse(Action.REQLLM, result_text, None)

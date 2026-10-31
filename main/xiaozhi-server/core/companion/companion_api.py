@@ -77,6 +77,11 @@ class CompanionHandler:
             ("POST", "/api/app/ha/media/control", self.handle_post_ha_media_control),
             ("GET", "/api/app/ha/playlists", self.handle_get_ha_playlists),
             ("POST", "/api/app/ha/playlists/save", self.handle_post_ha_playlists_save),
+            ("GET", "/api/companion/media/view/{filename}", self.handle_get_media_view),
+            ("GET", "/api/companion/media/gif/{filename}", self.handle_get_media_gif),
+            ("GET", "/api/companion/media/recent", self.handle_get_media_recent),
+            ("POST", "/api/companion/media/display", self.handle_post_media_display),
+            ("POST", "/api/companion/media/search", self.handle_post_media_search),
         ]
         for method, path, handler in routes:
             if method == "GET":
@@ -529,3 +534,117 @@ class CompanionHandler:
         snap = self.service.build_full_snapshot(user_id=user_id)
         await self.service.broadcast_ws({"event": "state_update", "data": snap})
         return self._json({"success": True, "playlists": saved})
+
+    async def handle_get_media_view(self, request: web.Request) -> web.Response:
+        filename = request.match_info.get("filename", "")
+        filename = os.path.basename(filename)
+        path = os.path.join(self.data_dir, "media_cache", filename)
+        if not os.path.exists(path):
+            return web.Response(status=404, text="Arquivo nao encontrado.")
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            return web.Response(body=data, content_type="image/jpeg", headers=self._cors_headers())
+        except Exception as e:
+            return web.Response(status=500, text=str(e))
+
+    async def handle_get_media_gif(self, request: web.Request) -> web.Response:
+        filename = request.match_info.get("filename", "")
+        filename = os.path.basename(filename)
+        path = os.path.join(self.data_dir, "media_cache", filename)
+        if not os.path.exists(path):
+            return web.Response(status=404, text="Arquivo nao encontrado.")
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            return web.Response(body=data, content_type="image/gif", headers=self._cors_headers())
+        except Exception as e:
+            return web.Response(status=500, text=str(e))
+
+    async def handle_get_media_recent(self, request: web.Request) -> web.Response:
+        from core.companion.media_service import get_media_service
+        svc = get_media_service(self.data_dir)
+        return self._json({"success": True, "items": svc.get_recent_history(20)})
+
+    async def handle_post_media_display(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return self._json({"success": False, "error": "JSON invalido"}, status=400)
+
+        url = body.get("url", "")
+        title = body.get("title", "Midia")
+        duration_ms = int(body.get("duration_ms", 12000))
+        media_type = body.get("media_type", "image")
+
+        if not url:
+            return self._json({"success": False, "error": "URL obrigatoria"}, status=400)
+
+        action = "show_gif" if media_type == "gif" else "show_image"
+        await self.service.send_to_robot({
+            "action": action,
+            "url": url,
+            "title": title,
+            "duration_ms": duration_ms
+        }, fallback_emotion="happy")
+
+        await self.service.broadcast_ws({
+            "event": "media_display",
+            "media": {
+                "type": media_type,
+                "title": title,
+                "url": url,
+                "duration_ms": duration_ms
+            }
+        })
+        return self._json({"success": True, "message": "Comando enviado para o LCD da cabeca!"})
+
+    async def handle_post_media_search(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return self._json({"success": False, "error": "JSON invalido"}, status=400)
+
+        query = body.get("query", "").strip()
+        search_type = body.get("type", "image")
+        if not query:
+            return self._json({"success": False, "error": "Termo de busca obrigatorio"}, status=400)
+
+        from core.companion.media_service import get_media_service
+        from core.utils.util import get_local_ip
+
+        media_svc = get_media_service(self.data_dir)
+        if search_type == "gif":
+            res = await media_svc.search_giphy(query)
+        else:
+            res = await media_svc.search_image(query)
+
+        if not res:
+            return self._json({"success": False, "error": f"Nenhum resultado encontrado para '{query}'"})
+
+        local_ip = get_local_ip()
+        http_port = 8003
+        if isinstance(self.config.get("server"), dict):
+            http_port = self.config["server"].get("http_port", 8003)
+        full_url = f"http://{local_ip}:{http_port}{res['url']}"
+
+        action = "show_gif" if search_type == "gif" else "show_image"
+        await self.service.send_to_robot({
+            "action": action,
+            "url": full_url,
+            "title": res.get("title") or query,
+            "duration_ms": 12000
+        }, fallback_emotion="happy")
+
+        await self.service.broadcast_ws({
+            "event": "media_display",
+            "media": {
+                "type": search_type,
+                "title": res.get("title") or query,
+                "url": res["url"],
+                "full_url": full_url,
+                "extract": res.get("extract", "")
+            }
+        })
+
+        return self._json({"success": True, "data": res, "full_url": full_url})

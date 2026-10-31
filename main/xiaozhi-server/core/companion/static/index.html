@@ -9,9 +9,9 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=40">
+  <link rel="stylesheet" href="/app/static/style.css?v=41">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
-  <script src="/app/static/icons.js?v=40"></script>
+  <script src="/app/static/icons.js?v=41"></script>
   <script>
     window.deferredInstallPrompt = null;
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -45,6 +45,24 @@
   </div>
 
   <div class="toast-container" id="toast-container"></div>
+
+  <!-- Toast / Card Flutuante de Mídia no LCD da Cabeça -->
+  <div id="live-media-overlay" class="live-media-card" style="display:none;" onclick="closeLiveMediaOverlay()">
+    <div class="live-media-content">
+      <div class="live-media-thumb-wrap">
+        <img id="live-media-thumb" src="" alt="Mídia no LCD">
+        <span class="live-media-tag" id="live-media-type-tag">FOTO</span>
+      </div>
+      <div class="live-media-info">
+        <div class="live-media-header">
+          <span class="live-media-badge">📺 Exibindo no LCD da Cabeça</span>
+          <button class="live-media-close" onclick="closeLiveMediaOverlay(event)">✕</button>
+        </div>
+        <div class="live-media-title" id="live-media-title">Capivara</div>
+        <div class="live-media-desc" id="live-media-desc">Imagem transmitida para o display colorido da cabeça</div>
+      </div>
+    </div>
+  </div>
 
   <!-- Tela de Login Liquid Glass -->
   <div id="login-screen" class="login-screen">
@@ -812,6 +830,37 @@
           <div class="shopping-empty-box">Carregando lista de compras...</div>
         </div>
       </div>
+      <!-- CENTRAL MULTIMÍDIA DO LCD (PESQUISA DE IMAGENS & GIFS DO GIPHY) -->
+      <div class="card">
+        <div class="card-title">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-cyan"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            Multimídia no LCD da Cabeça
+          </span>
+          <span class="mini-badge" style="background:rgba(6,182,212,0.18);color:#22d3ee;border:1px solid rgba(6,182,212,0.35);">Imagens & GIFs</span>
+        </div>
+        <p style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;">
+          Pesquise qualquer imagem ou GIF na internet para exibir imediatamente na tela colorida da cabeça do robô!
+        </p>
+        <div style="display:flex;gap:8px;margin-bottom:8px;">
+          <input type="text" id="input-media-search" class="input-dark" placeholder="Buscar foto ou GIF (ex: capivara, cat dance, marte)..." maxlength="100">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+          <button class="btn btn-cyan" onclick="triggerMediaSearch('image')">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+            🖼️ Foto no LCD
+          </button>
+          <button class="btn btn-purple" onclick="triggerMediaSearch('gif')">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            🎞️ GIF do Giphy
+          </button>
+        </div>
+        <div id="media-history-section" style="display:none;">
+          <div style="font-size:0.72rem;font-weight:700;color:#94a3b8;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.5px;">Recentes no Robô:</div>
+          <div class="media-history-scroll" id="media-history-container"></div>
+        </div>
+      </div>
+
       <div class="card" style="margin-top:0;background:linear-gradient(135deg,rgba(236,72,153,0.2),rgba(139,92,246,0.2));border-color:rgba(236,72,153,0.4);">
         <div class="card-title">
           <span style="display:inline-flex;align-items:center;gap:7px;">
@@ -969,9 +1018,9 @@
     </div>
   </div>
 
-  <script src="/app/static/icons.js?v=40"></script>
-  <script src="/app/static/faces_preview.js?v=40"></script>
-  <script src="/app/static/app.js?v=40"></script>
-  <script src="/app/static/games.js?v=40"></script>
+  <script src="/app/static/icons.js?v=41"></script>
+  <script src="/app/static/faces_preview.js?v=41"></script>
+  <script src="/app/static/app.js?v=41"></script>
+  <script src="/app/static/games.js?v=41"></script>
 </body>
 </html>

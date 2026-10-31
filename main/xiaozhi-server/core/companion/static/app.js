@@ -181,6 +181,7 @@ function switchTab(tabId) {
   if (tabId === "live") {
     loadHaShoppingList();
     loadHaMediaPlayers();
+    loadMediaHistory();
   }
 }
 
@@ -894,6 +895,9 @@ function connectAppWebSocket() {
         }
         updateQuickTimerUI(null, true);
         renderRobotIsland(window.APP_STATE.snapshot);
+      } else if (msg.event === "media_display" && msg.media) {
+        showLiveMediaOverlay(msg.media);
+        loadMediaHistory();
       }
     } catch (_) {}
   };
@@ -934,6 +938,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!pomo.active) {
         document.getElementById("pomo-timer-text").textContent = `${String(pomoSel.value).padStart(2, "0")}:00`;
       }
+    });
+  }
+  const mediaSearchInp = document.getElementById("input-media-search");
+  if (mediaSearchInp) {
+    mediaSearchInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") triggerMediaSearch("image");
     });
   }
   const speechInp = document.getElementById("input-custom-speech");
@@ -3105,3 +3115,103 @@ async function islandQuickHeal() {
     }, 1500);
   }
 }
+
+// ============================================================================
+// CENTRAL MULTIMÍDIA DO LCD (BUSCA DE FOTOS & GIFS ANIMADOS DO GIPHY)
+// ============================================================================
+let liveMediaTimer = null;
+
+function showLiveMediaOverlay(media) {
+  if (!media) return;
+  haptic(25);
+  const overlay = document.getElementById("live-media-overlay");
+  const thumb = document.getElementById("live-media-thumb");
+  const title = document.getElementById("live-media-title");
+  const desc = document.getElementById("live-media-desc");
+  const tag = document.getElementById("live-media-type-tag");
+
+  if (!overlay) return;
+
+  if (title) title.textContent = media.title || "Mídia na Tela";
+  if (desc) desc.textContent = media.extract || (media.type === "gif" ? "GIF Animado em loop no display da cabeça" : "Imagem em cores reais no display da cabeça");
+  if (tag) tag.textContent = (media.type === "gif" ? "GIF" : "FOTO");
+
+  const mediaSrc = media.url || media.full_url;
+  if (thumb && mediaSrc) {
+    thumb.src = mediaSrc;
+  }
+
+  overlay.style.display = "block";
+  if (liveMediaTimer) clearTimeout(liveMediaTimer);
+  liveMediaTimer = setTimeout(() => {
+    closeLiveMediaOverlay();
+  }, (media.duration_ms || 12000));
+}
+window.showLiveMediaOverlay = showLiveMediaOverlay;
+
+function closeLiveMediaOverlay(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const overlay = document.getElementById("live-media-overlay");
+  if (overlay) overlay.style.display = "none";
+  if (liveMediaTimer) clearTimeout(liveMediaTimer);
+}
+window.closeLiveMediaOverlay = closeLiveMediaOverlay;
+
+async function triggerMediaSearch(type) {
+  const inp = document.getElementById("input-media-search");
+  const query = inp ? inp.value.trim() : "";
+  if (!query) {
+    showToast("⚠️ Digite um termo para pesquisar!");
+    if (inp) inp.focus();
+    return;
+  }
+
+  haptic(20);
+  showToast(`🔍 Pesquisando ${type === "gif" ? "GIF" : "imagem"} de "${query}"...`);
+
+  try {
+    const res = await apiPost("/api/companion/media/search", { query, type });
+    if (res && res.success && res.data) {
+      showLiveMediaOverlay(res.data);
+      showToast(`✨ ${type === "gif" ? "GIF" : "Imagem"} enviada para o LCD da cabeça!`);
+      loadMediaHistory();
+    } else {
+      showToast(`⚠️ ${res.error || "Nenhum resultado encontrado."}`);
+    }
+  } catch (err) {
+    showToast("⚠️ Erro ao buscar mídia.");
+  }
+}
+window.triggerMediaSearch = triggerMediaSearch;
+
+async function loadMediaHistory() {
+  try {
+    const res = await apiGet("/api/companion/media/recent");
+    const container = document.getElementById("media-history-container");
+    const section = document.getElementById("media-history-section");
+    if (!container || !section) return;
+
+    const items = (res && res.items) || [];
+    if (!items.length) {
+      section.style.display = "none";
+      return;
+    }
+
+    section.style.display = "block";
+    container.innerHTML = items.map((item) => `
+      <div class="media-history-item" onclick='replayMediaHistory(${JSON.stringify(item)})' title="${item.title || "Mídia"}">
+        <img src="${item.url}" alt="${item.title || ""}" loading="lazy">
+      </div>
+    `).join("");
+  } catch (_) {}
+}
+window.loadMediaHistory = loadMediaHistory;
+
+async function replayMediaHistory(item) {
+  if (!item || !item.url) return;
+  haptic(15);
+  showLiveMediaOverlay(item);
+  await apiPost("/api/companion/media/display", item);
+  showToast(`📺 Enviando "${item.title || "Mídia"}" para o LCD da cabeça!`);
+}
+window.replayMediaHistory = replayMediaHistory;
