@@ -967,6 +967,21 @@ async function initAuth() {
     return;
   }
 
+  // Se já temos os dados do usuário salvos em cache, popula imediatamente a interface
+  const cachedUserStr = localStorage.getItem("companion_auth_user");
+  if (cachedUserStr) {
+    try {
+      const cachedUser = JSON.parse(cachedUserStr);
+      if (cachedUser) {
+        window.APP_STATE.currentUser = cachedUser;
+        const userNameDisplay = document.getElementById("current-user-name");
+        if (userNameDisplay) userNameDisplay.textContent = cachedUser.name || cachedUser.username || "Usuário";
+        const userPill = document.getElementById("topbar-user-pill");
+        if (userPill) userPill.style.display = "inline-flex";
+      }
+    } catch (_) {}
+  }
+
   try {
     const res = await fetch("/api/app/auth/verify", {
       method: "POST",
@@ -975,17 +990,29 @@ async function initAuth() {
     });
     const data = await res.json();
     if (res.ok && data.success && data.user) {
+      localStorage.setItem("companion_auth_user", JSON.stringify(data.user));
       onAuthSuccess(data.user);
     } else {
       localStorage.removeItem("companion_auth_token");
-      showLoginScreen();
+      localStorage.removeItem("companion_auth_user");
+      showLoginScreen("Sessão expirada. Faça login novamente.");
     }
   } catch (err) {
-    showLoginScreen("Servidor temporariamente indisponível.");
+    // Se for erro temporário de rede mas temos token salvo, mantém a sessão ativa e tenta reconectar
+    if (token) {
+      console.warn("Verificação de auth offline ou em segundo plano, mantendo sessão ativa.");
+      fetchInitialState();
+      connectAppWebSocket();
+      setTimeout(() => updateNavIndicator(null, false), 100);
+    } else {
+      showLoginScreen("Servidor temporariamente indisponível.");
+    }
   }
 }
 
 function showLoginScreen(errorText = null) {
+  document.documentElement.classList.remove("has-auth-token");
+  document.documentElement.classList.add("needs-auth-login");
   document.body.classList.add("unauthenticated");
   const screen = document.getElementById("login-screen");
   const shell = document.getElementById("app-shell");
@@ -1017,8 +1044,15 @@ function showLoginScreen(errorText = null) {
 }
 
 function onAuthSuccess(user) {
+  document.documentElement.classList.remove("needs-auth-login");
+  document.documentElement.classList.add("has-auth-token");
   document.body.classList.remove("unauthenticated");
   window.APP_STATE.currentUser = user;
+  if (user) {
+    try {
+      localStorage.setItem("companion_auth_user", JSON.stringify(user));
+    } catch (_) {}
+  }
   const screen = document.getElementById("login-screen");
   const shell = document.getElementById("app-shell");
   const userPill = document.getElementById("topbar-user-pill");
@@ -1118,6 +1152,7 @@ async function logoutUser(notify = true) {
   }
 
   localStorage.removeItem("companion_auth_token");
+  localStorage.removeItem("companion_auth_user");
   window.APP_STATE.currentUser = null;
 
   if (window.APP_STATE.ws) {

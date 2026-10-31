@@ -9,9 +9,9 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=39">
+  <link rel="stylesheet" href="/app/static/style.css?v=40">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
-  <script src="/app/static/icons.js?v=39"></script>
+  <script src="/app/static/icons.js?v=40"></script>
   <script>
     window.deferredInstallPrompt = null;
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -19,6 +19,16 @@
       window.deferredInstallPrompt = e;
       window.dispatchEvent(new CustomEvent('pwa-prompt-ready'));
     });
+    // Verificação síncrona imediata para evitar flash da tela de login ao atualizar a página
+    try {
+      if (localStorage.getItem('companion_auth_token')) {
+        document.documentElement.classList.add('has-auth-token');
+      } else {
+        document.documentElement.classList.add('needs-auth-login');
+      }
+    } catch (_) {
+      document.documentElement.classList.add('needs-auth-login');
+    }
   </script>
 </head>
 <body>
@@ -37,7 +47,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- Tela de Login Liquid Glass -->
-  <div id="login-screen" class="login-screen" style="display:flex;">
+  <div id="login-screen" class="login-screen">
     <div class="login-card">
       <div class="login-bot-badge">
         <div class="login-bot-glow"></div>
@@ -89,7 +99,7 @@
     </div>
   </div>
 
-  <div class="app-shell" id="app-shell" style="display:none;">
+  <div class="app-shell" id="app-shell">
     <!-- Topbar Fixa Liquid Glass com 2 Linhas: Perfil em cima, Ações em baixo -->
     <header class="topbar">
       <!-- Linha 1: Identificação do Robô e Perfil do Usuário Logado -->
@@ -959,9 +969,9 @@
     </div>
   </div>
 
-  <script src="/app/static/icons.js?v=39"></script>
-  <script src="/app/static/faces_preview.js?v=39"></script>
-  <script src="/app/static/app.js?v=39"></script>
-  <script src="/app/static/games.js?v=39"></script>
+  <script src="/app/static/icons.js?v=40"></script>
+  <script src="/app/static/faces_preview.js?v=40"></script>
+  <script src="/app/static/app.js?v=40"></script>
+  <script src="/app/static/games.js?v=40"></script>
 </body>
 </html>

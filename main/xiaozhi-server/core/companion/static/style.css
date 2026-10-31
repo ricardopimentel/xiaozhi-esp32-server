@@ -3156,6 +3156,27 @@ html, body {
 /* ========================================================================== */
 /* TELA DE LOGIN LIQUID GLASS                                                 */
 /* ========================================================================== */
+/* Controle síncrono e instantâneo contra Flash of Login Screen */
+html.has-auth-token #login-screen {
+  display: none !important;
+}
+html.has-auth-token #app-shell {
+  display: block !important;
+}
+html.has-auth-token .bottom-nav {
+  display: flex !important;
+}
+
+html.needs-auth-login #login-screen {
+  display: flex !important;
+}
+html.needs-auth-login #app-shell {
+  display: none !important;
+}
+html.needs-auth-login .bottom-nav {
+  display: none !important;
+}
+
 body.unauthenticated .bottom-nav,
 .login-screen:not(.fade-out) ~ .app-shell .bottom-nav,
 .login-screen:not(.fade-out) ~ .bottom-nav {
