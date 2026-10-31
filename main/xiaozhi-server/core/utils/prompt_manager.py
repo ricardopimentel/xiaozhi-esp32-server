@@ -16,13 +16,13 @@ from jinja2 import Template
 TAG = __name__
 
 WEEKDAY_MAP = {
-    "Monday": "星期一",
-    "Tuesday": "星期二",
-    "Wednesday": "星期三",
-    "Thursday": "星期四",
-    "Friday": "星期五",
-    "Saturday": "星期六",
-    "Sunday": "星期日",
+    "Monday": "Segunda-feira",
+    "Tuesday": "Terça-feira",
+    "Wednesday": "Quarta-feira",
+    "Thursday": "Quinta-feira",
+    "Friday": "Sexta-feira",
+    "Saturday": "Sábado",
+    "Sunday": "Domingo",
 }
 
 EMOJI_List = [
@@ -144,37 +144,61 @@ class PromptManager:
     def _get_location_info(self, client_ip: str) -> str:
         """获取位置信息"""
         try:
+            default_location = (
+                self.config.get("plugins", {})
+                .get("get_weather", {})
+                .get("default_location", "Paraíso do Tocantins")
+            )
+
             # 先从缓存获取
-            cached_location = self.cache_manager.get(self.CacheType.LOCATION, client_ip)
-            if cached_location is not None:
-                return cached_location
+            if client_ip:
+                cached_location = self.cache_manager.get(self.CacheType.LOCATION, client_ip)
+                if cached_location is not None:
+                    return cached_location
+
+            # Se IP privado ou vazio, usa default_location
+            is_priv = True
+            if client_ip:
+                try:
+                    import ipaddress
+                    is_priv = ipaddress.ip_address(client_ip).is_private
+                except Exception:
+                    is_priv = True
+
+            if not client_ip or is_priv:
+                location = default_location
+                if client_ip:
+                    self.cache_manager.set(self.CacheType.LOCATION, client_ip, location)
+                return location
 
             # 缓存未命中，调用API获取
             from core.utils.util import get_ip_info
 
             ip_info = get_ip_info(client_ip, self.logger)
-            city = ip_info.get("city", "未知位置")
-            location = f"{city}"
+            city = ip_info.get("city")
+            if not city or city == "未知位置":
+                location = default_location
+            else:
+                location = f"{city}"
 
             # 存入缓存
-            self.cache_manager.set(self.CacheType.LOCATION, client_ip, location)
+            if client_ip:
+                self.cache_manager.set(self.CacheType.LOCATION, client_ip, location)
             return location
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"获取位置信息失败: {e}")
-            return "未知位置"
+            return self.config.get("plugins", {}).get("get_weather", {}).get("default_location", "Paraíso do Tocantins")
 
     def _get_weather_info(self, conn: "ConnectionHandler", location: str) -> str:
         """获取天气信息"""
         try:
+            cache_key = f"weather_{location.strip().lower()}"
             # 先从缓存获取
-            cached_weather = self.cache_manager.get(self.CacheType.WEATHER, location)
+            cached_weather = self.cache_manager.get(self.CacheType.WEATHER, cache_key)
             if cached_weather is not None:
                 return cached_weather
 
             # 缓存未命中，调用 async get_weather 函数
-            # Windows ProactorEventLoop 不支持 run_coroutine_threadsafe().result()
-            # 因此用 call_soon_threadsafe 提交任务 + threading.Event 等待结果
-            # 注意：Event.wait() 只阻塞当前线程池线程，不阻塞主事件循环
             from plugins_func.functions.get_weather import get_weather
             from plugins_func.register import ActionResponse
 
@@ -184,7 +208,7 @@ class PromptManager:
             async def _call():
                 try:
                     result_holder.append(
-                        await get_weather(conn, location=location, lang="zh_CN")
+                        await get_weather(conn, location=location)
                     )
                 except Exception as e:
                     exception_holder.append(e)
@@ -200,28 +224,18 @@ class PromptManager:
             result = result_holder[0]
             if isinstance(result, ActionResponse):
                 weather_report = result.result
-                self.cache_manager.set(self.CacheType.WEATHER, location, weather_report)
+                self.cache_manager.set(self.CacheType.WEATHER, cache_key, weather_report, ttl=1800)
                 return weather_report
-            return "天气信息获取失败"
+            return "Previsão do tempo indisponível no momento."
 
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"获取天气信息失败: {e}")
-            return "天气信息获取失败"
+            return "Previsão do tempo indisponível no momento."
 
     def update_context_info(self, conn, client_ip: str):
         """同步更新上下文信息"""
         try:
-            local_address = ""
-            if (
-                client_ip
-                and self.base_prompt_template
-                and (
-                    "local_address" in self.base_prompt_template
-                    or "weather_info" in self.base_prompt_template
-                )
-            ):
-                # 获取位置信息（使用全局缓存）
-                local_address = self._get_location_info(client_ip)
+            local_address = self._get_location_info(client_ip)
 
             if (
                 self.base_prompt_template
@@ -258,28 +272,33 @@ class PromptManager:
             today_date, today_weekday, lunar_date = self._get_current_time_info()
 
             # 获取缓存的上下文信息
+            default_loc = (
+                self.config.get("plugins", {})
+                .get("get_weather", {})
+                .get("default_location", "Paraíso do Tocantins")
+            )
             local_address = ""
-            weather_info = ""
-
             if client_ip:
-                # 获取位置信息（从全局缓存）
                 local_address = (
                     self.cache_manager.get(self.CacheType.LOCATION, client_ip) or ""
                 )
+            if not local_address:
+                local_address = default_loc
 
-                # 获取天气信息（从全局缓存）
-                if local_address:
-                    weather_info = (
-                        self.cache_manager.get(self.CacheType.WEATHER, local_address)
-                        or ""
-                    )
+            # 获取天气信息（从全局缓存）
+            cache_key = f"weather_{local_address.strip().lower()}"
+            weather_info = (
+                self.cache_manager.get(self.CacheType.WEATHER, cache_key)
+                or self.cache_manager.get(self.CacheType.WEATHER, local_address)
+                or ""
+            )
 
             # 获取TTS选择的语言，默认值为中文
             language = (
                 self.config.get("TTS", {})
                 .get(self.config.get("selected_module", {}).get("TTS", ""), {})
                 .get("language")
-                or "中文"
+                or "Português do Brasil"
             )
             self.logger.bind(tag=TAG).debug(f"获取到选择的语言: {language}")
 
@@ -306,10 +325,10 @@ class PromptManager:
                 self.CacheType.DEVICE_PROMPT, device_cache_key, enhanced_prompt
             )
             self.logger.bind(tag=TAG).info(
-                f"构建增强提示词成功，长度: {len(enhanced_prompt)}"
+                f"Prompt aprimorado com sucesso, tamanho: {len(enhanced_prompt)}"
             )
             return enhanced_prompt
 
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"构建增强提示词失败: {e}")
+            self.logger.bind(tag=TAG).error(f"Falha ao gerar prompt aprimorado: {e}")
             return user_prompt

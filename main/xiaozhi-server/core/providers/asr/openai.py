@@ -36,35 +36,34 @@ class ASRProvider(ASRProviderBase):
                 "Authorization": f"Bearer {self.api_key}",
             }
             
-            # 使用data参数传递模型名称
             data = {
-                "model": self.model
+                "model": self.model,
+                "language": "pt"
             }
 
-
-            with open(file_path, "rb") as audio_file:  # 使用with语句确保文件关闭
-                files = {
-                    "file": audio_file
-                }
-
-                start_time = time.time()
-                response = requests.post(
-                    self.api_url,
-                    files=files,
-                    data=data,
-                    headers=headers
-                )
-                logger.bind(tag=TAG).debug(
-                    f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {response.text}"
-                )
+            import httpx
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                with open(file_path, "rb") as audio_file:
+                    files = {
+                        "file": (os.path.basename(file_path), audio_file, "audio/wav")
+                    }
+                    start_time = time.time()
+                    response = await client.post(
+                        self.api_url,
+                        files=files,
+                        data=data,
+                        headers=headers
+                    )
+                    logger.bind(tag=TAG).debug(
+                        f"Tempo ASR: {time.time() - start_time:.3f}s | Result: {response.text}"
+                    )
 
             if response.status_code == 200:
                 text = response.json().get("text", "")
                 return text, file_path
             else:
-                raise Exception(f"API请求失败: {response.status_code} - {response.text}")
+                raise Exception(f"API erro: {response.status_code} - {response.text}")
                 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"语音识别失败: {e}")
+            logger.bind(tag=TAG).error(f"ASR erro: {e}")
             return "", None
-        

@@ -30,9 +30,9 @@ class VADProvider(VADProviderBase):
         self.vad_threshold = float(threshold) if threshold else 0.5
         self.vad_threshold_low = float(threshold_low) if threshold_low else 0.2
 
-        self.silence_threshold_ms = (
-            int(min_silence_duration_ms) if min_silence_duration_ms else 1000
-        )
+        raw_silence_ms = int(min_silence_duration_ms) if min_silence_duration_ms else 700
+        # Garante pelo menos 650ms de silêncio para não cortar frases no meio de pausas naturais entre palavras
+        self.silence_threshold_ms = max(650, raw_silence_ms)
 
         self.frame_window_threshold = 3
 
@@ -69,7 +69,9 @@ class VADProvider(VADProviderBase):
                 conn.client_audio_buffer = conn.client_audio_buffer[512 * 2 :]
 
                 audio_int16 = np.frombuffer(chunk, dtype=np.int16)
-                audio_float32 = audio_int16.astype(np.float32) / 32768.0
+                audio_f32_raw = audio_int16.astype(np.float32)
+                chunk_rms = float(np.sqrt(np.mean(audio_f32_raw ** 2)))
+                audio_float32 = audio_f32_raw / 32768.0
                 audio_input = np.concatenate(
                     [conn._vad_context, audio_float32.reshape(1, -1)], axis=1
                 ).astype(np.float32)
@@ -85,8 +87,17 @@ class VADProvider(VADProviderBase):
                 conn._vad_context = audio_input[:, -64:]
                 speech_prob = out.item()
 
-                # 双阈值判断
-                if speech_prob >= self.vad_threshold:
+                peak_rms = getattr(conn, "vad_peak_rms", 0.0)
+                if speech_prob >= self.vad_threshold and chunk_rms >= 180.0:
+                    peak_rms = max(peak_rms * 0.99, chunk_rms)
+                    conn.vad_peak_rms = peak_rms
+
+                # 双阈值判断 + Filtro adaptativo contra som de fundo (TV/YouTube)
+                if conn.client_have_voice and peak_rms >= 600.0 and chunk_rms < peak_rms * 0.42:
+                    is_voice = False
+                elif chunk_rms < 110.0:
+                    is_voice = False
+                elif speech_prob >= self.vad_threshold:
                     is_voice = True
                 elif speech_prob <= self.vad_threshold_low:
                     is_voice = False
@@ -102,14 +113,24 @@ class VADProvider(VADProviderBase):
                     conn.client_voice_window.count(True) >= self.frame_window_threshold
                 )
 
+                now_ms = time.time() * 1000
                 # 如果之前有声音，但本次没有声音，且与上次有声音的时间差已经超过了静默阈值，则认为已经说完一句话
                 if conn.client_have_voice and not client_have_voice:
-                    stop_duration = time.time() * 1000 - conn.vad_last_voice_time
+                    stop_duration = now_ms - conn.vad_last_voice_time
                     if stop_duration >= self.silence_threshold_ms:
                         conn.client_voice_stop = True
                 if client_have_voice:
+                    if not conn.client_have_voice:
+                        conn.vad_speech_start_time = now_ms
                     conn.client_have_voice = True
-                    conn.vad_last_voice_time = time.time() * 1000
+                    conn.vad_last_voice_time = now_ms
+                    # Limite máximo de 12s de fala contínua para nunca travar no modo 'Ouvindo...' com som de fundo
+                    speech_start = getattr(conn, "vad_speech_start_time", 0.0)
+                    if speech_start > 0.0 and (now_ms - speech_start) >= 12000:
+                        logger.bind(tag=TAG).info(
+                            "Tempo máximo de fala contínua atingido (12s); finalizando captação para processar o comando."
+                        )
+                        conn.client_voice_stop = True
 
             return client_have_voice
         except Exception as e:

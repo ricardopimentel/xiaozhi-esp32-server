@@ -90,6 +90,8 @@ async def get_emotion(conn: "ConnectionHandler", text):
             emoji = char
             emotion = EMOJI_MAP[char]
             break
+    if not getattr(conn, "websocket", None):
+        return
     try:
         await conn.websocket.send(
             json.dumps(

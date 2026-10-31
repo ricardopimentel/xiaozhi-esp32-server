@@ -76,6 +76,7 @@ const GAME_TITLES = {
   treasure: "💎 Caça ao Tesouro",
   oracle: "🔮 Oráculo de Silício",
   uno: "🃏 UNO • Duelo Robótico",
+  millionaire: "🏆 Show do Milhão",
 };
 
 const MONO_ULTRA_SHORT = {
@@ -236,7 +237,11 @@ const GameSFX = {
 function toggleGameSound() {
   GAME_SOUND_ENABLED = !GAME_SOUND_ENABLED;
   const btn = document.getElementById("btn-arena-sfx");
-  if (btn) btn.textContent = GAME_SOUND_ENABLED ? "🔊" : "🔇";
+  if (btn) {
+    btn.innerHTML = window.AppIcons
+      ? window.AppIcons.get(GAME_SOUND_ENABLED ? "volume2" : "volumeX", { size: 16 })
+      : (GAME_SOUND_ENABLED ? "🔊" : "🔇");
+  }
   if (GAME_SOUND_ENABLED) GameSFX.coin(true);
 }
 
@@ -675,9 +680,14 @@ function renderGameArena(gameType, state) {
   else if (gameType === "treasure") renderTreasure(container, state);
   else if (gameType === "oracle") renderOracle(container, state);
   else if (gameType === "uno") renderUno(container, state);
+  else if (gameType === "millionaire") renderMillionaire(container, state);
 }
 
 async function playTurnAnimation(gameType, prevState, nextState) {
+  if (gameType === "millionaire") {
+    // Show do Milhão atualiza com resposta imediata e fala do robô
+    return;
+  }
   if (gameType === "uno") {
     const container = document.getElementById("arena-body");
     if (container) await animateUnoTurn(container, prevState, nextState);
@@ -2771,4 +2781,219 @@ async function animateUnoTurn(container, prevState, nextState) {
   } finally {
     IS_ANIMATING = false;
   }
+}
+
+// ============================================================================
+// JOGO 8: SHOW DO MILHÃO (SHOW DO ROBÔ MILIONÁRIO)
+// ============================================================================
+function renderMillionaire(container, st) {
+  const isFinished = st.status === "finished";
+  const isSpeaking = Boolean(window.IS_ROBOT_SPEAKING || window.MILLIONAIRE_BUSY_ANSWER);
+  const currTier = parseInt(st.current_tier || 0);
+  const q = st.current_question || {};
+  const opts = q.options || ["Opção A", "Opção B", "Opção C", "Opção D"];
+  const eliminated = st.eliminated_options || [];
+  const lifelines = st.lifelines || {};
+  const currentPrizeFmt = st.current_prize_formatted || "R$ 1.000";
+  const prizeWon = parseInt(st.prize_won || 0);
+  const prizeWonFmt = `R$ ${prizeWon.toLocaleString("pt-BR")}`;
+  const userWon = st.winner === "user";
+  const wonMillion = prizeWon >= 1000000;
+
+  let bannerHtml = "";
+  if (isFinished) {
+    bannerHtml = `
+      <div class="turn-banner" style="background:${userWon ? (wonMillion ? 'linear-gradient(135deg,rgba(234,179,8,0.35),rgba(168,85,247,0.4))' : 'linear-gradient(135deg,rgba(16,185,129,0.3),rgba(6,78,59,0.5))') : 'linear-gradient(135deg,rgba(239,68,68,0.3),rgba(127,29,29,0.5))'};border-color:${userWon ? (wonMillion ? '#facc15' : 'var(--green)') : 'var(--red)'};margin-bottom:12px;text-align:center;padding:14px;">
+        <div style="font-size:1.25rem;font-weight:900;">${wonMillion ? "🏆 VOCÊ GANHOU 1 MILHÃO DE REAIS!" : (userWon ? "🎉 VOCÊ PAROU E GARANTIU O PRÊMIO!" : "❌ VOCÊ ERROU A RESPOSTA!")}</div>
+        <div style="font-size:0.95rem;color:#f8fafc;margin-top:6px;font-weight:700;">Prêmio Final: <span style="color:#fde047;font-size:1.15rem;">${prizeWonFmt}</span></div>
+        <div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">${wonMillion ? "Gênio absoluto! Você respondeu todas as 16 perguntas corretamente!" : (userWon ? "Parada estratégica inteligente! O dinheiro está garantido." : "Você levou metade do acumulado para casa. Tente novamente!")}</div>
+        <button class="btn btn-cyan btn-sm" style="margin-top:12px;" onclick="restartCurrentGame()">Jogar Novamente 🔄</button>
+      </div>
+    `;
+  } else {
+    bannerHtml = `
+      <div class="turn-banner" style="background:linear-gradient(135deg,rgba(59,130,246,0.25),rgba(147,51,234,0.25));border-color:rgba(147,51,234,0.5);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <span style="font-size:0.75rem;color:#94a3b8;text-transform:uppercase;font-weight:700;">Pergunta ${currTier + 1} de 16</span>
+          <div style="font-size:1.15rem;font-weight:900;color:#fde047;letter-spacing:0.5px;">Valendo ${currentPrizeFmt}</div>
+          ${isSpeaking ? '<div style="font-size:0.7rem;color:#38bdf8;margin-top:2px;font-weight:700;display:flex;align-items:center;gap:4px;"><span>🗣️ Robô falando... aguarde</span></div>' : ''}
+        </div>
+        <button class="btn btn-ghost btn-sm" style="color:#ef4444;border:1px solid rgba(239,68,68,0.4);padding:6px 10px;font-size:0.75rem;" onclick="sendMillionaireAction('stop')" ${isSpeaking ? 'disabled' : ''}>
+          🛑 Parar (${prizeWon > 0 ? prizeWonFmt : 'R$ 500'})
+        </button>
+      </div>
+    `;
+  }
+
+  // Escada de Prêmios (Pills horizontais com scroll suave)
+  const prizes = st.prizes || [1000, 2000, 3000, 4000, 5000, 10000, 20000, 30000, 40000, 50000, 100000, 200000, 300000, 400000, 500000, 1000000];
+  const ladderHtml = `
+    <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:12px;scrollbar-width:none;">
+      ${prizes.map((p, idx) => {
+        const isCurrent = idx === currTier && !isFinished;
+        const isPassed = idx < currTier;
+        const isMil = idx === 15;
+        let bg = "rgba(15,23,42,0.6)";
+        let border = "rgba(255,255,255,0.1)";
+        let color = "#94a3b8";
+
+        if (isCurrent) {
+          bg = "linear-gradient(135deg,#f59e0b,#d97706)";
+          border = "#fbbf24";
+          color = "#000";
+        } else if (isPassed) {
+          bg = "rgba(16,185,129,0.2)";
+          border = "rgba(16,185,129,0.5)";
+          color = "#6ee7b7";
+        } else if (isMil) {
+          border = "rgba(234,179,8,0.5)";
+          color = "#fde047";
+        }
+
+        const label = p >= 1000000 ? "1 MILHÃO" : (p >= 1000 ? `${p/1000}K` : p);
+        return `
+          <div style="flex:0 0 auto;padding:4px 8px;border-radius:12px;background:${bg};border:1px solid ${border};color:${color};font-size:0.68rem;font-weight:${isCurrent ? '900' : '600'};text-align:center;">
+            ${isMil ? '🏆 ' : ''}${label}
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+
+  // Barra de Ajudas (Cartas, Universitários/Robô, Pular)
+  const lifelinesHtml = isFinished ? "" : `
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;">
+      <button class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;border-radius:12px;border:1px solid ${lifelines.cards ? 'rgba(56,189,248,0.4)' : 'rgba(255,255,255,0.06)'};opacity:${(lifelines.cards && !isSpeaking) ? '1' : '0.4'};flex-direction:column;gap:3px;cursor:${isSpeaking ? 'not-allowed' : 'pointer'};" onclick="sendMillionaireAction('use_cards')" ${(!lifelines.cards || isSpeaking) ? 'disabled' : ''}>
+        <span style="font-size:1.2rem;">🃏</span>
+        <span>Cartas</span>
+        <span style="font-size:0.62rem;color:#38bdf8;">${lifelines.cards ? 'Disponível' : 'Usado'}</span>
+      </button>
+
+      <button class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;border-radius:12px;border:1px solid ${lifelines.audience ? 'rgba(168,85,247,0.4)' : 'rgba(255,255,255,0.06)'};opacity:${(lifelines.audience && !isSpeaking) ? '1' : '0.4'};flex-direction:column;gap:3px;cursor:${isSpeaking ? 'not-allowed' : 'pointer'};" onclick="sendMillionaireAction('use_audience')" ${(!lifelines.audience || isSpeaking) ? 'disabled' : ''}>
+        <span style="font-size:1.2rem;">🤖</span>
+        <span>Dica do Robô</span>
+        <span style="font-size:0.62rem;color:#c084fc;">${lifelines.audience ? 'Disponível' : 'Usado'}</span>
+      </button>
+
+      <button class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;border-radius:12px;border:1px solid ${(lifelines.skip || 0) > 0 ? 'rgba(34,197,94,0.4)' : 'rgba(255,255,255,0.06)'};opacity:${((lifelines.skip || 0) > 0 && !isSpeaking) ? '1' : '0.4'};flex-direction:column;gap:3px;cursor:${isSpeaking ? 'not-allowed' : 'pointer'};" onclick="sendMillionaireAction('use_skip')" ${(((lifelines.skip || 0) <= 0) || isSpeaking) ? 'disabled' : ''}>
+        <span style="font-size:1.2rem;">⏭️</span>
+        <span>Pular</span>
+        <span style="font-size:0.62rem;color:#4ade80;">${(lifelines.skip || 0) > 0 ? '1 Restante' : 'Esgotado'}</span>
+      </button>
+    </div>
+  `;
+
+  // Caixa da Pergunta Atual
+  const questionCardHtml = isFinished ? "" : `
+    <div style="background:rgba(15,23,42,0.85);border:1px solid rgba(147,51,234,0.35);border-radius:16px;padding:16px 14px;margin-bottom:14px;box-shadow:0 8px 24px rgba(0,0,0,0.3);position:relative;overflow:hidden;">
+      <div style="position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#3b82f6,#a855f7,#ec4899);"></div>
+      <div style="font-size:0.72rem;color:#a855f7;font-weight:800;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">Pergunta do Robô</div>
+      <div style="font-size:1.02rem;font-weight:700;color:#f8fafc;line-height:1.45;">
+        ${escapeHtml(q.question || "Carregando pergunta...")}
+      </div>
+    </div>
+  `;
+
+  // Alternativas A, B, C, D
+  const letters = ["A", "B", "C", "D"];
+  const optionsHtml = isFinished ? "" : `
+    <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:14px;">
+      ${opts.map((optText, idx) => {
+        const isEliminated = eliminated.includes(idx);
+        if (isEliminated) {
+          return `
+            <div style="padding:12px 14px;border-radius:14px;background:rgba(15,23,42,0.3);border:1px dashed rgba(255,255,255,0.08);opacity:0.25;display:flex;align-items:center;gap:12px;">
+              <span style="font-weight:900;color:#64748b;font-size:0.95rem;">${letters[idx]}</span>
+              <span style="font-size:0.88rem;color:#64748b;text-decoration:line-through;">${escapeHtml(optText)}</span>
+            </div>
+          `;
+        }
+        return `
+          <button type="button" class="millionaire-option-btn" style="width:100%;text-align:left;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(30,41,59,0.7),rgba(15,23,42,0.85));border:1px solid rgba(255,255,255,0.12);color:#f8fafc;display:flex;align-items:center;gap:12px;cursor:${isSpeaking ? 'not-allowed' : 'pointer'};opacity:${isSpeaking ? '0.6' : '1'};transition:all 0.2s;" onclick="sendMillionaireAnswer(${idx})" ${isSpeaking ? 'disabled' : ''}>
+            <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:rgba(147,51,234,0.3);border:1px solid rgba(168,85,247,0.5);color:#c084fc;font-weight:900;font-size:0.85rem;flex-shrink:0;">
+              ${letters[idx]}
+            </span>
+            <span style="font-size:0.9rem;font-weight:600;line-height:1.3;flex:1;">
+              ${escapeHtml(optText)}
+            </span>
+          </button>
+        `;
+      }).join("")}
+    </div>
+  `;
+
+  // Histórico / Log do Jogo
+  const logs = (st.log || []).slice(0, 4);
+  const logHtml = `
+    <div style="background:rgba(2,6,23,0.5);border-radius:12px;padding:10px;font-size:0.75rem;color:#94a3b8;line-height:1.4;">
+      <div style="font-size:0.68rem;font-weight:800;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Histórico da Partida</div>
+      ${logs.map(l => `<div style="margin-bottom:3px;">${escapeHtml(l)}</div>`).join("")}
+    </div>
+  `;
+
+  container.innerHTML = `
+    <div style="padding:4px 2px;">
+      ${bannerHtml}
+      ${ladderHtml}
+      ${lifelinesHtml}
+      ${questionCardHtml}
+      ${optionsHtml}
+      ${logHtml}
+    </div>
+  `;
+}
+
+window.MILLIONAIRE_BUSY_ANSWER = false;
+
+function sendMillionaireAction(action) {
+  if (window.IS_ROBOT_SPEAKING || window.MILLIONAIRE_BUSY_ANSWER) {
+    haptic(15);
+    showToast("🗣️ Aguarde o robô terminar de falar...");
+    return;
+  }
+  haptic(25);
+  window.MILLIONAIRE_BUSY_ANSWER = true;
+  if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+    renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+  }
+  sendGameAction("millionaire", action, {});
+  setTimeout(() => {
+    window.MILLIONAIRE_BUSY_ANSWER = false;
+    if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+      renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+    }
+  }, 1200);
+}
+
+function sendMillionaireAnswer(index) {
+  if (window.IS_ROBOT_SPEAKING || window.MILLIONAIRE_BUSY_ANSWER) {
+    haptic(15);
+    showToast("🗣️ Aguarde o robô terminar de falar...");
+    return;
+  }
+  window.MILLIONAIRE_BUSY_ANSWER = true;
+  haptic(35);
+
+  // Feedback visual no botão clicado
+  const btns = document.querySelectorAll(".millionaire-option-btn");
+  if (btns && btns[index]) {
+    btns[index].style.background = "linear-gradient(135deg,rgba(234,179,8,0.4),rgba(202,138,4,0.6))";
+    btns[index].style.borderColor = "#facc15";
+  }
+  showToast("Você escolheu a sua resposta final!");
+
+  // Desativa os botões imediatamente para evitar múltiplos cliques
+  btns.forEach(b => {
+    b.disabled = true;
+    b.style.pointerEvents = "none";
+    b.style.opacity = "0.5";
+  });
+
+  sendGameAction("millionaire", "answer", { option_index: index });
+  setTimeout(() => {
+    window.MILLIONAIRE_BUSY_ANSWER = false;
+    if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+      renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+    }
+  }, 1500);
 }

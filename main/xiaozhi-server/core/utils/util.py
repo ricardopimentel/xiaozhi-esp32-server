@@ -13,6 +13,7 @@ from io import BytesIO
 from core.utils import p3
 from pydub import AudioSegment
 from typing import Callable, Any
+from loguru import logger
 
 TAG = __name__
 
@@ -178,43 +179,13 @@ def check_ffmpeg_installed() -> bool:
         if "ffmpeg version" in output:
             return True
 
-        # 如果未检测到版本信息，也视为异常情况
-        raise ValueError("未检测到有效的 ffmpeg 版本输出。")
+        # Se não detectou a versão, avisa e segue
+        logger.bind(tag=TAG).warning("⚠️ ffmpeg não detectado no sistema.")
+        return False
 
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        # 提取错误输出
-        stderr_output = ""
-        if isinstance(e, subprocess.CalledProcessError):
-            stderr_output = (e.stderr or "").strip()
-        else:
-            stderr_output = str(e).strip()
-
-        # 构建基础错误提示
-        error_msg = [
-            "❌ 检测到 ffmpeg 无法正常运行。\n",
-            "建议您：",
-            "1. 确认已正确激活 conda 环境；",
-            "2. 查阅项目安装文档，了解如何在 conda 环境中安装 ffmpeg。\n",
-        ]
-
-        # 🎯 针对具体错误信息提供额外提示
-        if "libiconv.so.2" in stderr_output:
-            error_msg.append("⚠️ 发现缺少依赖库：libiconv.so.2")
-            error_msg.append("解决方法：在当前 conda 环境中执行：")
-            error_msg.append("   conda install -c conda-forge libiconv\n")
-        elif (
-            "no such file or directory" in stderr_output
-            and "ffmpeg" in stderr_output.lower()
-        ):
-            error_msg.append("⚠️ 系统未找到 ffmpeg 可执行文件。")
-            error_msg.append("解决方法：在当前 conda 环境中执行：")
-            error_msg.append("   conda install -c conda-forge ffmpeg\n")
-        else:
-            error_msg.append("错误详情：")
-            error_msg.append(stderr_output or "未知错误。")
-
-        # 抛出详细异常信息
-        raise ValueError("\n".join(error_msg)) from e
+        logger.bind(tag=TAG).warning(f"⚠️ ffmpeg não encontrado no sistema ({e}). O servidor continuará executando com codecs nativos.")
+        return False
 
 
 def extract_json_from_string(input_string):

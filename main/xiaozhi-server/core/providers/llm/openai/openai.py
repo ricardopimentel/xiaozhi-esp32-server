@@ -67,9 +67,8 @@ class LLMProvider(LLMProviderBase):
         )
 
         model_key_msg = check_model_key("LLM", self.api_key)
-        if model_key_msg:
-            logger.bind(tag=TAG).error(model_key_msg)
-        self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout)
+        api_key = self.api_key if self.api_key and not any(ord(c) > 127 for c in self.api_key) else "sk-no-key"
+        self.client = openai.OpenAI(api_key=api_key, base_url=self.base_url, timeout=custom_timeout)
 
     @staticmethod
     def normalize_dialogue(dialogue):

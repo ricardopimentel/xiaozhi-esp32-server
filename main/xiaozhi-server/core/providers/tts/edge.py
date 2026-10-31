@@ -4,6 +4,16 @@ import edge_tts
 from datetime import datetime
 from core.providers.tts.base import TTSProviderBase
 
+# Garantir que a URL do WebSocket aponte para o endpoint atualizado da Microsoft (api.msedgeservices.com),
+# prevenindo o erro 403 Forbidden do endpoint antigo (speech.platform.bing.com).
+if hasattr(edge_tts, "constants") and hasattr(edge_tts.constants, "WSS_URL"):
+    if "speech.platform.bing.com" in edge_tts.constants.WSS_URL:
+        edge_tts.constants.WSS_URL = (
+            "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1"
+            f"?Ocp-Apim-Subscription-Key={edge_tts.constants.TRUSTED_CLIENT_TOKEN}"
+        )
+
+
 
 class TTSProvider(TTSProviderBase):
     TTS_PARAM_CONFIG = [
@@ -18,6 +28,15 @@ class TTSProvider(TTSProviderBase):
             self.voice = config.get("private_voice")
         else:
             self.voice = config.get("voice")
+
+        configured_default = config.get("voice") or "pt-BR-AntonioNeural"
+        if self.voice:
+            v_low = str(self.voice).lower()
+            if any(k in v_low for k in ["zh_", "shaonianzixin", "yunxi", "xiaozhi", "wanwan", "xiaohe", "xiaoxiao", "zh-cn"]):
+                self.voice = configured_default
+        else:
+            self.voice = configured_default
+
         self.audio_file_type = config.get("format", "mp3")
 
         volume = config.get("volume", "50")
@@ -44,12 +63,17 @@ class TTSProvider(TTSProviderBase):
 
     async def text_to_speak(self, text, output_file):
         try:
+            kwargs = {}
+            if self.speech_rate != 0:
+                kwargs["rate"] = self.edge_rate
+            if self.volume != 0 and self.volume != 50:
+                kwargs["volume"] = self.edge_volume
+            if self.pitch_rate != 0:
+                kwargs["pitch"] = self.edge_pitch
             communicate = edge_tts.Communicate(
                 text,
                 voice=self.voice,
-                rate=self.edge_rate,
-                volume=self.edge_volume,
-                pitch=self.edge_pitch,
+                **kwargs
             )
             if output_file:
                 # 确保目录存在并创建空文件

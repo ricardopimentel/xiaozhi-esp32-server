@@ -10,6 +10,7 @@ from core.handle.abortHandle import handleAbortMessage
 from core.handle.intentHandler import handle_user_intent
 from core.utils.output_counter import check_device_output_limit
 from core.handle.sendAudioHandle import send_stt_message, SentenceType
+from core.utils.wakeup_word import process_wake_word
 
 TAG = __name__
 
@@ -17,13 +18,6 @@ TAG = __name__
 async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
     # 当前片段是否有人说话
     have_voice = conn.vad.is_vad(conn, pcm_frame)
-    # 如果设备刚刚被唤醒，短暂忽略VAD检测
-    if hasattr(conn, "just_woken_up") and conn.just_woken_up:
-        have_voice = False
-        # 设置一个短暂延迟后恢复VAD检测
-        if not hasattr(conn, "vad_resume_task") or conn.vad_resume_task.done():
-            conn.vad_resume_task = asyncio.create_task(resume_vad_detection(conn))
-        return
     # 服务端AEC功能需要实时触发打断
     if conn.client_aec and have_voice:
         if conn.client_is_speaking and conn.client_listen_mode != "manual":
@@ -35,9 +29,78 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
 
 
 async def resume_vad_detection(conn: "ConnectionHandler"):
-    # 等待2秒后恢复VAD检测
-    await asyncio.sleep(2)
     conn.just_woken_up = False
+
+
+import re
+
+_APPLIANCE_TARGETS = {
+    "luz", "luzes", "lâmpada", "lampada", "lâmpadas", "lampadas",
+    "pendente", "pendentes", "ventilador", "ar", "condicionado",
+    "ar-condicionado", "tv", "televisão", "televisao", "tomada",
+    "carregador", "portão", "portao", "churrasqueira", "cervejeira",
+    "quarto", "cozinha", "sala", "área", "area", "frente", "meio",
+    "fundo", "garagem", "banheiro", "alarme", "despertador", "timer",
+    "cronômetro", "cronometro", "música", "musica", "som", "display",
+    "led", "tela", "efeito",
+}
+
+_EXIT_PHRASES = (
+    "vai dormir", "pode ir dormir", "pode dormir", "hora de dormir",
+    "vá dormir", "va dormir", "falo pra você dormir", "falei pra você dormir",
+    "mandei você dormir", "vai descansar", "pode descansar", "tirar uma soneca",
+    "fica quieto", "ficar quieto", "fique quieto", "fica quietinho",
+    "ficar quietinho", "cala a boca", "cale a boca", "fecha o bico",
+    "fechar o bico", "faz silêncio", "faz silencio", "faça silêncio",
+    "para de ouvir", "pare de ouvir", "parar de ouvir", "para de escutar",
+    "pare de escutar", "parar de escutar", "fecha o modo ouvir",
+    "fechar o modo ouvir", "fechar modo ouvir", "sai do modo ouvir",
+    "sair do modo ouvir", "para de falar", "pare de falar", "parar de falar",
+    "pode desligar", "desliga logo", "pode desconectar", "encerra a conversa",
+    "encerrar conversa", "pode encerrar", "até mais", "ate mais",
+    "até logo", "ate logo", "tchau tchau",
+)
+
+_EXIT_SINGLE_WORDS = {
+    "desliga", "desligar", "desligue", "desconecta", "desconectar",
+    "dormir", "dorme", "durma", "quieto", "quietinho", "silêncio",
+    "silencio", "xiu", "encerra", "encerrar", "tchau", "tchauzinho", "adeus",
+}
+
+_WHISPER_NOISE_HALLUCINATIONS = {
+    "legendas pela comunidade amara.org",
+    "legendas pela comunidade",
+    "inscreva-se no canal",
+    "obrigado por assistir",
+    "obrigada por assistir",
+}
+
+
+def _is_voice_exit_command(query: str) -> bool:
+    if not query or query.startswith("[INICIATIVA PRÓPRIA"):
+        return False
+    norm = re.sub(r"[^\w\s-]", " ", query.lower()).strip()
+    norm = re.sub(r"\s+", " ", norm)
+    if not norm:
+        return False
+
+    words = set(norm.split())
+    # Se menciona algum eletrodoméstico/dispositivo do Home Assistant ou timer, não é comando de desligar o robô
+    if words & _APPLIANCE_TARGETS:
+        return False
+
+    for phrase in _EXIT_PHRASES:
+        if phrase in norm:
+            return True
+
+    # Verifica palavras-chave de saída/sono/silêncio quando não acompanhadas de dispositivos
+    if words & _EXIT_SINGLE_WORDS:
+        return True
+
+    if "boa noite" in norm and len(words) <= 6 and "?" not in query:
+        return True
+
+    return False
 
 
 async def startToChat(conn: "ConnectionHandler", text):
@@ -71,6 +134,80 @@ async def startToChat(conn: "ConnectionHandler", text):
     else:
         conn.current_speaker = None
 
+    clean_query = actual_content if 'actual_content' in locals() else text
+
+    # Filtra alucinações clássicas do Whisper em ruído de fundo
+    norm_check = str(clean_query or "").strip().lower().rstrip(".!?,")
+    if norm_check in _WHISPER_NOISE_HALLUCINATIONS:
+        conn.logger.bind(tag=TAG).info(f"Alucinação de ruído do Whisper ignorada: '{clean_query}'")
+        conn.reset_audio_states()
+        return
+
+    # Verifica se a fala contém uma palavra de ativação (wake word)
+    wakeup_list = conn.config.get("wakeup_words", [])
+    wake_status, clean_command = process_wake_word(clean_query, wakeup_list)
+
+    if wake_status == 'WAKE_ONLY':
+        conn.logger.bind(tag=TAG).info(
+            f"Wake word detectada sem comando ({clean_query.strip()}). Mantendo o robô no modo escuta sem responder como comando."
+        )
+        conn.server_standby = False
+        conn.last_activity_time = time.time() * 1000
+        conn.last_voice_activity_time = time.time() * 1000
+        conn.just_woken_up = False
+        conn.client_have_voice = False
+        conn.client_voice_stop = False
+        conn.reset_audio_states()
+        return
+
+    elif wake_status == 'COMMAND':
+        conn.logger.bind(tag=TAG).info(
+            f"Wake word identificada com comando na mesma fala: '{clean_query.strip()}' -> Comando: '{clean_command}'"
+        )
+        conn.server_standby = False
+        conn.last_activity_time = time.time() * 1000
+        conn.last_voice_activity_time = time.time() * 1000
+        conn.just_woken_up = False
+        clean_query = clean_command
+        if speaker_name and speaker_name not in conn.introduced_speakers:
+            actual_text = json.dumps({"speaker": speaker_name, "content": clean_command}, ensure_ascii=False)
+        else:
+            actual_text = clean_command
+
+    elif getattr(conn, "server_standby", False):
+        # Em modo Standby Inteligente (conexão mantida viva na mesa para Proatividade),
+        # ignora ruídos ou falas soltas no ambiente que não contenham a wake word ("Hi, Jason").
+        conn.logger.bind(tag=TAG).info(
+            f"Fala/ruído ignorado em modo Standby Inteligente (sem wake word): '{clean_query.strip()}'"
+        )
+        conn.reset_audio_states()
+        return
+
+    conn.last_activity_time = time.time() * 1000
+    conn.last_voice_activity_time = time.time() * 1000
+    if clean_query:
+        conn.last_user_query = str(clean_query).strip()
+
+    # Detecta deterministicamente comandos para desligar, dormir, ficar quieto ou parar de ouvir
+    if _is_voice_exit_command(str(clean_query)):
+        conn.close_after_chat = True
+        conn.logger.bind(tag=TAG).info(
+            f"Comando de voz de encerramento/dormir/silêncio detectado ('{clean_query.strip()}'). Modo ouvir será fechado após a resposta."
+        )
+        exit_instruction = (
+            "\n[SISTEMA: O usuário mandou você parar de ouvir / dormir / ficar quieto / desligar. "
+            "Responda com apenas 1 frase curta de despedida no seu estilo e encerre a conversa.]"
+        )
+        if actual_text.strip().startswith("{") and actual_text.strip().endswith("}"):
+            try:
+                parsed = json.loads(actual_text)
+                parsed["content"] = str(parsed.get("content", "")) + exit_instruction
+                actual_text = json.dumps(parsed, ensure_ascii=False)
+            except Exception:
+                actual_text = str(actual_text) + exit_instruction
+        else:
+            actual_text = str(actual_text) + exit_instruction
+
     if conn.need_bind:
         await check_bind_device(conn)
         return
@@ -95,7 +232,7 @@ async def startToChat(conn: "ConnectionHandler", text):
         return
 
     # 意图未被处理，继续常规聊天流程，使用实际文本内容
-    await send_stt_message(conn, actual_text)
+    await send_stt_message(conn, clean_query if clean_query else actual_text)
 
     # 准备开始新会话
     conn.client_abort = False
@@ -105,11 +242,37 @@ async def startToChat(conn: "ConnectionHandler", text):
 
 async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):
     if have_voice:
-        conn.last_activity_time = time.time() * 1000
+        if not getattr(conn, "server_standby", False):
+            now_ms = time.time() * 1000
+            conn.last_activity_time = now_ms
+            conn.last_voice_activity_time = now_ms
         return
-    # 只有在已经初始化过时间戳的情况下才进行超时检查
-    if conn.last_activity_time > 0.0:
-        no_voice_time = time.time() * 1000 - conn.last_activity_time
+    # Usa last_voice_activity_time para que o polling MCP de sensores (a cada 15s) não impeça o timeout de Standby
+    last_voice_ts = getattr(conn, "last_voice_activity_time", 0.0) or conn.last_activity_time
+    if last_voice_ts > 0.0:
+        no_voice_time = time.time() * 1000 - last_voice_ts
+
+        # Se a Vida Própria / Proatividade estiver ativa, entra em Standby Inteligente após 40s
+        # mantendo o WebSocket conectado para o robô poder puxar assunto na mesa a qualquer momento!
+        try:
+            from core.console.proactive_service import get_proactive_service
+            if get_proactive_service().get_config().get("enabled", True):
+                if no_voice_time > 40000:
+                    if not getattr(conn, "server_standby", False):
+                        conn.server_standby = True
+                        conn.reset_audio_states()
+                        conn.logger.bind(tag=TAG).info(
+                            "Robô entrou em Standby Inteligente na mesa (conexão mantida viva para Proatividade; aguardando wake word ou evento)."
+                        )
+                        try:
+                            await send_tts_message(conn, "standby", None)
+                        except Exception:
+                            pass
+                    conn.last_voice_activity_time = time.time() * 1000 - 40000
+                return
+        except Exception:
+            pass
+
         close_connection_no_voice_time = int(
             conn.config.get("close_connection_no_voice_time", 120)
         )
@@ -126,7 +289,7 @@ async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):
                 return
             prompt = end_prompt.get("prompt")
             if not prompt:
-                prompt = "请你以```时间过得真快```未来头，用富有感情、依依不舍的话来结束这场对话吧。！"
+                prompt = "Termine brevemente esta conversa de forma amigável e descontraída em português do Brasil, dizendo que vai descansar um pouco mas estará por aqui se precisar."
             await startToChat(conn, prompt)
 
 

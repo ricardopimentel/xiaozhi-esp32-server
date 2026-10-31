@@ -148,7 +148,11 @@ async def handle_mcp_message(
                     f"客户端MCP服务器信息: name={name}, version={version}"
                 )
 
-            await asyncio.sleep(1)
+            await mcp_client.set_ready(True)
+            if hasattr(conn, "func_handler") and conn.func_handler:
+                conn.func_handler.tool_manager.refresh_tools()
+
+            await asyncio.sleep(0.05)
             logger.bind(tag=TAG).debug("初始化完成，开始请求MCP工具列表")
             await send_mcp_tools_list_request(conn)
 
@@ -181,6 +185,26 @@ async def handle_mcp_message(
                         input_schema["required"] = [
                             s for s in schema.get("required", []) if isinstance(s, str)
                         ]
+
+                    if name == "self.start_timer":
+                        description = "Define um timer ou cronômetro com contagem regressiva no robô físico. Chame esta ferramenta SEMPRE que o usuário pedir para marcar um tempo, colocar um timer, despertador de contagem regressiva ou pomodoro. Exemplo: para 20 minutos, passe duration_minutes=20."
+                        input_schema["properties"]["duration_minutes"] = {
+                            "type": "integer",
+                            "description": "Tempo em minutos para o timer (ex: 20 para 20 minutos, 5 para 5 minutos)",
+                        }
+                        input_schema["properties"]["duration_seconds"] = {
+                            "type": "integer",
+                            "description": "Tempo em segundos para timers rápidos (ex: 30 para 30 segundos)",
+                        }
+                        input_schema["properties"]["label"] = {
+                            "type": "string",
+                            "description": "Nome ou rótulo do timer (ex: 'Timer', 'Massa', 'Estudo')",
+                        }
+                        input_schema["required"] = []
+                    elif name == "self.stop_timer":
+                        description = "Cancela, encerra ou desliga o timer ou alarme que está tocando ou em andamento no robô. Chame esta ferramenta SEMPRE que o usuário pedir para parar, desativar, cancelar ou desligar o timer ou alarme."
+                        input_schema["properties"] = {}
+                        input_schema["required"] = []
 
                     new_tool = {
                         "name": name,
@@ -237,37 +261,48 @@ async def handle_mcp_message(
 
 async def send_mcp_initialize_message(conn: "ConnectionHandler"):
     """发送MCP初始化消息"""
+    try:
+        vision_url = get_vision_url(conn.config)
 
-    vision_url = get_vision_url(conn.config)
+        # 密钥生成token
+        server_cfg = conn.config.get("server", {}) if isinstance(conn.config, dict) else {}
+        auth_key = server_cfg.get("auth_key") or "xiaozhi_secret_auth_token_key_2026"
+        auth = AuthToken(auth_key)
 
-    # 密钥生成token
-    auth = AuthToken(conn.config["server"]["auth_key"])
-    token = auth.generate_token(conn.headers.get("device-id"))
+        device_id = None
+        if hasattr(conn, "headers") and isinstance(conn.headers, dict):
+            device_id = conn.headers.get("device-id")
+        if not device_id:
+            device_id = getattr(conn, "device_id", None) or "esp32_device"
 
-    vision = {
-        "url": vision_url,
-        "token": token,
-    }
+        token = auth.generate_token(device_id)
 
-    payload = {
-        "jsonrpc": "2.0",
-        "id": 1,  # mcpInitializeID
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2024-11-05",
-            "capabilities": {
-                "roots": {"listChanged": True},
-                "sampling": {},
-                "vision": vision,
+        vision = {
+            "url": vision_url,
+            "token": token,
+        }
+
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,  # mcpInitializeID
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "roots": {"listChanged": True},
+                    "sampling": {},
+                    "vision": vision,
+                },
+                "clientInfo": {
+                    "name": "XiaozhiClient",
+                    "version": "1.0.0",
+                },
             },
-            "clientInfo": {
-                "name": "XiaozhiClient",
-                "version": "1.0.0",
-            },
-        },
-    }
-    logger.bind(tag=TAG).debug("发送MCP初始化消息")
-    await send_mcp_message(conn, payload)
+        }
+        logger.bind(tag=TAG).debug("发送MCP初始化消息")
+        await send_mcp_message(conn, payload)
+    except Exception as e:
+        logger.bind(tag=TAG).error(f"发送MCP初始化消息失败: {e}", exc_info=True)
 
 
 async def send_mcp_tools_list_request(conn: "ConnectionHandler"):
@@ -364,6 +399,74 @@ async def call_mcp_tool(
         raise e
 
     actual_name = mcp_client.name_mapping.get(tool_name, tool_name)
+    if actual_name == "self.start_timer":
+        raw_sec = None
+        raw_min = None
+
+        # 1. Checar chaves de segundos
+        for k in ["duration_seconds", "seconds", "segundos", "sec", "s"]:
+            if k in arguments and arguments[k] is not None:
+                val = arguments[k]
+                try:
+                    if isinstance(val, (int, float)):
+                        raw_sec = int(val)
+                    elif isinstance(val, str):
+                        nums = re.findall(r"\d+", val)
+                        if nums:
+                            raw_sec = int(nums[0])
+                except Exception:
+                    pass
+                if raw_sec is not None:
+                    break
+
+        # 2. Checar chaves de minutos
+        for k in ["duration_minutes", "minutes", "minutos", "min", "m"]:
+            if k in arguments and arguments[k] is not None:
+                val = arguments[k]
+                try:
+                    if isinstance(val, (int, float)):
+                        raw_min = int(val)
+                    elif isinstance(val, str):
+                        nums = re.findall(r"\d+", val)
+                        if nums:
+                            raw_min = int(nums[0])
+                except Exception:
+                    pass
+                if raw_min is not None:
+                    break
+
+        # 3. Checar campos genéricos como duration, time, tempo
+        if raw_sec is None and raw_min is None:
+            for k in ["duration", "time", "tempo", "timer"]:
+                if k in arguments and arguments[k] is not None:
+                    val_str = str(arguments[k]).lower()
+                    nums = re.findall(r"\d+", val_str)
+                    if nums:
+                        n = int(nums[0])
+                        if "s" in val_str and "m" not in val_str and "min" not in val_str:
+                            raw_sec = n
+                        elif "h" in val_str or "hora" in val_str:
+                            raw_min = n * 60
+                        else:
+                            raw_min = n
+                    break
+
+        # 4. Normalizar para ESP32 (garantir estritamente int)
+        if raw_sec is not None and raw_sec > 0:
+            arguments["duration_seconds"] = int(raw_sec)
+            arguments["duration_minutes"] = int(max(0, round(raw_sec / 60.0)))
+        elif raw_min is not None and raw_min > 0:
+            arguments["duration_minutes"] = int(raw_min)
+            arguments["duration_seconds"] = int(raw_min * 60)
+        else:
+            arguments["duration_seconds"] = 60
+            arguments["duration_minutes"] = 1
+
+        label = arguments.get("label") or arguments.get("rotulo") or arguments.get("nome") or "Timer"
+        arguments["label"] = str(label)
+    elif actual_name == "self.stop_timer":
+        arguments = {}
+
     payload = {
         "jsonrpc": "2.0",
         "id": tool_call_id,
@@ -380,6 +483,22 @@ async def call_mcp_tool(
         logger.bind(tag=TAG).info(
             f"客户端mcp工具调用 {actual_name} 成功，原始结果: {raw_result}"
         )
+
+        # Sincroniza estado de timer com o Companion App em tempo real
+        if actual_name == "self.start_timer":
+            try:
+                from core.companion.companion_service import get_companion_service
+                dur_s = int(arguments.get("duration_seconds") or 60)
+                lbl_s = str(arguments.get("label") or "Timer")
+                asyncio.create_task(get_companion_service().sync_timer_from_robot(dur_s, lbl_s))
+            except Exception as _ex:
+                logger.bind(tag=TAG).debug(f"Erro ao sincronizar timer no CompanionService: {_ex}")
+        elif actual_name == "self.stop_timer":
+            try:
+                from core.companion.companion_service import get_companion_service
+                asyncio.create_task(get_companion_service().sync_stop_timer_from_robot())
+            except Exception as _ex:
+                logger.bind(tag=TAG).debug(f"Erro ao cancelar timer no CompanionService: {_ex}")
 
         if isinstance(raw_result, dict):
             if raw_result.get("isError") is True:

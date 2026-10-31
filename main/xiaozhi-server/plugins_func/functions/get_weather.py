@@ -1,9 +1,7 @@
 import httpx
-from bs4 import BeautifulSoup
+from typing import TYPE_CHECKING, Optional
 from config.logger import setup_logging
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
-from core.utils.util import get_ip_info
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
@@ -16,216 +14,182 @@ GET_WEATHER_FUNCTION_DESC = {
     "function": {
         "name": "get_weather",
         "description": (
-            "获取某个地点的天气，用户应提供一个位置，比如用户说杭州天气，参数为：杭州。"
-            "如果用户说的是省份，默认用省会城市。如果用户说的不是省份或城市而是一个地名，默认用该地所在省份的省会城市。"
-            "重要：本地未来7天天气已在上下文中提供，用户未指明其他城市时绝对不要调用此工具。"
+            "Obtém a previsão do tempo atualizada e condições climáticas (temperatura atual, sensação térmica, "
+            "probabilidade e volume de chuva, umidade, vento e previsão para os próximos dias). "
+            "Se o usuário perguntar se vai chover ('vai chover?', 'será que chove hoje?') ou pedir a previsão do tempo "
+            "sem especificar uma cidade, o local padrão é SEMPRE 'Paraíso do Tocantins'."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "location": {
                     "type": "string",
-                    "description": "地点名，例如杭州。可选参数，如果不提供则不传",
-                },
-                "lang": {
-                    "type": "string",
-                    "description": "返回用户使用的语言code，例如zh_CN/zh_HK/en_US/ja_JP等，默认zh_CN",
+                    "description": "Nome da cidade/município (ex: 'Paraíso do Tocantins', 'Palmas', 'Goiânia'). Se não informado pelo usuário, use 'Paraíso do Tocantins'.",
                 },
             },
-            "required": ["lang"],
         },
     },
 }
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/92.0.4515.107 Safari/537.36"
-    )
+# Códigos WMO da OMM (Organização Meteorológica Mundial) mapeados para Português
+WMO_CODE_MAP = {
+    0: "Céu limpo",
+    1: "Predominantemente limpo / Ensolarado",
+    2: "Parcialmente nublado",
+    3: "Nublado / Encoberto",
+    45: "Nevoeiro",
+    48: "Nevoeiro com formação de geada",
+    51: "Garoa leve",
+    53: "Garoa moderada",
+    55: "Garoa densa",
+    56: "Garoa congelante leve",
+    57: "Garoa congelante densa",
+    61: "Chuva fraca",
+    63: "Chuva moderada",
+    65: "Chuva forte",
+    66: "Chuva congelante leve",
+    67: "Chuva congelante forte",
+    71: "Queda de neve leve",
+    73: "Queda de neve moderada",
+    75: "Queda de neve forte",
+    77: "Grãos de neve",
+    80: "Pancadas de chuva leves",
+    81: "Pancadas de chuva moderadas",
+    82: "Pancadas de chuva violentas",
+    85: "Pancadas de neve leves",
+    86: "Pancadas de neve fortes",
+    95: "Tempestade com trovoadas",
+    96: "Tempestade com granizo leve",
+    99: "Tempestade com granizo forte",
 }
 
-# 天气代码 https://dev.qweather.com/docs/resource/icons/#weather-icons
-WEATHER_CODE_MAP = {
-    "100": "晴",
-    "101": "多云",
-    "102": "少云",
-    "103": "晴间多云",
-    "104": "阴",
-    "150": "晴",
-    "151": "多云",
-    "152": "少云",
-    "153": "晴间多云",
-    "300": "阵雨",
-    "301": "强阵雨",
-    "302": "雷阵雨",
-    "303": "强雷阵雨",
-    "304": "雷阵雨伴有冰雹",
-    "305": "小雨",
-    "306": "中雨",
-    "307": "大雨",
-    "308": "极端降雨",
-    "309": "毛毛雨/细雨",
-    "310": "暴雨",
-    "311": "大暴雨",
-    "312": "特大暴雨",
-    "313": "冻雨",
-    "314": "小到中雨",
-    "315": "中到大雨",
-    "316": "大到暴雨",
-    "317": "暴雨到大暴雨",
-    "318": "大暴雨到特大暴雨",
-    "350": "阵雨",
-    "351": "强阵雨",
-    "399": "雨",
-    "400": "小雪",
-    "401": "中雪",
-    "402": "大雪",
-    "403": "暴雪",
-    "404": "雨夹雪",
-    "405": "雨雪天气",
-    "406": "阵雨夹雪",
-    "407": "阵雪",
-    "408": "小到中雪",
-    "409": "中到大雪",
-    "410": "大到暴雪",
-    "456": "阵雨夹雪",
-    "457": "阵雪",
-    "499": "雪",
-    "500": "薄雾",
-    "501": "雾",
-    "502": "霾",
-    "503": "扬沙",
-    "504": "浮尘",
-    "507": "沙尘暴",
-    "508": "强沙尘暴",
-    "509": "浓雾",
-    "510": "强浓雾",
-    "511": "中度霾",
-    "512": "重度霾",
-    "513": "严重霾",
-    "514": "大雾",
-    "515": "特强浓雾",
-    "900": "热",
-    "901": "冷",
-    "999": "未知",
-}
+# Coordenadas fixas de segurança para Paraíso do Tocantins
+DEFAULT_CITY = "Paraíso do Tocantins"
+DEFAULT_LAT = -10.1761
+DEFAULT_LON = -48.8667
 
 
-async def fetch_city_info(location, api_key, api_host):
-    url = f"https://{api_host}/geo/v2/city/lookup?key={api_key}&location={location}&lang=zh"
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
-        response = await client.get(url, headers=HEADERS)
-    data = response.json()
-    if data.get("error") is not None:
-        logger.bind(tag=TAG).error(
-            f"获取天气失败，原因：{data.get('error', {}).get('detail')}"
-        )
-        return None
-    return data.get("location", [])[0] if data.get("location") else None
-
-
-async def fetch_weather_page(url):
-    async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0)) as client:
-        response = await client.get(url, headers=HEADERS)
-    return BeautifulSoup(response.text, "html.parser") if response.status_code == 200 else None
-
-
-def parse_weather_info(soup):
-    city_name = soup.select_one("h1.c-submenu__location").get_text(strip=True)
-
-    current_abstract = soup.select_one(".c-city-weather-current .current-abstract")
-    current_abstract = (
-        current_abstract.get_text(strip=True) if current_abstract else "未知"
+async def fetch_weather_open_meteo(location: str, default_location: str = "Paraíso do Tocantins") -> str:
+    """Busca dados de previsão meteorológica completos via Open-Meteo"""
+    norm_loc = (location or "").strip().lower()
+    
+    # Identifica se é Paraíso do Tocantins ou sinônimos de localização local
+    is_paraiso = (
+        not norm_loc
+        or "paraiso" in norm_loc
+        or "paraíso" in norm_loc
+        or norm_loc in ["aqui", "casa", "local", "minha cidade", "minha casa", "hoje", "tempo", "clima"]
     )
+    
+    lat = DEFAULT_LAT
+    lon = DEFAULT_LON
+    loc_display = "Paraíso do Tocantins - TO, Brasil"
 
-    current_basic = {}
-    for item in soup.select(
-        ".c-city-weather-current .current-basic .current-basic___item"
-    ):
-        parts = item.get_text(strip=True, separator=" ").split(" ")
-        if len(parts) == 2:
-            key, value = parts[1], parts[0]
-            current_basic[key] = value
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=4.0)) as client:
+        # Se for outra cidade, faz geocodificação
+        if not is_paraiso:
+            try:
+                geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={location}&count=1&language=pt&format=json"
+                r_geo = await client.get(geo_url)
+                if r_geo.status_code == 200:
+                    geo_data = r_geo.json()
+                    results = geo_data.get("results")
+                    if results and len(results) > 0:
+                        res = results[0]
+                        lat = res.get("latitude", DEFAULT_LAT)
+                        lon = res.get("longitude", DEFAULT_LON)
+                        c_name = res.get("name", location)
+                        c_admin = res.get("admin1", "")
+                        c_country = res.get("country", "")
+                        loc_display = f"{c_name}" + (f" - {c_admin}" if c_admin else "") + (f", {c_country}" if c_country else "")
+                    else:
+                        logger.bind(tag=TAG).warning(f"Cidade '{location}' não encontrada no Open-Meteo, usando padrão '{default_location}'")
+                        loc_display = f"{default_location} - TO, Brasil"
+                        lat = DEFAULT_LAT
+                        lon = DEFAULT_LON
+            except Exception as e:
+                logger.bind(tag=TAG).error(f"Erro na geocodificação de '{location}': {e}")
+                loc_display = f"{default_location} - TO, Brasil"
+                lat = DEFAULT_LAT
+                lon = DEFAULT_LON
 
-    temps_list = []
-    for row in soup.select(".city-forecast-tabs__row")[:7]:  # 取前7天的数据
-        date = row.select_one(".date-bg .date").get_text(strip=True)
-        weather_code = (
-            row.select_one(".date-bg .icon")["src"].split("/")[-1].split(".")[0]
+        # Consulta previsão do tempo
+        forecast_url = (
+            f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m"
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max"
+            "&timezone=auto&forecast_days=7"
         )
-        weather = WEATHER_CODE_MAP.get(weather_code, "未知")
-        temps = [span.get_text(strip=True) for span in row.select(".tmp-cont .temp")]
-        high_temp, low_temp = (temps[0], temps[-1]) if len(temps) >= 2 else (None, None)
-        temps_list.append((date, weather, high_temp, low_temp))
+        
+        r_w = await client.get(forecast_url)
+        if r_w.status_code != 200:
+            return f"Não foi possível obter a previsão do tempo para {loc_display} no momento (código HTTP {r_w.status_code})."
+        
+        w_data = r_w.json()
+        cur = w_data.get("current", {})
+        daily = w_data.get("daily", {})
 
-    return city_name, current_abstract, current_basic, temps_list
+        cur_desc = WMO_CODE_MAP.get(cur.get("weather_code", -1), "Tempo estável")
+        cur_temp = cur.get("temperature_2m", "--")
+        cur_app = cur.get("apparent_temperature", cur_temp)
+        cur_hum = cur.get("relative_humidity_2m", "--")
+        cur_wind = cur.get("wind_speed_10m", "--")
+        cur_precip = cur.get("precipitation", 0)
+
+        lines = [f"Previsão do tempo para {loc_display}:"]
+        lines.append(f"Momento atual: {cur_desc}, temperatura de {cur_temp}°C (sensação térmica de {cur_app}°C), umidade relativa em {cur_hum}% e vento a {cur_wind} km/h.")
+        
+        if cur_precip and cur_precip > 0:
+            lines.append(f"Atenção: No momento já está chovendo ({cur_precip} mm).")
+
+        # Dados diários
+        dates = daily.get("time", [])
+        codes = daily.get("weather_code", [])
+        t_max = daily.get("temperature_2m_max", [])
+        t_min = daily.get("temperature_2m_min", [])
+        rain_prob = daily.get("precipitation_probability_max", [])
+        rain_sum = daily.get("precipitation_sum", [])
+
+        if dates:
+            lines.append("\nPrevisão detalhada:")
+            for i in range(min(5, len(dates))):
+                d = dates[i]
+                cond = WMO_CODE_MAP.get(codes[i], "Variável") if i < len(codes) else "Variável"
+                mx = t_max[i] if i < len(t_max) else "--"
+                mn = t_min[i] if i < len(t_min) else "--"
+                prob = rain_prob[i] if i < len(rain_prob) else 0
+                psum = rain_sum[i] if i < len(rain_sum) else 0
+                
+                label = "Hoje" if i == 0 else ("Amanhã" if i == 1 else d)
+                lines.append(
+                    f"- {label} ({d}): {cond}. Máxima de {mx}°C, mínima de {mn}°C. Chance de chuva: {prob}% (volume estimado: {psum} mm)."
+                )
+
+        return "\n".join(lines)
 
 
 @register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
-async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "zh_CN"):
+async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "pt_BR"):
     from core.utils.cache.manager import cache_manager, CacheType
 
-    weather_config = conn.config.get("plugins", {}).get("get_weather", {})
-    api_host = weather_config.get("api_host", "mj7p3y7naa.re.qweatherapi.com")
-    api_key = weather_config.get("api_key", "a861d0d5e7bf4ee1a83d9a9e4f96d4da")
-    default_location = weather_config.get("default_location", "广州")
-    client_ip = conn.client_ip
+    weather_config = conn.config.get("plugins", {}).get("get_weather", {}) if hasattr(conn, "config") else {}
+    default_location = weather_config.get("default_location", DEFAULT_CITY)
 
-    # 优先使用用户提供的location参数
-    if not location:
-        # 通过客户端IP解析城市
-        if client_ip:
-            # 先从缓存获取IP对应的城市信息
-            cached_ip_info = cache_manager.get(CacheType.IP_INFO, client_ip)
-            if cached_ip_info:
-                location = cached_ip_info.get("city")
-            else:
-                # 缓存未命中，调用API获取
-                ip_info = get_ip_info(client_ip, logger)
-                if ip_info:
-                    cache_manager.set(CacheType.IP_INFO, client_ip, ip_info)
-                    location = ip_info.get("city")
+    # Se localização não for fornecida ou for genérica, usa a padrão
+    if not location or location.strip().lower() in ["", "aqui", "casa", "local", "minha cidade", "minha casa", "hoje", "tempo", "clima"]:
+        location = default_location
 
-            if not location:
-                location = default_location
-        else:
-            # 若无IP，使用默认位置
-            location = default_location
-    # 尝试从缓存获取完整天气报告
-    weather_cache_key = f"full_weather_{location}_{lang}"
-    cached_weather_report = cache_manager.get(CacheType.WEATHER, weather_cache_key)
-    if cached_weather_report:
-        return ActionResponse(Action.REQLLM, cached_weather_report, None)
+    cache_key = f"weather_{location.strip().lower()}"
+    cached_report = cache_manager.get(CacheType.WEATHER, cache_key)
+    if cached_report:
+        logger.bind(tag=TAG).debug(f"Retornando previsão do tempo em cache para '{location}'")
+        return ActionResponse(Action.REQLLM, cached_report, None)
 
-    # 缓存未命中，获取实时天气数据
-    city_info = await fetch_city_info(location, api_key, api_host)
-    if not city_info:
-        return ActionResponse(
-            Action.REQLLM, f"未找到相关的城市: {location}，请确认地点是否正确", None
-        )
-    soup = await fetch_weather_page(city_info["fxLink"])
-    if not soup:
-        return ActionResponse(Action.REQLLM, None, "请求失败")
-    city_name, current_abstract, current_basic, temps_list = parse_weather_info(soup)
-
-    weather_report = f"您查询的位置是：{city_name}\n\n当前天气: {current_abstract}\n"
-
-    # 添加有效的当前天气参数
-    if current_basic:
-        weather_report += "详细参数：\n"
-        for key, value in current_basic.items():
-            if value != "0":  # 过滤无效值
-                weather_report += f"  · {key}: {value}\n"
-
-    # 添加7天预报
-    weather_report += "\n未来7天预报：\n"
-    for date, weather, high, low in temps_list:
-        weather_report += f"{date}: {weather}，气温 {low}~{high}\n"
-
-    # 提示语
-    weather_report += "\n（如需某一天的具体天气，请告诉我日期）"
-
-    # 缓存完整的天气报告
-    cache_manager.set(CacheType.WEATHER, weather_cache_key, weather_report)
-
-    return ActionResponse(Action.REQLLM, weather_report, None)
+    try:
+        report = await fetch_weather_open_meteo(location, default_location=default_location)
+        # Salva em cache por 30 minutos (1800 segundos)
+        cache_manager.set(CacheType.WEATHER, cache_key, report, ttl=1800)
+        return ActionResponse(Action.REQLLM, report, None)
+    except Exception as e:
+        logger.bind(tag=TAG).error(f"Erro ao obter previsão do tempo: {e}")
+        return ActionResponse(Action.REQLLM, f"Não foi possível obter a previsão do tempo para {location} devido a uma falha na conexão.", None)

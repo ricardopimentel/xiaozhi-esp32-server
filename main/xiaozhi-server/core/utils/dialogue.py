@@ -111,38 +111,86 @@ class Dialogue:
                 "{{current_time}}", datetime.now().strftime("%H:%M")
             )
 
-            # 填充记忆
-            if memory_str is not None:
-                full_prompt = re.sub(
-                    r"<memory>.*?</memory>",
-                    f"<memory>\n{memory_str}\n</memory>",
-                    full_prompt,
-                    flags=re.DOTALL,
+            # Injeta memórias ativas de longo prazo do MemoryService (.memory.yaml)
+            try:
+                from core.console.memory_service import get_memory_service
+                mem_svc = get_memory_service()
+                mem_text = mem_svc.format_for_context()
+                if mem_text:
+                    if "<memory>" in full_prompt:
+                        full_prompt = re.sub(
+                            r"<memory>.*?</memory>",
+                            f"<memory>\n{mem_text}\n</memory>",
+                            full_prompt,
+                            flags=re.DOTALL,
+                        )
+                    elif "[MEMÓRIAS PERMANENTES" not in full_prompt:
+                        full_prompt += f"\n\n{mem_text}\n"
+            except Exception:
+                pass
+
+            # Injeta diretriz para ferramentas de memória
+            if "save_memory" not in full_prompt:
+                full_prompt += (
+                    "\n\n[DIRETRIZ DE MEMÓRIA PERMANENTE]:\n"
+                    "Você possui a ferramenta `save_memory`. Você DEVE chamá-la obrigatoriamente sempre que:\n"
+                    "1. O usuário mandar você anotar, guardar na memória, salvar ou lembrar algo (ex: seu nome/apelido como Luquinhas, fatos sobre ele, etc.).\n"
+                    "2. O usuário pausar uma campanha de RPG, jogo ou história para continuar mais tarde. Você DEVE salvar o resumo do estado atual, personagens e onde pararam chamando `save_memory(topic='Campanha de RPG', content=...)` antes de se despedir!\n"
+                    "3. Fatos e preferências importantes precisarem ser guardados para nunca serem esquecidos.\n"
                 )
 
-            # 追加说话人信息
+            # Identificacao de Locutores / Reconhecimento de Voz
             try:
-                current_speaker_name = (current_speaker or "").strip()
-                # 仅在本轮注入了有效身份时才输出 speakers_info，避免列表里的名字每轮
-                # 重复出现诱导模型反复称呼；后续轮不再注入身份，靠对话历史首轮保留
-                if current_speaker_name and current_speaker_name != "未知说话人":
-                    speakers = voiceprint_config.get("speakers", [])
-                    speakers_info = "\n<speakers_info>"
-                    speakers_info += f"\n当前说话人：{current_speaker_name}"
-                    for speaker_str in speakers:
-                        try:
-                            parts = speaker_str.split(",", 2)
-                            if len(parts) >= 2:
-                                name = parts[1].strip()
-                                description = (
-                                    parts[2].strip() if len(parts) >= 3 else ""
-                                )
-                                speakers_info += f"\n- {name}：{description}"
-                        except:
-                            pass
-                    speakers_info += "\n</speakers_info>"
+                cs_raw = (current_speaker or "").strip()
+                is_repeat = cs_raw.endswith("_conhecido")
+                cs_clean = cs_raw.replace("_conhecido", "").strip()
+
+                if cs_clean and cs_clean not in ["Desconhecido", "未知用户", "未知说话人"]:
+                    spk_desc = "Criador e dono do robô" if cs_clean.lower() == "ricardo" else "Amigo(a) do robô"
+                    has_ha = (cs_clean.lower() == "ricardo")
+                    try:
+                        from core.console.speaker_service import get_speaker_service
+                        spk_svc = get_speaker_service()
+                        has_ha = spk_svc.has_ha_permission(cs_clean)
+                        for s in spk_svc.get_speakers():
+                            if s["name"].lower() == cs_clean.lower():
+                                spk_desc = s.get("description", spk_desc)
+                                break
+                    except Exception:
+                        pass
+
+                    speakers_info = "\n\n<identificacao_locutor>\n"
+                    speakers_info += f"PESSOA IDENTIFICADA FALANDO AGORA: {cs_clean} ({spk_desc})\n"
+                    if not is_repeat:
+                        speakers_info += f"INSTRUCAO: Voce reconheceu a voz do(a) {cs_clean}! Trate a pessoa com carinho e intimidade, e chame-a pelo nome.\n"
+                    else:
+                        speakers_info += f"INSTRUCAO: Dialogo continuo com {cs_clean}.\n"
+
+                    if not has_ha:
+                        speakers_info += (
+                            f"RESTRIÇÃO DE SEGURANÇA DO HOME ASSISTANT: {cs_clean} NÃO tem permissão para controlar "
+                            "dispositivos da casa (luzes, TV, ar condicionado, tomadas) nem mexer na lista de compras. "
+                            "Se pedir para acionar algo da residência, recuse educadamente explicando que este usuário não possui autorização no sistema para controlar o Home Assistant.\n"
+                        )
+                    speakers_info += "</identificacao_locutor>\n"
                     full_prompt += speakers_info
-            except:
+
+                elif cs_clean in ["Desconhecido", "未知用户", "未知说话人"] or not cs_clean:
+                    speakers_info = "\n\n<identificacao_locutor>\n"
+                    speakers_info += "AVISO CRÍTICO DE RECONHECIMENTO VOCAL: A VOZ DESTA PESSOA NÃO FOI IDENTIFICADA (LOCUTOR DESCONHECIDO).\n"
+                    speakers_info += "ATENÇÃO ABSOLUTA: Esta pessoa NÃO é o Ricardo e NÃO é o Lucas! JAMAIS chame ou trate esta pessoa como se fosse o Ricardo ou o Lucas!\n"
+                    speakers_info += "DIRETRIZES OBRIGATÓRIAS:\n"
+                    speakers_info += "1. Se a pessoa NÃO disse o nome dela ainda:\n"
+                    speakers_info += "   - Pergunte educadamente e com curiosidade quem está falando (qual é o nome da pessoa).\n"
+                    speakers_info += "   - Apresente-se dizendo que você é o Robô e que é um grande prazer conhecê-la!\n"
+                    speakers_info += "   - Responda ou atenda com simpatia ao que ela disse.\n"
+                    speakers_info += "2. Se a pessoa ACABOU DE SE APRESENTAR ou dizer como se chama (ex: 'Meu nome é Mariana', 'Aqui é o Carlos', 'Sou o João', 'Pode me chamar de Bia'):\n"
+                    speakers_info += "   - Chame OBRIGATORIAMENTE a ferramenta `register_user(name=...)` para cadastrar o nome e a voz dela no sistema!\n"
+                    speakers_info += "   - Dê as boas-vindas com muita alegria e carinho chamando-a pelo nome!\n"
+                    speakers_info += "3. RESTRIÇÃO DE SEGURANÇA: Pessoas desconhecidas e convidados NÃO têm autorização para controlar o Home Assistant (lâmpadas, tomadas, ar condicionado, TV ou listas). Se pedirem qualquer controle residencial, recuse com gentileza explicando que apenas usuários autorizados nas configurações do servidor têm essa permissão.\n"
+                    speakers_info += "</identificacao_locutor>\n"
+                    full_prompt += speakers_info
+            except Exception:
                 pass
 
             dialogue.append({"role": "system", "content": full_prompt})

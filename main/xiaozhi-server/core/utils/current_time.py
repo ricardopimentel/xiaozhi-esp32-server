@@ -7,13 +7,13 @@ import cnlunar
 from datetime import datetime
 
 WEEKDAY_MAP = {
-    "Monday": "星期一",
-    "Tuesday": "星期二", 
-    "Wednesday": "星期三",
-    "Thursday": "星期四",
-    "Friday": "星期五",
-    "Saturday": "星期六",
-    "Sunday": "星期日",
+    "Monday": "Segunda-feira",
+    "Tuesday": "Terça-feira", 
+    "Wednesday": "Quarta-feira",
+    "Thursday": "Quinta-feira",
+    "Friday": "Sexta-feira",
+    "Saturday": "Sábado",
+    "Sunday": "Domingo",
 }
 
 
@@ -36,23 +36,14 @@ def get_current_weekday() -> str:
     获取今天星期几
     """
     now = datetime.now()
-    return WEEKDAY_MAP[now.strftime("%A")]
+    return WEEKDAY_MAP.get(now.strftime("%A"), now.strftime("%A"))
 
 
 def get_current_lunar_date() -> str:
     """
-    获取农历日期字符串
+    Retorna data lunar apenas se aplicável, ou vazio para PT-BR
     """
-    try:
-        now = datetime.now()
-        today_lunar = cnlunar.Lunar(now, godType="8char")
-        return "%s年%s%s" % (
-            today_lunar.lunarYearCn,
-            today_lunar.lunarMonthCn[:-1],
-            today_lunar.lunarDayCn,
-        )
-    except Exception:
-        return "农历获取失败"
+    return ""
 
 
 def get_current_time_info() -> tuple:

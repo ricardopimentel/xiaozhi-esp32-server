@@ -122,12 +122,19 @@ class CompanionGameEngine:
         game_finished: bool = False,
         user_won: Optional[bool] = None,
         animate: bool = False,
+        user_id: Optional[str] = None,
+        speaker_name: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        profile = self.service.get_profile()
+        uid = user_id or getattr(self, "_current_user_id", None) or "u_admin"
+        spk = speaker_name or getattr(self, "_current_speaker_name", None) or ""
+
+        profile = self.service.get_profile(user_id=uid)
         unlocked = []
 
         if botcoins_gain != 0:
             profile["botcoins"] = max(0, int(profile.get("botcoins", 0)) + int(botcoins_gain))
+        if bond_gain != 0:
+            profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + int(bond_gain)))
         if count_dice:
             profile["counters"]["dice_rolls"] = int(profile["counters"].get("dice_rolls", 0)) + 1
             a_dice = self.service.unlock_achievement(profile, "dice_roller")
@@ -144,8 +151,12 @@ class CompanionGameEngine:
             if a_custom:
                 unlocked.append(a_custom)
 
-        self.service.save_profile(profile)
+        self.service.save_profile(profile, user_id=uid)
         self.service._update_cached_robot_state(fun_gain=fun_gain, bond_gain=bond_gain)
+
+        conn = self.service.get_active_robot_conn()
+        if conn and spk:
+            conn.current_speaker = spk
 
         if fun_gain > 0 or bond_gain > 0:
             await self.service.send_to_robot(
@@ -159,7 +170,11 @@ class CompanionGameEngine:
 
         return unlocked
 
-    async def start_game(self, game_type: str) -> Dict[str, Any]:
+    async def start_game(self, game_type: str, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        if user_id:
+            self._current_user_id = user_id
+        if speaker_name:
+            self._current_speaker_name = speaker_name
         if hasattr(self.service, "clear_speech_queue"):
             self.service.clear_speech_queue()
 
@@ -191,6 +206,11 @@ class CompanionGameEngine:
             state = self._init_uno()
             speech = "Partida de Uno iniciada! Sete cartas pra cada, e não esquece de gritar UNO quando sobrar uma!"
             await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 2500}, fallback_emotion="happy")
+        elif game_type == "millionaire":
+            state = self._init_millionaire()
+            q = state["current_question"]
+            speech = f"Valendo {state['current_prize_formatted']}! {q['question']}. A: {q['options'][0]}. B: {q['options'][1]}. C: {q['options'][2]}. D: {q['options'][3]}."
+            await self.service.send_to_robot({"action": "expression", "idle_type": 20, "emotion": "happy", "duration_ms": 2500}, fallback_emotion="happy")
         else:
             return {"success": False, "error": f"Jogo desconhecido: {game_type}"}
 
@@ -200,9 +220,13 @@ class CompanionGameEngine:
         await self.service.broadcast_ws({"event": "game_update", "game_type": game_type, "game": self._public_state(state), "data": full})
         return {"success": True, "game": self._public_state(state), "speech": speech, "data": full}
 
-    async def handle_action(self, game_type: str, action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def handle_action(self, game_type: str, action: str, payload: Dict[str, Any], user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        if user_id:
+            self._current_user_id = user_id
+        if speaker_name:
+            self._current_speaker_name = speaker_name
         if game_type not in self.sessions:
-            await self.start_game(game_type)
+            await self.start_game(game_type, user_id=user_id, speaker_name=speaker_name)
         state = self.sessions[game_type]
 
         if action == "robot_turn":
@@ -227,6 +251,8 @@ class CompanionGameEngine:
             res = await self._act_oracle(state, action, payload)
         elif game_type == "uno":
             res = await self._act_uno(state, action, payload)
+        elif game_type == "millionaire":
+            res = await self._act_millionaire(state, action, payload)
         else:
             return {"success": False, "error": "Jogo inválido."}
 
@@ -257,6 +283,14 @@ class CompanionGameEngine:
         }
 
     def _public_state(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        if state.get("game_type") == "millionaire":
+            pub = dict(state)
+            # Remove a chave correta para o usuário não trapacear inspecionando o JSON
+            if "current_question" in pub and pub["current_question"]:
+                q_copy = dict(pub["current_question"])
+                q_copy.pop("correct", None)
+                pub["current_question"] = q_copy
+            return pub
         if state.get("game_type") == "uno":
             pub = dict(state)
             pub.pop("deck", None)
@@ -2107,3 +2141,693 @@ class CompanionGameEngine:
             state["log"].insert(0, log)
             state["log"] = state["log"][:15]
             return {"success": True, "speech": speech}
+
+    # ========================================================================
+    # JOGO 8: SHOW DO MILHÃO (SHOW DO ROBÔ MILIONÁRIO)
+    # ========================================================================
+    MILLIONAIRE_PRIZES = [
+        1000, 2000, 3000, 4000, 5000,
+        10000, 20000, 30000, 40000, 50000,
+        100000, 200000, 300000, 400000, 500000,
+        1000000
+    ]
+
+    MILLIONAIRE_QUESTIONS = [
+    # =========================================================================
+    # FAIXA 0: NÍVEL 1 A 5 (R$ 1.000 A R$ 5.000) - FÁCEIS (20 Perguntas)
+    # =========================================================================
+    [
+        {
+            "question": "Qual é a capital do Brasil?",
+            "options": ["Brasília", "Rio de Janeiro", "São Paulo", "Salvador"],
+            "correct": 0,
+            "tip": "Fica no Planalto Central e foi projetada por Oscar Niemeyer."
+        },
+        {
+            "question": "Qual é o satélite natural da Terra?",
+            "options": ["Marte", "Lua", "Sol", "Júpiter"],
+            "correct": 1,
+            "tip": "Ilumina nossas noites e possui fases como cheia e minguante."
+        },
+        {
+            "question": "Quantos dias tem um ano bissexto?",
+            "options": ["364", "365", "366", "367"],
+            "correct": 2,
+            "tip": "Fevereiro ganha mais um dia, ficando com 29 dias."
+        },
+        {
+            "question": "Qual órgão do corpo humano é responsável por bombear o sangue?",
+            "options": ["Pulmão", "Cérebro", "Coração", "Fígado"],
+            "correct": 2,
+            "tip": "Bate sem parar no meio do seu peito."
+        },
+        {
+            "question": "Qual animal é conhecido popularmente como o 'Rei da Selva'?",
+            "options": ["Tigre", "Elefante", "Leão", "Urso"],
+            "correct": 2,
+            "tip": "Possui uma juba imponente nos machos."
+        },
+        {
+            "question": "Qual é o estado brasileiro cuja capital é Palmas?",
+            "options": ["Goiás", "Tocantins", "Maranhão", "Pará"],
+            "correct": 1,
+            "tip": "É o estado mais jovem da federação, criado em 1988."
+        },
+        {
+            "question": "Quantos segundos tem um minuto?",
+            "options": ["50", "60", "100", "120"],
+            "correct": 1,
+            "tip": "O ponteiro fino dá exatamente uma volta completa no mostrador."
+        },
+        {
+            "question": "Qual personagem do folclore brasileiro tem os pés virados para trás?",
+            "options": ["Saci-Pererê", "Curupira", "Boitatá", "Boto Cor-de-Rosa"],
+            "correct": 1,
+            "tip": "Ele protege as matas e confunde os caçadores com suas pegadas invertidas."
+        },
+        {
+            "question": "Qual é o maior planeta do nosso Sistema Solar?",
+            "options": ["Saturno", "Júpiter", "Terra", "Netuno"],
+            "correct": 1,
+            "tip": "É um gigante gasoso famoso por sua Grande Mancha Vermelha."
+        },
+        {
+            "question": "Em que país foram disputados os Jogos Olímpicos de 2016?",
+            "options": ["Brasil", "Inglaterra", "Japão", "China"],
+            "correct": 0,
+            "tip": "Aconteceram no Rio de Janeiro, no Maracanã."
+        },
+        {
+            "question": "Quantas cores compõem o arco-íris tradicional?",
+            "options": ["5", "6", "7", "8"],
+            "correct": 2,
+            "tip": "Começa no vermelho e termina no violeta."
+        },
+        {
+            "question": "Qual é o principal ingrediente do chocolate?",
+            "options": ["Cacau", "Baunilha", "Café", "Trigo"],
+            "correct": 0,
+            "tip": "Fruto colhido em abundância no sul da Bahia."
+        },
+        {
+            "question": "Qual gás as plantas absorvem para realizar a fotossíntese?",
+            "options": ["Oxigênio", "Gás Carbônico", "Nitrogênio", "Hélio"],
+            "correct": 1,
+            "tip": "É o CO2, que os seres humanos expiram na respiração."
+        },
+        {
+            "question": "Qual é a cor resultante da mistura de azul com amarelo?",
+            "options": ["Verde", "Roxo", "Laranja", "Marrom"],
+            "correct": 0,
+            "tip": "A cor da grama, das folhas e da esperança."
+        },
+        {
+            "question": "Quantos lados tem um triângulo?",
+            "options": ["2", "3", "4", "5"],
+            "correct": 1,
+            "tip": "O próprio nome começa com o prefixo 'tri'."
+        },
+        {
+            "question": "Qual instrumento musical possui teclas brancas e pretas?",
+            "options": ["Violão", "Piano", "Flauta", "Trompete"],
+            "correct": 1,
+            "tip": "Tem teclado e pedais, muito usado na música clássica."
+        },
+        {
+            "question": "Quantas estações do ano existem?",
+            "options": ["2", "3", "4", "5"],
+            "correct": 2,
+            "tip": "Primavera, Verão, Outono e Inverno."
+        },
+        {
+            "question": "Qual animal põe ovos e tem penas, mas não voa?",
+            "options": ["Pinguim", "Águia", "Morcego", "Gaivota"],
+            "correct": 0,
+            "tip": "Vive no gelo da Antártida e nada super bem."
+        },
+        {
+            "question": "Qual é a moeda oficial utilizada no Brasil?",
+            "options": ["Dólar", "Peso", "Real", "Euro"],
+            "correct": 2,
+            "tip": "Criada em 1994 no governo Itamar Franco."
+        },
+        {
+            "question": "Quantas horas tem um dia completo?",
+            "options": ["12", "20", "24", "48"],
+            "correct": 2,
+            "tip": "Tempo necessário para a Terra dar uma volta em torno de si mesma."
+        }
+    ],
+
+    # =========================================================================
+    # FAIXA 1: NÍVEL 6 A 10 (R$ 10.000 A R$ 50.000) - MÉDIAS (20 Perguntas)
+    # =========================================================================
+    [
+        {
+            "question": "Qual é o maior oceano do planeta Terra?",
+            "options": ["Atlântico", "Índico", "Pacífico", "Ártico"],
+            "correct": 2,
+            "tip": "Cobre mais de um terço de toda a superfície da Terra."
+        },
+        {
+            "question": "Quem pintou o famoso quadro da Mona Lisa?",
+            "options": ["Vincent van Gogh", "Leonardo da Vinci", "Pablo Picasso", "Michelangelo"],
+            "correct": 1,
+            "tip": "Um polímata italiano da Renascença que também projetava máquinas."
+        },
+        {
+            "question": "Qual é o metal mais abundante na crosta terrestre?",
+            "options": ["Ferro", "Alumínio", "Cobre", "Ouro"],
+            "correct": 1,
+            "tip": "Muito leve e usado para fabricar latinhas e fuselagens de aviões."
+        },
+        {
+            "question": "Qual é o elemento químico mais abundante em todo o universo?",
+            "options": ["Oxigênio", "Hélio", "Hidrogênio", "Carbono"],
+            "correct": 2,
+            "tip": "É o primeiro elemento da tabela periódica, com símbolo H."
+        },
+        {
+            "question": "Quantos ossos tem o corpo humano adulto?",
+            "options": ["186", "206", "226", "256"],
+            "correct": 1,
+            "tip": "Passa de duzentos por exatamente meia dúzia."
+        },
+        {
+            "question": "Em que continente fica localizado o deserto do Saara?",
+            "options": ["Ásia", "África", "América", "Oceania"],
+            "correct": 1,
+            "tip": "Continente de países como Egito, Marrocos e África do Sul."
+        },
+        {
+            "question": "Qual é o planeta do Sistema Solar mais próximo do Sol?",
+            "options": ["Vênus", "Terra", "Mercúrio", "Marte"],
+            "correct": 2,
+            "tip": "Leva o nome do mensageiro alado dos deuses da mitologia romana."
+        },
+        {
+            "question": "Qual escritor brasileiro escreveu a obra-prima 'Dom Casmurro'?",
+            "options": ["Machado de Assis", "José de Alencar", "Monteiro Lobato", "Clarice Lispector"],
+            "correct": 0,
+            "tip": "O Bruxo do Cosme Velho e fundador da Academia Brasileira de Letras."
+        },
+        {
+            "question": "Qual país europeu tem o formato geográfico que lembra uma bota?",
+            "options": ["Espanha", "Itália", "Grécia", "Portugal"],
+            "correct": 1,
+            "tip": "País de Roma, Veneza e berço da pizza."
+        },
+        {
+            "question": "Qual invenção revolucionária é atribuída a Johannes Gutenberg?",
+            "options": ["A Máquina a Vapor", "A Imprensa de Tipos Móveis", "O Telescópio", "O Relógio de Pêndulo"],
+            "correct": 1,
+            "tip": "Permitiu a impressão em massa de livros como a Bíblia."
+        },
+        {
+            "question": "Qual é o ponto de ebulição da água ao nível do mar?",
+            "options": ["80°C", "90°C", "100°C", "120°C"],
+            "correct": 2,
+            "tip": "O marco exato de cem graus na escala Celsius."
+        },
+        {
+            "question": "Em que cidade brasileira fica localizado o famoso Teatro Amazonas?",
+            "options": ["Belém", "Manaus", "Macapá", "Porto Velho"],
+            "correct": 1,
+            "tip": "A capital construída no coração da Floresta Amazônica."
+        },
+        {
+            "question": "Qual cientista é mundialmente conhecido pela lei da gravidade e a maçã?",
+            "options": ["Galileu Galilei", "Isaac Newton", "Albert Einstein", "Nikola Tesla"],
+            "correct": 1,
+            "tip": "Físico inglês que formulou as três leis do movimento."
+        },
+        {
+            "question": "Em que país nasceu o compositor Wolfgang Amadeus Mozart?",
+            "options": ["Alemanha", "Áustria", "Suíça", "Polônia"],
+            "correct": 1,
+            "tip": "Nasceu na bela cidade de Salzburgo."
+        },
+        {
+            "question": "Qual animal invertebrado marinho possui três corações e sangue azul?",
+            "options": ["Polvo", "Água-viva", "Estrela-do-mar", "Lagosta"],
+            "correct": 0,
+            "tip": "Possui oito tentáculos e é muito inteligente."
+        },
+        {
+            "question": "Quantos fusos horários existem no território nacional do Brasil?",
+            "options": ["2", "3", "4", "5"],
+            "correct": 2,
+            "tip": "De Fernando de Noronha até o Acre, são quatro fusos."
+        },
+        {
+            "question": "Qual é o processo pelo qual os anfíbios sofrem para se tornar adultos?",
+            "options": ["Mitose", "Metamorfose", "Simbiose", "Fotólise"],
+            "correct": 1,
+            "tip": "A transformação da fase de girino em sapo."
+        },
+        {
+            "question": "Qual gás é o mais abundante na atmosfera do planeta Terra?",
+            "options": ["Oxigênio", "Nitrogênio", "Gás Carbônico", "Argônio"],
+            "correct": 1,
+            "tip": "Representa cerca de 78% de todo o ar que respiramos."
+        },
+        {
+            "question": "Quem foi o primeiro presidente da República dos Estados Unidos?",
+            "options": ["Abraham Lincoln", "George Washington", "Thomas Jefferson", "Benjamin Franklin"],
+            "correct": 1,
+            "tip": "Seu rosto estampa a nota de um dólar e dá nome à capital americana."
+        },
+        {
+            "question": "Qual é a vitamina sintetizada pelo corpo humano ao tomar sol?",
+            "options": ["Vitamina A", "Vitamina C", "Vitamina D", "Vitamina K"],
+            "correct": 2,
+            "tip": "Fundamental para a absorção de cálcio e fixação nos ossos."
+        }
+    ],
+
+    # =========================================================================
+    # FAIXA 2: NÍVEL 11 A 15 (R$ 100.000 A R$ 500.000) - DIFÍCEIS (20 Perguntas)
+    # =========================================================================
+    [
+        {
+            "question": "Qual é o menor país soberano do mundo em extensão territorial?",
+            "options": ["Mônaco", "Vaticano", "San Marino", "Liechtenstein"],
+            "correct": 1,
+            "tip": "Fica encravado dentro dos limites da cidade de Roma."
+        },
+        {
+            "question": "Em que ano a humanidade pisou na Lua pela primeira vez?",
+            "options": ["1965", "1969", "1972", "1959"],
+            "correct": 1,
+            "tip": "Ano da missão Apollo 11 com Neil Armstrong."
+        },
+        {
+            "question": "Qual é o nome da camada de gás que protege a Terra dos raios ultravioleta?",
+            "options": ["Camada de Metano", "Camada de Ozônio", "Camada de Argônio", "Estratosfera Solar"],
+            "correct": 1,
+            "tip": "Gás formado por moléculas de três átomos de oxigênio (O3)."
+        },
+        {
+            "question": "Qual país possui o maior número de ilhas marítimas e lacustres do mundo?",
+            "options": ["Indonésia", "Filipinas", "Suécia", "Canadá"],
+            "correct": 2,
+            "tip": "País nórdico escandinavo que conta com mais de 260 mil ilhas."
+        },
+        {
+            "question": "Qual cientista publicou a Teoria da Relatividade Geral em 1915?",
+            "options": ["Isaac Newton", "Albert Einstein", "Niels Bohr", "Max Planck"],
+            "correct": 1,
+            "tip": "Gênio da física teórica que previu as lentes gravitacionais e ondas de espaço-tempo."
+        },
+        {
+            "question": "Qual é a velocidade exata aproximada da propagação da luz no vácuo?",
+            "options": ["150.000 km/s", "300.000 km/s", "450.000 km/s", "1.000.000 km/s"],
+            "correct": 1,
+            "tip": "Precisamente 299.792 km por segundo."
+        },
+        {
+            "question": "Qual é o rio mais longo e com maior volume de vazão de água do mundo?",
+            "options": ["Rio Nilo", "Rio Amazonas", "Rio Yangtzé", "Rio Mississippi"],
+            "correct": 1,
+            "tip": "Nasce na cordilheira peruana e deságua no Oceano Atlântico."
+        },
+        {
+            "question": "Em que cidade europeia foi assinado o Tratado de 1919 que encerrou a Primeira Guerra?",
+            "options": ["Genebra", "Versalhes", "Londres", "Berlim"],
+            "correct": 1,
+            "tip": "Assinado no monumental palácio dos reis franceses, próximo a Paris."
+        },
+        {
+            "question": "Qual é a cidade habitada mais alta do mundo, localizada no Peru a mais de 5.000m?",
+            "options": ["La Paz", "La Rinconada", "Potosí", "Cusco"],
+            "correct": 1,
+            "tip": "Uma vila mineradora nos Andes peruanos situada a 5.100 metros de altitude."
+        },
+        {
+            "question": "Qual elemento químico tem o ponto de fusão mais elevado entre todos os metais?",
+            "options": ["Titânio", "Tungstênio", "Platina", "Ósmio"],
+            "correct": 1,
+            "tip": "Símbolo W, funde a mais de 3.400°C e era usado em filamentos de lâmpadas incandescentes."
+        },
+        {
+            "question": "Qual filósofo grego foi mestre de Alexandre, o Grande?",
+            "options": ["Sócrates", "Platão", "Aristóteles", "Pitágoras"],
+            "correct": 2,
+            "tip": "Discípulo de Platão e fundador do Liceu de Atenas."
+        },
+        {
+            "question": "Quantos dentes compõem a dentição permanente completa de um adulto humano?",
+            "options": ["28", "30", "32", "36"],
+            "correct": 2,
+            "tip": "Contando com os quatro terceiros molares, conhecidos como dentes do siso."
+        },
+        {
+            "question": "Qual foi o primeiro elemento químico artificialmente criado em laboratório?",
+            "options": ["Tecnécio", "Plutônio", "Urânio", "Frâncio"],
+            "correct": 0,
+            "tip": "Seu próprio nome deriva da palavra grega para 'artificial'."
+        },
+        {
+            "question": "Em que ano ocorreu a queda do Muro de Berlim?",
+            "options": ["1985", "1987", "1989", "1991"],
+            "correct": 2,
+            "tip": "Aconteceu em novembro de 1989, marco do fim da Guerra Fria."
+        },
+        {
+            "question": "Qual é o estreito marítimo natural que separa a Europa do continente africano?",
+            "options": ["Estreito de Bósforo", "Estreito de Gibraltar", "Estreito de Ormuz", "Estreito de Magalhães"],
+            "correct": 1,
+            "tip": "Fica entre a Espanha e o Marrocos, unindo o Atlântico ao Mar Mediterrâneo."
+        },
+        {
+            "question": "Qual escritor francês é o autor da clássica obra 'Os Miseráveis'?",
+            "options": ["Gustave Flaubert", "Victor Hugo", "Émile Zola", "Alexandre Dumas"],
+            "correct": 1,
+            "tip": "Grande dramaturgo e poeta que também escreveu 'O Corcunda de Notre-Dame'."
+        },
+        {
+            "question": "Quantos minutos aproximadamente a luz do Sol leva para alcançar a Terra?",
+            "options": ["4 minutos", "8 minutos", "15 minutos", "60 minutos"],
+            "correct": 1,
+            "tip": "Cerca de 500 segundos, ou 8 minutos e 20 segundos para percorrer 150 milhões de km."
+        },
+        {
+            "question": "Qual é a capital oficial do Canadá?",
+            "options": ["Toronto", "Montreal", "Ottawa", "Vancouver"],
+            "correct": 2,
+            "tip": "Não é a maior cidade, mas sim a sede do parlamento na província de Ontário."
+        },
+        {
+            "question": "Qual é a partícula subatômica com carga elétrica negativa?",
+            "options": ["Próton", "Nêutron", "Elétron", "Quark"],
+            "correct": 2,
+            "tip": "Orbita ao redor do núcleo atômico e forma as correntes elétricas."
+        },
+        {
+            "question": "Qual civilização antiga construiu a impressionante cidade de Machu Picchu?",
+            "options": ["Astecas", "Maias", "Incas", "Olmecas"],
+            "correct": 2,
+            "tip": "Povo andino do Peru cujo império tinha como capital a cidade de Cusco."
+        }
+    ],
+
+    # =========================================================================
+    # FAIXA 3: PERGUNTA DE 1 MILHÃO (NÍVEL 16) - ULTRA DESAFIADORAS (15 Perguntas)
+    # =========================================================================
+    [
+        {
+            "question": "Qual é o único mamífero no planeta capaz de voar ativamente com asas próprias?",
+            "options": ["Esquilo-voador", "Morcego", "Lêmure-voador", "Petaúro-do-açúcar"],
+            "correct": 1,
+            "tip": "Outros mamíferos apenas planam; este possui membranas musculares que batem voo sustentado."
+        },
+        {
+            "question": "Qual é o ponto mais alto do relevo brasileiro, com 2.995 metros de altitude?",
+            "options": ["Pico da Neblina", "Pico da Bandeira", "Monte Roraima", "Pedra da Mina"],
+            "correct": 0,
+            "tip": "Localizado na Serra do Imeri, no estado do Amazonas, próximo à fronteira com a Venezuela."
+        },
+        {
+            "question": "Em que data exata foi proclamada a República Federativa do Brasil?",
+            "options": ["7 de setembro de 1822", "13 de maio de 1888", "15 de novembro de 1889", "21 de abril de 1891"],
+            "correct": 2,
+            "tip": "Liderada pelo Marechal Deodoro da Fonseca na Praça da Aclamação no Rio de Janeiro."
+        },
+        {
+            "question": "Qual é a cidade mais antiga continuamente habitada do mundo segundo historiadores?",
+            "options": ["Damasco", "Jericó", "Atenas", "Babilônia"],
+            "correct": 1,
+            "tip": "Localizada na Cisjordânia, com vestígios arqueológicos de assentamento de mais de 11.000 anos."
+        },
+        {
+            "question": "Qual elemento químico possui o símbolo 'Sb' na tabela periódica?",
+            "options": ["Estrôncio", "Antimônio", "Samário", "Escândio"],
+            "correct": 1,
+            "tip": "Vem do latim clássico 'Stibium', usado desde a antiguidade em cosméticos e ligas."
+        },
+        {
+            "question": "Qual foi a primeira mulher a ser laureada com o Prêmio Nobel na história?",
+            "options": ["Marie Curie", "Rosalind Franklin", "Mother Teresa", "Ada Lovelace"],
+            "correct": 0,
+            "tip": "Física e química que descobriu os elementos Polônio e Rádio e ganhou dois prêmios Nobel."
+        },
+        {
+            "question": "Em que ano a corte imperial portuguesa de Dom João VI desembarcou no Brasil?",
+            "options": ["1789", "1808", "1822", "1831"],
+            "correct": 1,
+            "tip": "Fugindo das tropas de Napoleão Bonaparte, aportaram em Salvador e depois no Rio de Janeiro."
+        },
+        {
+            "question": "Qual é a maior estrutura viva do planeta Terra, visível inclusive do espaço?",
+            "options": ["Floresta Amazônica", "Grande Barreira de Corais", "Taiga Siberiana", "Pantanal Matogrossense"],
+            "correct": 1,
+            "tip": "Estende-se por mais de 2.300 km ao longo da costa nordeste da Austrália."
+        },
+        {
+            "question": "Qual constelação abriga a estrela 'Sirius', a mais brilhante do céu noturno visível?",
+            "options": ["Cão Maior", "Órion", "Touro", "Centauro"],
+            "correct": 0,
+            "tip": "Canis Major, que representa o cão caçador leal que acompanha Órion."
+        },
+        {
+            "question": "Quantos corações possui uma lula-gigante que habita as fossas abissais oceânicas?",
+            "options": ["1", "2", "3", "4"],
+            "correct": 2,
+            "tip": "Assim como o polvo, possui dois corações branquiais e um coração sistêmico principal."
+        },
+        {
+            "question": "Qual físico propôs a equação que descreve o princípio da incerteza na mecânica quântica?",
+            "options": ["Werner Heisenberg", "Erwin Schrödinger", "Enrico Fermi", "Paul Dirac"],
+            "correct": 0,
+            "tip": "Afirma ser impossível determinar simultaneamente a posição e a velocidade de uma partícula."
+        },
+        {
+            "question": "Em que museu parisiense fica abrigada a famosa escultura clássica da 'Vênus de Milo'?",
+            "options": ["Museu do Louvre", "Musée d'Orsay", "Centro Pompidou", "Museu Rodin"],
+            "correct": 0,
+            "tip": "O mesmo museu da Mona Lisa, no coração de Paris."
+        },
+        {
+            "question": "Qual tratado assinado em 1494 dividiu as terras do 'Novo Mundo' entre Portugal e Espanha?",
+            "options": ["Tratado de Utrecht", "Tratado de Tordesilhas", "Tratado de Madri", "Tratado de Petrópolis"],
+            "correct": 1,
+            "tip": "Estabeleceu um meridiano a 370 léguas a oeste das ilhas de Cabo Verde."
+        },
+        {
+            "question": "Qual é o único planeta do Sistema Solar cujo eixo de rotação é inclinado em quase 98 graus?",
+            "options": ["Saturno", "Urano", "Netuno", "Júpiter"],
+            "correct": 1,
+            "tip": "Gira praticamente 'deitado' em sua órbita ao redor do Sol."
+        },
+        {
+            "question": "Qual foi a primeira linguagem de programação de alto nível amplamente adotada, criada em 1957?",
+            "options": ["COBOL", "FORTRAN", "Assembly", "C"],
+            "correct": 1,
+            "tip": "Criada pela IBM para cálculos científicos (Formula Translation)."
+        }
+    ]
+]
+
+    def _init_millionaire(self) -> Dict[str, Any]:
+        q_easy = list(self.MILLIONAIRE_QUESTIONS[0])
+        q_med = list(self.MILLIONAIRE_QUESTIONS[1])
+        q_hard = list(self.MILLIONAIRE_QUESTIONS[2])
+        q_mil = list(self.MILLIONAIRE_QUESTIONS[3])
+
+        random.shuffle(q_easy)
+        random.shuffle(q_med)
+        random.shuffle(q_hard)
+        random.shuffle(q_mil)
+
+        selected_questions = q_easy[:5] + q_med[:5] + q_hard[:5] + [random.choice(q_mil)]
+
+        state = {
+            "game_type": "millionaire",
+            "status": "playing",
+            "action_seq": 0,
+            "last_event": None,
+            "current_tier": 0,
+            "current_prize": self.MILLIONAIRE_PRIZES[0],
+            "current_prize_formatted": f"R$ {self.MILLIONAIRE_PRIZES[0]:,}".replace(",", "."),
+            "prizes": self.MILLIONAIRE_PRIZES,
+            "lifelines": {
+                "cards": True,
+                "audience": True,
+                "skip": 1
+            },
+            "eliminated_options": [],
+            "questions": selected_questions,
+            "current_question": selected_questions[0],
+            "winner": None,
+            "prize_won": 0,
+            "log": ["Show do Milhão iniciado! Valendo R$ 1.000 na primeira pergunta."],
+        }
+        return state
+
+    async def _act_millionaire(self, state: Dict[str, Any], action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if state.get("status") == "finished":
+            return {"success": False, "error": "O jogo já terminou. Inicie uma nova partida!"}
+
+        if hasattr(self.service, "is_speaking") and self.service.is_speaking():
+            return {"success": False, "error": "Aguarde o robô terminar de falar para responder!"}
+
+        seq = self._next_seq(state)
+        curr_tier = state["current_tier"]
+        q = state["current_question"]
+        correct_idx = q["correct"]
+        prizes = state["prizes"]
+        curr_val = prizes[curr_tier]
+        curr_val_fmt = f"R$ {curr_val:,}".replace(",", ".")
+
+        # AÇÃO 1: RESPONDER UMA ALTERNATIVA (answer)
+        if action == "answer":
+            chosen = int(payload.get("option_index", -1))
+            if chosen < 0 or chosen > 3:
+                return {"success": False, "error": "Alternativa inválida."}
+            if chosen in state.get("eliminated_options", []):
+                return {"success": False, "error": "Essa alternativa já foi eliminada!"}
+
+            letter = ["A", "B", "C", "D"][chosen]
+            chosen_txt = q["options"][chosen]
+
+            # RESPOSTA CORRETA!
+            if chosen == correct_idx:
+                next_tier = curr_tier + 1
+                state["prize_won"] = curr_val
+
+                # ACERTOU O 1 MILHÃO!
+                if next_tier >= len(prizes):
+                    state["status"] = "finished"
+                    state["winner"] = "user"
+                    state["prize_won"] = 1000000
+                    unlocked = await self._reward_play(
+                        fun_gain=50,
+                        bond_gain=15,
+                        botcoins_gain=100,
+                        achievement_id="millionaire_champ",
+                        game_finished=True,
+                        user_won=True
+                    )
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 22, "emotion": "happy", "duration_ms": 4000}, fallback_emotion="happy")
+                    speech = "Certa resposta! PARABÉNS! Você acertou a pergunta final e ganhou UM MILHÃO DE REAIS! Você é um verdadeiro gênio!"
+                    state["log"].insert(0, f"🎉 CAMPEÃO DO SHOW DO MILHÃO! Resposta {letter} correta! Prêmio: R$ 1.000.000!")
+                    evt = {"seq": seq, "action": "answer", "result": "correct", "chosen": chosen, "letter": letter, "won_million": True, "prize": 1000000}
+                    state["last_event"] = evt
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
+
+                # Avança para a próxima pergunta
+                state["current_tier"] = next_tier
+                next_val = prizes[next_tier]
+                state["current_prize"] = next_val
+                state["current_prize_formatted"] = f"R$ {next_val:,}".replace(",", ".")
+                state["current_question"] = state["questions"][next_tier]
+                state["eliminated_options"] = []
+
+                unlocked = await self._reward_play(fun_gain=3, bond_gain=1, botcoins_gain=2)
+                await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 2000}, fallback_emotion="happy")
+
+                nxt_q = state["current_question"]
+                speech = f"Certa resposta! Você garantiu {curr_val_fmt}! Próxima pergunta valendo {state['current_prize_formatted']}: {nxt_q['question']}. Alternativa A: {nxt_q['options'][0]}. B: {nxt_q['options'][1]}. C: {nxt_q['options'][2]}. D: {nxt_q['options'][3]}."
+                state["log"].insert(0, f"✅ Certa resposta ({letter})! Ganhou {curr_val_fmt}. Próxima valendo {state['current_prize_formatted']}.")
+                evt = {"seq": seq, "action": "answer", "result": "correct", "chosen": chosen, "letter": letter, "won_tier": curr_tier, "next_tier": next_tier}
+                state["last_event"] = evt
+                return {"success": True, "speech": speech, "unlocked": unlocked}
+
+            # RESPOSTA ERRADA!
+            else:
+                correct_letter = ["A", "B", "C", "D"][correct_idx]
+                correct_txt = q["options"][correct_idx]
+                state["status"] = "finished"
+                state["winner"] = "robot"
+
+                # Se errar, perde metade do que acumulou
+                lost_prize = state["prize_won"] // 2
+                state["prize_won"] = lost_prize
+                lost_fmt = f"R$ {lost_prize:,}".replace(",", ".")
+
+                unlocked = await self._reward_play(fun_gain=2, bond_gain=1, game_finished=True, user_won=False)
+                await self.service.send_to_robot({"action": "expression", "idle_type": 13, "emotion": "sad", "duration_ms": 3000}, fallback_emotion="sad")
+
+                speech = f"Que pena, você errou! Você escolheu a letra {letter}, mas a resposta certa era a letra {correct_letter}: {correct_txt}. Você leva pra casa {lost_fmt}!"
+                state["log"].insert(0, f"❌ Errou! Escolheu {letter}, mas a correta era {correct_letter} ({correct_txt}). Você ficou com {lost_fmt}.")
+                evt = {"seq": seq, "action": "answer", "result": "wrong", "chosen": chosen, "letter": letter, "correct_letter": correct_letter, "correct_idx": correct_idx, "prize": lost_prize}
+                state["last_event"] = evt
+                return {"success": True, "speech": speech, "unlocked": unlocked}
+
+        # AÇÃO 2: PARAR / DESISTIR (stop)
+        elif action == "stop":
+            stop_prize = state.get("prize_won", 0)
+            if stop_prize == 0:
+                stop_prize = 500
+            stop_fmt = f"R$ {stop_prize:,}".replace(",", ".")
+            state["status"] = "finished"
+            state["winner"] = "user"
+            state["prize_won"] = stop_prize
+
+            coins_bonus = max(5, stop_prize // 20000)
+            unlocked = await self._reward_play(fun_gain=10, bond_gain=3, botcoins_gain=coins_bonus, game_finished=True, user_won=True)
+            await self.service.send_to_robot({"action": "expression", "idle_type": 20, "emotion": "happy", "duration_ms": 2500}, fallback_emotion="happy")
+
+            speech = f"Parou, parou! Decisão inteligente! Você garantiu {stop_fmt} no bolso e não arriscou perder! Muito bem jogado!"
+            state["log"].insert(0, f"🛑 Parou o jogo! Garantiu o prêmio de {stop_fmt}.")
+            evt = {"seq": seq, "action": "stop", "prize": stop_prize}
+            state["last_event"] = evt
+            return {"success": True, "speech": speech, "unlocked": unlocked}
+
+        # AÇÃO 3: AJUDA DAS CARTAS (use_cards)
+        elif action == "use_cards":
+            if not state["lifelines"].get("cards"):
+                return {"success": False, "error": "Você já usou a ajuda das cartas!"}
+
+            state["lifelines"]["cards"] = False
+            num_to_eliminate = random.choice([1, 2, 2, 3])
+            wrong_indices = [i for i in range(4) if i != correct_idx and i not in state.get("eliminated_options", [])]
+            random.shuffle(wrong_indices)
+            eliminated = wrong_indices[:num_to_eliminate]
+            state["eliminated_options"].extend(eliminated)
+
+            letters = [["A", "B", "C", "D"][i] for i in eliminated]
+            letters_str = ", ".join(letters)
+
+            speech = f"As cartas eliminaram {len(eliminated)} alternativas erradas: letra {letters_str}! Agora ficou bem mais fácil!"
+            state["log"].insert(0, f"🃏 Cartas usadas! Eliminadas as opções: {letters_str}.")
+            evt = {"seq": seq, "action": "use_cards", "eliminated": eliminated, "letters": letters}
+            state["last_event"] = evt
+            return {"success": True, "speech": speech}
+
+        # AÇÃO 4: DICA DO ROBÔ / UNIVERSITÁRIOS (use_audience)
+        elif action == "use_audience":
+            if not state["lifelines"].get("audience"):
+                return {"success": False, "error": "Você já usou a dica dos Universitários/Robô!"}
+
+            state["lifelines"]["audience"] = False
+            tip = q.get("tip", "Preste bastante atenção no enunciado!")
+            correct_letter = ["A", "B", "C", "D"][correct_idx]
+
+            speech = f"Minha dica de robô é a seguinte: {tip}. Tenho quase certeza que tem a ver com a letra {correct_letter}!"
+            state["log"].insert(0, f'🤖 Dica do Robô: "{tip}"')
+            evt = {"seq": seq, "action": "use_audience", "tip": tip, "suggested_letter": correct_letter}
+            state["last_event"] = evt
+            return {"success": True, "speech": speech}
+
+        # AÇÃO 5: PULAR PERGUNTA (use_skip)
+        elif action == "use_skip":
+            skips = state["lifelines"].get("skip", 0)
+            if skips <= 0:
+                return {"success": False, "error": "Você não tem mais pulos disponíveis!"}
+
+            state["lifelines"]["skip"] = skips - 1
+            tier_cat = min(2, curr_tier // 5)
+            pool = [item for item in self.MILLIONAIRE_QUESTIONS[tier_cat] if item["question"] != q["question"]]
+            new_q = random.choice(pool) if pool else q
+            state["current_question"] = new_q
+            state["eliminated_options"] = []
+
+            speech = f"Pergunta pulada! Nova pergunta valendo {curr_val_fmt}: {new_q['question']}. A: {new_q['options'][0]}. B: {new_q['options'][1]}. C: {new_q['options'][2]}. D: {new_q['options'][3]}."
+            state["log"].insert(0, f"⏭️ Pergunta pulada! Nova pergunta em jogo valendo {curr_val_fmt}.")
+            evt = {"seq": seq, "action": "use_skip"}
+            state["last_event"] = evt
+            return {"success": True, "speech": speech}
+
+        else:
+            return {"success": False, "error": f"Ação desconhecida: {action}"}

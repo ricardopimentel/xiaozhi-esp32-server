@@ -59,6 +59,7 @@ class WebSocketServer:
         self._llm = modules["llm"] if "llm" in modules else None
         self._intent = modules["intent"] if "intent" in modules else None
         self._memory = modules["memory"] if "memory" in modules else None
+        self.active_connections = {}
 
         auth_config = self.config["server"].get("auth", {})
         self.auth_enable = auth_config.get("enabled", False)
@@ -127,11 +128,16 @@ class WebSocketServer:
             self._intent,
             self,  # 传入server实例
         )
+        device_id = websocket.request.headers.get('device-id')
+        if device_id:
+            self.active_connections[device_id] = handler
         try:
             await handler.handle_connection(websocket)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"处理连接时出错: {e}")
         finally:
+            if device_id and self.active_connections.get(device_id) == handler:
+                del self.active_connections[device_id]
             # 强制关闭连接（如果还没有关闭的话）
             try:
                 # 安全地检查WebSocket状态并关闭

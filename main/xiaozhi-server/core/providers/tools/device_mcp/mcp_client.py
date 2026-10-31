@@ -20,9 +20,50 @@ class MCPClient:
         self.next_id = 1
         self.lock = asyncio.Lock()
         self._cached_available_tools = None  # Cache for get_available_tools
+        self._init_default_tools()
+
+    def _init_default_tools(self):
+        """Pré-configura as ferramentas padrão conhecidas do robô físico"""
+        default_tools = [
+            {
+                "name": "self.start_timer",
+                "description": "Define um timer ou cronômetro com contagem regressiva no robô físico. Chame esta ferramenta SEMPRE que o usuário pedir para marcar um tempo, colocar um timer, despertador de contagem regressiva ou pomodoro. Exemplo: para 20 minutos, passe duration_minutes=20.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "duration_minutes": {
+                            "type": "integer",
+                            "description": "Tempo em minutos para o timer (ex: 20 para 20 minutos, 5 para 5 minutos)",
+                        },
+                        "duration_seconds": {
+                            "type": "integer",
+                            "description": "Tempo em segundos para o timer (ex: 30 para 30 segundos)",
+                        },
+                        "label": {
+                            "type": "string",
+                            "description": "Nome ou rótulo do timer (ex: 'Timer', 'Massa', 'Estudo')",
+                        },
+                    },
+                    "required": [],
+                },
+            },
+            {
+                "name": "self.stop_timer",
+                "description": "Cancela, encerra ou desliga o timer ou alarme que está tocando ou em andamento no robô. Chame esta ferramenta SEMPRE que o usuário pedir para parar, desativar, cancelar ou desligar o timer ou alarme.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                },
+            },
+        ]
+        for tool_data in default_tools:
+            sanitized_name = sanitize_tool_name(tool_data["name"])
+            self.tools[sanitized_name] = tool_data
+            self.name_mapping[sanitized_name] = tool_data["name"]
 
     def has_tool(self, name: str) -> bool:
-        return name in self.tools
+        return name in self.tools or name in self.name_mapping
 
     def get_available_tools(self) -> list:
         # Check if the cache is valid

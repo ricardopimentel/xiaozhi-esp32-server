@@ -1,11 +1,13 @@
 import os
 import json
+import time
 import asyncio
 from aiohttp import web, WSMsgType
 from config.logger import setup_logging
 from config.config_loader import get_project_dir
 from core.companion.companion_service import get_companion_service
 from core.companion.game_engine import CompanionGameEngine
+from core.console.user_service import UserService
 
 TAG = "CompanionAPI"
 
@@ -22,6 +24,7 @@ class CompanionHandler:
 
         self.service = get_companion_service(self.data_dir, console_handler=console_handler)
         self.game_engine = CompanionGameEngine(self.service)
+        self.user_service = UserService.get_instance(self.data_dir)
         self._telemetry_task = None
 
     def _cors_headers(self) -> dict:
@@ -58,8 +61,22 @@ class CompanionHandler:
             ("POST", "/api/app/dance", self.handle_post_dance),
             ("POST", "/api/app/pomodoro", self.handle_post_pomodoro),
             ("POST", "/api/app/profile", self.handle_post_profile),
+            ("POST", "/api/app/login", self.handle_post_login),
+            ("POST", "/api/app/auth/verify", self.handle_post_auth_verify),
+            ("POST", "/api/app/logout", self.handle_post_logout),
             ("POST", "/api/app/game/start", self.handle_post_game_start),
             ("POST", "/api/app/game/action", self.handle_post_game_action),
+            ("POST", "/api/app/interact", self.handle_post_interact),
+            ("POST", "/api/app/timer", self.handle_post_timer),
+            ("GET", "/api/app/ha/shopping_list", self.handle_get_ha_shopping_list),
+            ("POST", "/api/app/ha/shopping_list/add", self.handle_post_ha_shopping_add),
+            ("POST", "/api/app/ha/shopping_list/remove", self.handle_post_ha_shopping_remove),
+            ("POST", "/api/app/ha/shopping_list/toggle", self.handle_post_ha_shopping_toggle),
+            ("GET", "/api/app/ha/media/players", self.handle_get_ha_media_players),
+            ("POST", "/api/app/ha/media/play", self.handle_post_ha_media_play),
+            ("POST", "/api/app/ha/media/control", self.handle_post_ha_media_control),
+            ("GET", "/api/app/ha/playlists", self.handle_get_ha_playlists),
+            ("POST", "/api/app/ha/playlists/save", self.handle_post_ha_playlists_save),
         ]
         for method, path, handler in routes:
             if method == "GET":
@@ -73,15 +90,35 @@ class CompanionHandler:
             self._telemetry_task = asyncio.create_task(self._telemetry_loop())
 
     async def _telemetry_loop(self):
+        tick = 0
         while True:
             try:
-                await asyncio.sleep(4)
+                await asyncio.sleep(2)
+                tick += 1
                 if self.service.ws_clients:
-                    await self.service.broadcast_ws({
+                    # Polling ativo dos sensores físicos do robô via MCP
+                    ps = getattr(self.service.console_handler, "proactive_service", None) if self.service.console_handler else None
+                    if ps:
+                        conn = ps.get_active_robot_connection()
+                        if conn and not ps._is_conn_busy(conn):
+                            try:
+                                await ps.poll_robot_mcp_status(conn)
+                            except Exception:
+                                pass
+
+                    payload = {
                         "event": "telemetry",
                         "robot": self.service.get_robot_live_state(),
                         "routine": self.service.get_current_routine(),
-                    })
+                        "active_timer": self.service.get_active_timer_snapshot(),
+                        "last_speech": self.service.last_robot_speech,
+                    }
+                    if tick % 2 == 0 and hasattr(self.service, "media_service") and self.service.media_service:
+                        try:
+                            payload["active_media_list"] = await self.service.media_service.query_home_assistant_media()
+                        except Exception:
+                            pass
+                    await self.service.broadcast_ws(payload)
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -126,6 +163,9 @@ class CompanionHandler:
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=25)
         await ws.prepare(request)
+        user = self._get_request_user(request)
+        user_id = user.get("id", "u_admin")
+        ws["user_id"] = user_id
         self.service.ws_clients.add(ws)
         self.start_telemetry_loop()
 
@@ -136,7 +176,7 @@ class CompanionHandler:
             }
             await ws.send_str(json.dumps({
                 "event": "init",
-                "data": self.service.build_full_snapshot(),
+                "data": self.service.build_full_snapshot(user_id=user_id),
                 "active_games": active_games,
             }, ensure_ascii=False))
 
@@ -148,7 +188,8 @@ class CompanionHandler:
                         if cmd == "ping":
                             await ws.send_str(json.dumps({"event": "pong"}))
                         elif cmd == "pet":
-                            await self.service.handle_pet()
+                            spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+                            await self.service.handle_pet(user_id=user_id, speaker_name=spk)
                     except Exception:
                         pass
                 elif msg.type == WSMsgType.ERROR:
@@ -157,12 +198,31 @@ class CompanionHandler:
             self.service.ws_clients.discard(ws)
         return ws
 
+    def _get_request_user(self, request: web.Request, body: dict = None) -> dict:
+        token = None
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+        if not token and body and isinstance(body, dict):
+            token = body.get("token")
+        if not token:
+            token = request.query.get("token")
+        if token:
+            sess = self.user_service.verify_token(token)
+            if sess:
+                u = self.user_service.get_user_by_id(sess.get("user_id"))
+                if u:
+                    return u
+        return self.user_service.get_default_user()
+
     async def handle_get_state(self, request: web.Request) -> web.Response:
+        user = self._get_request_user(request)
+        user_id = user.get("id", "u_admin")
         active_games = {
             k: self.game_engine._public_state(v)
             for k, v in self.game_engine.sessions.items()
         }
-        snap = self.service.build_full_snapshot()
+        snap = self.service.build_full_snapshot(user_id=user_id)
         snap["active_games"] = active_games
         return self._json({"success": True, **snap})
 
@@ -174,25 +234,38 @@ class CompanionHandler:
 
     async def handle_post_feed(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
-        res = await self.service.handle_feed(str(body.get("food_id", "burger")))
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        res = await self.service.handle_feed(str(body.get("food_id", "burger")), user_id=user_id, speaker_name=spk)
         return self._json(res)
 
     async def handle_post_heal(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
-        res = await self.service.handle_heal(str(body.get("med_id", "pill")))
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        res = await self.service.handle_heal(str(body.get("med_id", "pill")), user_id=user_id, speaker_name=spk)
         return self._json(res)
 
     async def handle_post_pet(self, request: web.Request) -> web.Response:
-        res = await self.service.handle_pet()
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        res = await self.service.handle_pet(user_id=user_id, speaker_name=spk)
         return self._json(res)
 
     async def handle_post_accessory(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
-        res = await self.service.handle_accessory(int(body.get("accessory_id", 0)))
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        res = await self.service.handle_accessory(int(body.get("accessory_id", 0)), user_id=user_id)
         return self._json(res)
 
     async def handle_post_puppet(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
+        user = self._get_request_user(request, body)
         res = await self.service.handle_puppet(
             reaction_id=str(body.get("reaction_id", "")),
             custom_speech=str(body.get("speech", "")),
@@ -201,38 +274,258 @@ class CompanionHandler:
 
     async def handle_post_dance(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
+        user = self._get_request_user(request, body)
         res = await self.service.handle_dance_party(bool(body.get("sync_ha_lights", False)))
         return self._json(res)
 
     async def handle_post_pomodoro(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
         res = await self.service.handle_pomodoro(
             active=bool(body.get("active", True)),
             duration_min=int(body.get("duration_min", 25)),
+            user_id=user_id,
+            speaker_name=spk,
         )
         return self._json(res)
 
     async def handle_post_profile(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
         name = str(body.get("pet_name", "")).strip()
         if not name:
             return self._json({"success": False, "error": "Nome inválido."})
-        profile = self.service.get_profile()
+        profile = self.service.get_profile(user_id=user_id)
         profile["pet_name"] = name[:24]
-        self.service.save_profile(profile)
-        snap = self.service.build_full_snapshot()
+        self.service.save_profile(profile, user_id=user_id)
+        snap = self.service.build_full_snapshot(user_id=user_id)
         await self.service.broadcast_ws({"event": "state_update", "data": snap})
         return self._json({"success": True, "data": snap})
 
     async def handle_post_game_start(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
-        res = await self.game_engine.start_game(str(body.get("game_type", "snakes_ladders")))
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        res = await self.game_engine.start_game(
+            str(body.get("game_type", "snakes_ladders")),
+            user_id=user_id,
+            speaker_name=spk,
+        )
         return self._json(res)
 
     async def handle_post_game_action(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
         game_type = str(body.get("game_type", ""))
         action = str(body.get("action", ""))
         payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
-        res = await self.game_engine.handle_action(game_type, action, payload)
+        res = await self.game_engine.handle_action(
+            game_type, action, payload,
+            user_id=user_id,
+            speaker_name=spk,
+        )
         return self._json(res)
+
+    async def handle_post_login(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        username = str(body.get("username", "")).strip()
+        password = str(body.get("password", "")).strip()
+        if not username or not password:
+            return self._json({"success": False, "error": "Informe o usuário e a senha."}, status=400)
+
+        auth_res = self.user_service.authenticate(username, password)
+        if not auth_res:
+            return self._json({"success": False, "error": "Usuário ou senha incorretos."}, status=401)
+        return self._json({"success": True, "token": auth_res["token"], "user": auth_res["user"]})
+
+    async def handle_post_auth_verify(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        token = body.get("token") or request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+        if not token:
+            return self._json({"success": False, "error": "Token ausente."}, status=401)
+        sess = self.user_service.verify_token(token)
+        if not sess:
+            return self._json({"success": False, "error": "Sessão inválida ou expirada."}, status=401)
+        user = self.user_service.get_user_by_id(sess.get("user_id"))
+        user_data = {
+            "id": sess.get("user_id"),
+            "username": sess.get("username"),
+            "name": user.get("name") if user else sess.get("name"),
+            "speaker_id": user.get("speaker_id") if user else sess.get("speaker_id", ""),
+            "speaker_name": (user.get("speaker_name") if user else sess.get("speaker_name")) or (user.get("name") if user else sess.get("name")),
+            "role": user.get("role") if user else sess.get("role")
+        }
+        return self._json({"success": True, "user": user_data})
+
+    async def handle_post_logout(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        token = body.get("token") or request.headers.get("Authorization", "").replace("Bearer ", "").strip()
+        if token:
+            self.user_service.revoke_token(token)
+        return self._json({"success": True})
+
+    async def handle_post_interact(self, request: web.Request) -> web.Response:
+        try:
+            body = await self._read_body(request)
+            user = self._get_request_user(request, body)
+            spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+            spk_clean = str(spk).strip() or "Amigo"
+
+            text = (body.get("text") or "").strip()
+            if not text:
+                return self._json({"success": False, "error": "Texto ou mensagem de voz não reconhecida."}, status=400)
+
+            ch = self.console_handler
+            if ch and hasattr(ch, "chat_service"):
+                def _is_ws_open(ws):
+                    if ws is None:
+                        return False
+                    state = getattr(ws, "state", None)
+                    if state is not None:
+                        return getattr(state, "name", str(state)) == "OPEN"
+                    return not getattr(ws, "closed", True)
+
+                active_conn = None
+                if ch.ws_server and getattr(ch.ws_server, "active_connections", None):
+                    conns = [c for c in ch.ws_server.active_connections.values() if _is_ws_open(getattr(c, "websocket", None))]
+                    if conns:
+                        active_conn = conns[0]
+
+                conn_to_use = active_conn if active_conn is not None else ch._get_or_create_virtual_conn()
+
+                conn_to_use.server_standby = False
+                conn_to_use.last_activity_time = time.time() * 1000
+                conn_to_use.client_abort = False
+                conn_to_use.current_speaker = spk_clean
+                conn_to_use.last_user_query = text
+                conn_to_use.last_recording_id = None
+
+                msgs_before = len(ch.chat_service.get_messages_by_speaker(spk_clean))
+                diag_before = len(conn_to_use.dialogue.get_llm_dialogue()) if hasattr(conn_to_use, "dialogue") else 0
+
+                await asyncio.to_thread(conn_to_use.chat, text)
+
+                msgs = ch.chat_service.get_messages_by_speaker(spk_clean)
+                robot_response = ""
+                if len(msgs) > msgs_before:
+                    for m in reversed(msgs[msgs_before:]):
+                        if m.get("sender") == "robot" and m.get("text"):
+                            robot_response = m.get("text")
+                            break
+
+                if not robot_response and hasattr(conn_to_use, "dialogue"):
+                    curr_diag = conn_to_use.dialogue.get_llm_dialogue()
+                    if len(curr_diag) > diag_before:
+                        for m in reversed(curr_diag[diag_before:]):
+                            if m.get("role") == "assistant" and m.get("content"):
+                                robot_response = m.get("content")
+                                break
+
+                if not robot_response:
+                    robot_response = "Entendido!"
+
+                # Atualiza a última fala no companion_service e transmite via websocket para a PWA
+                self.service.last_robot_speech = {
+                    "text": robot_response,
+                    "speaker": spk_clean,
+                    "timestamp": time.time(),
+                }
+                await self.service.broadcast_ws({
+                    "event": "robot_speech",
+                    "text": robot_response,
+                    "speaker": spk_clean,
+                    "timestamp": time.time(),
+                })
+
+                return self._json({
+                    "success": True,
+                    "speaker": spk_clean,
+                    "user_text": text,
+                    "robot_response": robot_response,
+                    "played_on_physical_device": active_conn is not None
+                })
+            else:
+                return self._json({"success": False, "error": "Serviço de chat indisponível"}, status=503)
+        except Exception as e:
+            self.logger.error(f"[{TAG}] Erro em handle_post_interact: {e}", exc_info=True)
+            return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_post_timer(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        action = str(body.get("action", "start")).lower()
+        duration_sec = int(body.get("duration_seconds", 300))
+        label = str(body.get("label", "Timer"))
+        res = await self.service.handle_timer(
+            action=action,
+            duration_sec=duration_sec,
+            label=label,
+            user_id=user_id,
+            speaker_name=spk,
+        )
+        return self._json(res)
+
+    async def handle_get_ha_shopping_list(self, request: web.Request) -> web.Response:
+        res = await self.service.ha_get_shopping_list()
+        return self._json(res)
+
+    async def handle_post_ha_shopping_add(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        item = str(body.get("item", "")).strip()
+        res = await self.service.ha_add_shopping_list_item(item)
+        return self._json(res)
+
+    async def handle_post_ha_shopping_remove(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        item = str(body.get("item", "")).strip()
+        res = await self.service.ha_remove_shopping_list_item(item)
+        return self._json(res)
+
+    async def handle_post_ha_shopping_toggle(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        item = str(body.get("item", "")).strip()
+        status = str(body.get("status", "completed")).strip()
+        res = await self.service.ha_update_shopping_list_item(item, status=status)
+        return self._json(res)
+
+    async def handle_get_ha_media_players(self, request: web.Request) -> web.Response:
+        players = await self.service.ha_get_media_players()
+        return self._json({"success": True, "players": players})
+
+    async def handle_post_ha_media_play(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        entity_id = str(body.get("entity_id", "media_player.home")).strip()
+        url = str(body.get("url", "")).strip()
+        res = await self.service.ha_play_media(entity_id=entity_id, media_url=url)
+        return self._json(res)
+
+    async def handle_post_ha_media_control(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        entity_id = str(body.get("entity_id", "media_player.home")).strip()
+        action = str(body.get("action", "pause")).strip()
+        res = await self.service.ha_control_media(entity_id=entity_id, action=action)
+        return self._json(res)
+
+    async def handle_get_ha_playlists(self, request: web.Request) -> web.Response:
+        user = self._get_request_user(request)
+        user_id = user.get("id", "u_admin")
+        pls = self.service.get_playlists(user_id=user_id)
+        return self._json({"success": True, "playlists": pls})
+
+    async def handle_post_ha_playlists_save(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        pls = body.get("playlists", [])
+        saved = self.service.save_playlists(pls, user_id=user_id)
+        snap = self.service.build_full_snapshot(user_id=user_id)
+        await self.service.broadcast_ws({"event": "state_update", "data": snap})
+        return self._json({"success": True, "playlists": saved})

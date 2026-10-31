@@ -1,3 +1,4 @@
+import asyncio
 """统一工具管理器"""
 
 from typing import Dict, List, Optional, Any
@@ -30,7 +31,15 @@ class ToolManager:
     def get_all_tools(self) -> Dict[str, ToolDefinition]:
         """获取所有工具定义"""
         if self._cached_tools is not None:
-            return self._cached_tools
+            if hasattr(self.conn, "mcp_client") and self.conn.mcp_client:
+                has_device_mcp = any(
+                    t.tool_type == ToolType.DEVICE_MCP for t in self._cached_tools.values()
+                )
+                if not has_device_mcp:
+                    self._cached_tools = None
+                    self._cached_function_descriptions = None
+            if self._cached_tools is not None:
+                return self._cached_tools
 
         all_tools = {}
         for tool_type, executor in self.executors.items():
@@ -75,6 +84,26 @@ class ToolManager:
     ) -> ActionResponse:
         """执行工具调用"""
         try:
+            # Controle de acesso e permissões: Home Assistant restrito estritamente a Ricardo / administradores
+            if tool_name.startswith("hass_"):
+                speaker = getattr(self.conn, "current_speaker", "Desconhecido")
+                try:
+                    from core.console.speaker_service import get_speaker_service
+                    has_perm = get_speaker_service().has_ha_permission(speaker)
+                except Exception:
+                    has_perm = (str(speaker or "").strip().lower() == "ricardo")
+
+                if not has_perm:
+                    self.logger.warning(f"Acesso ao Home Assistant bloqueado para o locutor '{speaker}' na ferramenta '{tool_name}'")
+                    return ActionResponse(
+                        action=Action.REQLLM,
+                        result=(
+                            f"Acesso negado: O usuário '{speaker}' não possui autorização no sistema para controlar o Home Assistant. "
+                            f"Apenas usuários autorizados nas configurações do servidor podem controlar dispositivos inteligentes "
+                            f"e listas de compras. Recuse o pedido com gentileza e simpatia explicando essa restrição de segurança."
+                        ),
+                    )
+
             # 查找工具类型
             tool_type = self.get_tool_type(tool_name)
             if not tool_type:
@@ -95,6 +124,7 @@ class ToolManager:
             self.logger.info(f"执行工具: {tool_name}，参数: {arguments}")
             result = await executor.execute(self.conn, tool_name, arguments)
             self.logger.debug(f"工具执行结果: {result}")
+            
             return result
 
         except Exception as e:

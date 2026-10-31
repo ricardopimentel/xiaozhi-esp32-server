@@ -75,9 +75,13 @@ class ASRProviderBase(ABC):
             if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
                 # 直接使用asr_audio中的PCM数据
                 pcm_bytes = b"".join(conn.asr_audio)
-                # 检查是否有足够的音频数据（每帧1920字节，15帧约28800字节）
-                if len(pcm_bytes) > 1920 * 15:
+                # Verifica se há áudio suficiente (cada frame tem 1920 bytes = 60ms; 6 frames = 360ms)
+                if len(pcm_bytes) >= 1920 * 6:
                     await self.handle_voice_stop(conn, [pcm_bytes])
+                else:
+                    logger.bind(tag=TAG).debug(
+                        f"Segmento de áudio muito curto ignorado ({len(pcm_bytes)} bytes)."
+                    )
                 conn.reset_audio_states()
 
     # 处理语音停止
@@ -90,40 +94,45 @@ class ASRProviderBase(ABC):
             pcm_data = asr_audio_task
             combined_pcm_data = b"".join(pcm_data)
 
-            # 预先准备WAV数据
+            # Converte PCM para WAV
             wav_data = None
-            if conn.voiceprint_provider and combined_pcm_data:
+            if combined_pcm_data:
                 wav_data = self._pcm_to_wav(combined_pcm_data)
 
-            # 定义ASR任务
+            # Executa ASR
             asr_task = self.speech_to_text_wrapper(
                 asr_audio_task, conn.session_id
             )
+            asr_result = await asr_task
 
-            if conn.voiceprint_provider and wav_data:
-                voiceprint_task = conn.voiceprint_provider.identify_speaker(
-                    wav_data, conn.session_id
-                )
-                # 并发等待两个结果
-                asr_result, voiceprint_result = await asyncio.gather(
-                    asr_task, voiceprint_task, return_exceptions=True
-                )
-            else:
-                asr_result = await asr_task
-                voiceprint_result = None
-
-            # 记录识别结果 - 检查是否为异常
             if isinstance(asr_result, Exception):
-                logger.bind(tag=TAG).error(f"ASR识别失败: {asr_result}")
+                logger.bind(tag=TAG).error(f"ASR erro: {asr_result}")
                 raw_text = ""
             else:
                 raw_text, _ = asr_result
 
-            if isinstance(voiceprint_result, Exception):
-                logger.bind(tag=TAG).error(f"声纹识别失败: {voiceprint_result}")
-                speaker_name = ""
-            else:
-                speaker_name = voiceprint_result
+            # Identificacao de Locutor e Gravacao pelo SpeakerService
+            speaker_name = "Desconhecido"
+            if wav_data:
+                try:
+                    from core.console.speaker_service import get_speaker_service
+                    spk_service = get_speaker_service()
+                    identified_spk, score, features = spk_service.identify_speaker(wav_data)
+                    speaker_name = identified_spk
+
+                    transcription = raw_text.get("content", "") if isinstance(raw_text, dict) else (raw_text or "")
+                    rec_id = spk_service.save_recording(
+                        wav_bytes=wav_data,
+                        transcription_text=transcription,
+                        identified_speaker=speaker_name,
+                        score=score,
+                        features=features
+                    )
+                    conn.last_recording_id = rec_id
+                    conn.current_speaker = speaker_name
+                    conn.last_user_query = str(transcription or "").strip()
+                except Exception as e:
+                    logger.bind(tag=TAG).warning(f"Erro no SpeakerService: {e}")
 
             # 判断 ASR 结果类型
             if isinstance(raw_text, dict):

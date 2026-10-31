@@ -149,7 +149,10 @@ class ConnectionHandler:
         self.client_voice_window = deque(maxlen=5)
         self.first_activity_time = 0.0  # 记录首次活动的时间（毫秒）
         self.last_activity_time = 0.0  # 统一的活动时间戳（毫秒）
+        self.last_voice_activity_time = 0.0  # Timestamp exclusivo de atividade de voz/fala (ms)
         self.vad_last_voice_time = 0.0  # 记录用户最后一次说话的时间（毫秒）
+        self.vad_speech_start_time = 0.0  # Início da fala contínua atual no VAD (ms)
+        self.vad_peak_rms = 0.0  # Pico de energia RMS da fala atual no VAD
         self.client_voice_stop = False
         self.last_is_voice = False
 
@@ -161,6 +164,8 @@ class ConnectionHandler:
         self.current_speaker = None  # 存储当前说话人
         self.introduced_speakers = set()  # 已"首次引入"的说话人，控制只在首轮带名字
         self.system_introduced_speakers = set()  # 已在 system 注入过身份的说话人，控制 system 身份只首轮出现
+        self.last_user_query = ""  # Armazena o texto limpo da fala do usuario
+        self.last_recording_id = None
 
         # llm相关变量
         self.dialogue = Dialogue()
@@ -232,6 +237,7 @@ class ConnectionHandler:
             # 初始化活动时间戳
             self.first_activity_time = time.time() * 1000
             self.last_activity_time = time.time() * 1000
+            self.last_voice_activity_time = time.time() * 1000
 
             # 启动超时检查任务
             self.timeout_task = asyncio.create_task(self._check_timeout())
@@ -692,12 +698,12 @@ class ConnectionHandler:
 
         # 示例1：direct_answer（回复内容写在 response 参数里，无需递归）
         da_tc_id = "fewshot_da_001"
-        self.dialogue.put(Message(role="user", content="给我讲个故事吧", is_temporary=True))
+        self.dialogue.put(Message(role="user", content="Me conta uma história?", is_temporary=True))
         self.dialogue.put(Message(
             role="assistant",
             tool_calls=[{
                 "id": da_tc_id,
-                "function": {"arguments": '{"response": "好呀，你想听什么类型的呀？童话、冒险还是搞笑的？选一个我给你开讲~"}', "name": "direct_answer"},
+                "function": {"arguments": '{"response": "Claro! Que tipo de história você quer ouvir hoje, aventura ou comédia?"}', "name": "direct_answer"},
                 "type": "function", "index": 0,
             }],
             is_temporary=True,
@@ -710,12 +716,12 @@ class ConnectionHandler:
         # 示例2：真实工具调用（handle_exit_intent）
         if "handle_exit_intent" in tool_names:
             tc_id = "fewshot_exit_001"
-            self.dialogue.put(Message(role="user", content="拜拜", is_temporary=True))
+            self.dialogue.put(Message(role="user", content="Pode desligar e ir dormir, fica quieto agora", is_temporary=True))
             self.dialogue.put(Message(
                 role="assistant",
                 tool_calls=[{
                     "id": tc_id,
-                    "function": {"arguments": '{"say_goodbye": "再见，下次再聊~"}', "name": "handle_exit_intent"},
+                    "function": {"arguments": '{"say_goodbye": "Tá bom, já tô indo dormir e ficar quietinho no meu canto, até mais!"}', "name": "handle_exit_intent"},
                     "type": "function", "index": 0,
                 }],
                 is_temporary=True,
@@ -725,7 +731,66 @@ class ConnectionHandler:
                 content="退出意图已处理", is_temporary=True,
             ))
             self.dialogue.put(Message(
-                role="assistant", content="再见，下次再聊~", is_temporary=True,
+                role="assistant", content="Tá bom, já tô indo dormir e ficar quietinho no meu canto, até mais!", is_temporary=True,
+            ))
+
+        # 示例3：Timer工具调用（self_start_timer）
+        if "self_start_timer" in tool_names:
+            tc_id = "fewshot_timer_001"
+            self.dialogue.put(Message(role="user", content="Coloca um timer de 15 minutos", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id,
+                    "function": {"arguments": '{"duration_minutes": 15, "label": "Timer"}', "name": "self_start_timer"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id,
+                content="Timer started for 900 seconds.", is_temporary=True,
+            ))
+        # 示例4：Salvar memória permanente (save_memory)
+        if "save_memory" in tool_names:
+            tc_id = "fewshot_mem_001"
+            self.dialogue.put(Message(role="user", content="Anote que seu nome é Luquinhas", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id,
+                    "function": {"arguments": '{"topic": "Nome do Robô", "content": "O nome do robô é Luquinhas."}', "name": "save_memory"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id,
+                content="Memória registrada com sucesso no arquivo permanente!", is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Anotado! Agora me chamo Luquinhas!", is_temporary=True,
+            ))
+
+        # 示例5：Previsão do tempo e chuva (get_weather)
+        if "get_weather" in tool_names:
+            tc_id = "fewshot_weather_001"
+            self.dialogue.put(Message(role="user", content="Vai chover hoje?", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id,
+                    "function": {"arguments": '{"location": "Paraíso do Tocantins"}', "name": "get_weather"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id,
+                content="Previsão do tempo para Paraíso do Tocantins: Pancadas de chuva com 86% de chance de chuva, máxima de 33°C e mínima de 24°C.", is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Em Paraíso do Tocantins a probabilidade de chuva hoje é alta, cerca de 86%, com máxima de 33 graus e pancadas previstas.", is_temporary=True,
             ))
 
         self.logger.bind(tag=TAG).debug("已注入工具调用 few-shot 示例")
@@ -1049,6 +1114,17 @@ class ConnectionHandler:
 
     def change_system_prompt(self, prompt):
         self.prompt = prompt
+        try:
+            from core.console.proactive_service import get_proactive_service
+            get_proactive_service().update_from_system_prompt(prompt)
+        except Exception:
+            pass
+        try:
+            if "[DISPOSITIVOS DA CASA INTELIGENTE" not in (self.prompt or ""):
+                from plugins_func.functions.hass_init import append_devices_to_prompt
+                append_devices_to_prompt(self)
+        except Exception:
+            pass
         # 更新系统prompt至上下文
         self.dialogue.update_system_message(self.prompt)
 
@@ -1061,6 +1137,27 @@ class ConnectionHandler:
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            if query:
+                if getattr(self, "is_proactive_turn", False):
+                    self.last_user_query = ""
+                else:
+                    try:
+                        from core.console.proactive_service import get_proactive_service
+                        get_proactive_service().mark_user_interaction()
+                    except Exception:
+                        pass
+                    clean_q = query
+                    if isinstance(query, str) and query.strip().startswith("{") and query.strip().endswith("}"):
+                        try:
+                            q_data = json.loads(query)
+                            if isinstance(q_data, dict) and "content" in q_data:
+                                clean_q = q_data["content"]
+                        except Exception:
+                            pass
+                    elif isinstance(query, dict) and "content" in query:
+                        clean_q = query.get("content", query)
+                    self.last_user_query = str(clean_q).strip()
+
             current_sentence_id = str(uuid.uuid4().hex)
             self.sentence_id = current_sentence_id  # 更新共享属性
             self.dialogue.put(Message(role="user", content=query))
@@ -1088,7 +1185,7 @@ class ConnectionHandler:
             self.dialogue.put(
                 Message(
                     role="user",
-                    content="[系统提示] 已达到最大工具调用次数限制，请你基于目前已经获取的所有信息，直接给出最终答案。不要再尝试调用任何工具。",
+                    content="[Aviso do Sistema] Limite de ferramentas atingido. Por favor, forneça sua resposta final em português do Brasil com base nas informações obtidas. Não tente chamar mais ferramentas.",
                 )
             )
 
@@ -1122,9 +1219,17 @@ class ConnectionHandler:
             # 避免每轮在 system 重复出现名字诱导模型反复称呼
             speaker_for_system = None
             cs = (self.current_speaker or "").strip()
-            if cs and cs != "未知说话人" and cs not in self.system_introduced_speakers:
-                self.system_introduced_speakers.add(cs)
-                speaker_for_system = cs
+            if not cs or cs in ["未知用户", "未知说话人", "None", "null"]:
+                cs = "Desconhecido"
+
+            if cs != "Desconhecido":
+                if cs not in self.system_introduced_speakers:
+                    self.system_introduced_speakers.add(cs)
+                    speaker_for_system = cs
+                else:
+                    speaker_for_system = f"{cs}_conhecido"
+            else:
+                speaker_for_system = "Desconhecido"
 
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
@@ -1220,14 +1325,30 @@ class ConnectionHandler:
                         )
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
+            err_msg = get_system_error_response(self.config)
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
                     sentence_type=SentenceType.MIDDLE,
                     content_type=ContentType.TEXT,
-                    content_detail=get_system_error_response(self.config),
+                    content_detail=err_msg,
                 )
             )
+            self.tts.store_tts_text(current_sentence_id, err_msg)
+            self.dialogue.put(Message(role="assistant", content=err_msg))
+            try:
+                from core.console.chat_service import get_chat_service
+                user_msg = getattr(self, "last_user_query", "") or (query if isinstance(query, str) else "")
+                get_chat_service().add_interaction(
+                    speaker=self.current_speaker,
+                    user_message=user_msg,
+                    robot_response=err_msg,
+                    recording_id=getattr(self, "last_recording_id", None),
+                    session_id=self.session_id
+                )
+            except Exception as ce:
+                self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat (erro stream): {ce}")
+
             if depth == 0:
                 self.tts.tts_text_queue.put(
                     TTSMessageDTO(
@@ -1299,7 +1420,25 @@ class ConnectionHandler:
                             self.dialogue.put(Message(role="assistant", content=da_response))
 
                     if not real_tool_calls:
+                        # Registra no historico estilo WhatsApp quando direct_answer eh chamado
+                        try:
+                            from core.console.chat_service import get_chat_service
+                            is_proactive = getattr(self, "is_proactive_turn", False)
+                            user_msg = "" if is_proactive else (getattr(self, "last_user_query", "") or (query if isinstance(query, str) else ""))
+                            get_chat_service().add_interaction(
+                                speaker=self.current_speaker,
+                                user_message=user_msg,
+                                robot_response=da_response,
+                                recording_id=getattr(self, "last_recording_id", None),
+                                session_id=self.session_id,
+                                proactive_tag=getattr(self, "proactive_tag", None) if is_proactive else None
+                            )
+                        except Exception as e:
+                            self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat (direct_answer): {e}")
+
                         if depth == 0:
+                            self.is_proactive_turn = False
+                            self.proactive_tag = None
                             self.tts.tts_text_queue.put(
                                 TTSMessageDTO(
                                     sentence_id=current_sentence_id,
@@ -1377,7 +1516,30 @@ class ConnectionHandler:
             self.tts.store_tts_text(current_sentence_id, text_buff)
             self.dialogue.put(Message(role="assistant", content=text_buff))
 
+            # Registra no historico estilo WhatsApp
+            try:
+                from core.console.chat_service import get_chat_service
+                is_proactive = getattr(self, "is_proactive_turn", False)
+                user_msg = "" if is_proactive else (getattr(self, "last_user_query", "") or (query if isinstance(query, str) else ""))
+                get_chat_service().add_interaction(
+                    speaker=self.current_speaker,
+                    user_message=user_msg,
+                    robot_response=text_buff,
+                    recording_id=getattr(self, "last_recording_id", None),
+                    session_id=self.session_id,
+                    proactive_tag=getattr(self, "proactive_tag", None) if is_proactive else None
+                )
+            except Exception as e:
+                self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat: {e}")
+            try:
+                from core.companion.companion_service import get_companion_service
+                get_companion_service().notify_robot_speech(text_buff)
+            except Exception:
+                pass
+
         if depth == 0:
+            self.is_proactive_turn = False
+            self.proactive_tag = None
             self.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=current_sentence_id,
@@ -1501,6 +1663,70 @@ class ConnectionHandler:
                     )
 
             self.chat(None, depth=depth + 1)
+
+            # Garante que um turno assistant foi adicionado para fechar o ciclo de ferramentas
+            last_msg = self.dialogue.get_llm_dialogue()[-1] if hasattr(self, "dialogue") and self.dialogue.get_llm_dialogue() else None
+            if not last_msg or last_msg.get("role") != "assistant" or not last_msg.get("content"):
+                fallback_parts = []
+                for result, tc_data in need_llm_tools:
+                    tc_name = tc_data.get("name", "")
+                    if tc_name == "save_memory":
+                        fallback_parts.append("Prontinho! Guardei e salvei isso com sucesso na minha memória permanente.")
+                    elif tc_name == "hass_remove_from_shopping_list":
+                        fallback_parts.append("Item removido da lista de compras com sucesso!")
+                    elif tc_name == "hass_add_to_shopping_list":
+                        fallback_parts.append("Item adicionado à lista de compras com sucesso!")
+                    elif result.response:
+                        fallback_parts.append(result.response)
+                    elif result.result:
+                        fallback_parts.append(str(result.result))
+                
+                fallback_text = " ".join(fallback_parts) if fallback_parts else "Ação realizada com sucesso!"
+                self.dialogue.put(Message(role="assistant", content=fallback_text))
+                self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=fallback_text)
+                self.tts.store_tts_text(self.sentence_id, fallback_text)
+                try:
+                    from core.console.chat_service import get_chat_service
+                    is_proactive = getattr(self, "is_proactive_turn", False)
+                    user_msg = "" if is_proactive else (getattr(self, "last_user_query", "") or "")
+                    get_chat_service().add_interaction(
+                        speaker=self.current_speaker,
+                        user_message=user_msg,
+                        robot_response=fallback_text,
+                        recording_id=getattr(self, "last_recording_id", None),
+                        session_id=self.session_id,
+                        proactive_tag=getattr(self, "proactive_tag", None) if is_proactive else None
+                    )
+                except Exception as ce:
+                    self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat fallback: {ce}")
+        else:
+            # Ferramentas executadas diretamente sem novo turno do LLM (Action.RESPONSE, etc)
+            tool_responses = []
+            for result, _ in tool_results:
+                if result.action in [Action.RESPONSE, Action.NOTFOUND, Action.ERROR]:
+                    t = result.response if result.response else result.result
+                    if t:
+                        tool_responses.append(t)
+            if record_tools:
+                for result, _ in record_tools:
+                    resp = result.response or result.result
+                    if resp and resp not in tool_responses:
+                        tool_responses.append(resp)
+            if tool_responses:
+                try:
+                    from core.console.chat_service import get_chat_service
+                    is_proactive = getattr(self, "is_proactive_turn", False)
+                    user_msg = "" if is_proactive else (getattr(self, "last_user_query", "") or "")
+                    get_chat_service().add_interaction(
+                        speaker=self.current_speaker,
+                        user_message=user_msg,
+                        robot_response=" ".join(tool_responses),
+                        recording_id=getattr(self, "last_recording_id", None),
+                        session_id=self.session_id,
+                        proactive_tag=getattr(self, "proactive_tag", None) if is_proactive else None
+                    )
+                except Exception as e:
+                    self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat (tool response): {e}")
 
     def _report_worker(self):
         """聊天记录上报工作线程"""
@@ -1700,6 +1926,18 @@ class ConnectionHandler:
         self.client_voice_window.clear()
         self.last_is_voice = False
         self.vad_last_voice_time = 0.0
+        self.vad_speech_start_time = 0.0
+        self.vad_peak_rms = 0.0
+        if hasattr(self, "_vad_state") and self._vad_state is not None:
+            try:
+                self._vad_state.fill(0)
+            except Exception:
+                pass
+        if hasattr(self, "_vad_context") and self._vad_context is not None:
+            try:
+                self._vad_context.fill(0)
+            except Exception:
+                pass
 
         # Clear ASR buffers
         self.asr_audio.clear()

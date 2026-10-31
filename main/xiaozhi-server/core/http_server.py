@@ -3,16 +3,21 @@ from aiohttp import web
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
 from core.api.vision_handler import VisionHandler
+from core.console.console_api import ConsoleHandler
+from core.companion.companion_api import CompanionHandler
 
 TAG = __name__
 
 
 class SimpleHttpServer:
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, ws_server=None):
         self.config = config
         self.logger = setup_logging()
+        self.ws_server = ws_server
         self.ota_handler = OTAHandler(config)
         self.vision_handler = VisionHandler(config)
+        self.console_handler = ConsoleHandler(config, ws_server=ws_server)
+        self.companion_handler = CompanionHandler(config, console_handler=self.console_handler)
 
     def _get_websocket_url(self, local_ip: str, port: int) -> str:
         """获取websocket地址
@@ -75,11 +80,21 @@ class SimpleHttpServer:
                     ]
                 )
 
+                # Registrar rotas do Console Web de Configuração
+                self.console_handler.register_routes(app)
+                self.companion_handler.register_routes(app)
+
                 # 运行服务
                 runner = web.AppRunner(app)
                 await runner.setup()
-                site = web.TCPSite(runner, host, port)
+                site = web.TCPSite(runner, host, port, reuse_address=True)
                 await site.start()
+
+                # Inicia o motor em segundo plano de Vida Própria e Proatividade (Fase 1)
+                if hasattr(self.console_handler, "proactive_service") and self.console_handler.proactive_service:
+                    self.console_handler.proactive_service.start_background_loop()
+                if hasattr(self, "companion_handler") and self.companion_handler:
+                    self.companion_handler.start_telemetry_loop()
 
                 # 保持服务运行
                 while True:

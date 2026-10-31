@@ -14,13 +14,13 @@ hass_get_state_function_desc = {
     "type": "function",
     "function": {
         "name": "hass_get_state",
-        "description": "获取homeassistant里设备的状态,包括查询灯光亮度、颜色、色温,媒体播放器的音量,设备的暂停、继续操作",
+        "description": "Obtém o estado atual de um dispositivo no Home Assistant (lâmpadas, interruptores, tomadas, ar-condicionado, media_player, etc.)",
         "parameters": {
             "type": "object",
             "properties": {
                 "entity_id": {
                     "type": "string",
-                    "description": "需要操作的设备id,homeassistant里的entity_id",
+                    "description": "O entity_id exato do dispositivo no Home Assistant (ex: switch.ventilador_socket_1, light.pendente3)",
                 }
             },
             "required": ["entity_id"],
@@ -32,7 +32,7 @@ hass_set_state_function_desc = {
     "type": "function",
     "function": {
         "name": "hass_set_state",
-        "description": "设置homeassistant里设备的状态,包括开、关,调整灯光亮度、颜色、色温,调整播放器的音量,设备的暂停、继续、静音操作",
+        "description": "Controla ou altera o estado de um dispositivo no Home Assistant (ligar, desligar, ajustar brilho, volume, etc.)",
         "parameters": {
             "type": "object",
             "properties": {
@@ -41,27 +41,27 @@ hass_set_state_function_desc = {
                     "properties": {
                         "type": {
                             "type": "string",
-                            "description": "需要操作的动作,打开设备:turn_on,关闭设备:turn_off,增加亮度:brightness_up,降低亮度:brightness_down,设置亮度:brightness_value,增加音量:volume_up,降低音量:volume_down,设置音量:volume_set,设置色温:set_kelvin,设置颜色:set_color,设备暂停:pause,设备继续:continue,静音/取消静音:volume_mute",
+                            "description": "Ação a executar: ligar dispositivo: turn_on, desligar dispositivo: turn_off, aumentar brilho: brightness_up, diminuir brilho: brightness_down, definir brilho: brightness_value, aumentar volume: volume_up, diminuir volume: volume_down, definir volume: volume_set, pausar: pause, continuar: continue, mutar: volume_mute",
                         },
                         "input": {
                             "type": "integer",
-                            "description": "只有在设置音量,设置亮度时候才需要,有效值为1-100,对应音量和亮度的1%-100%",
+                            "description": "Valor numérico para brilho ou volume (1 a 100)",
                         },
                         "is_muted": {
                             "type": "string",
-                            "description": "只有在设置静音操作时才需要,设置静音的时候该值为true,取消静音时该值为false",
+                            "description": "Para ação de mudo: 'true' para mutar ou 'false' para desmutar",
                         },
                         "rgb_color": {
                             "type": "array",
                             "items": {"type": "integer"},
-                            "description": "只有在设置颜色时需要,这里填目标颜色的rgb值",
+                            "description": "Lista com 3 inteiros [R, G, B] para cor da luz",
                         },
                     },
                     "required": ["type"],
                 },
                 "entity_id": {
                     "type": "string",
-                    "description": "需要操作的设备id,homeassistant里的entity_id",
+                    "description": "O entity_id exato do dispositivo no Home Assistant (ex: switch.ventilador_socket_1, light.pendente3)",
                 },
             },
             "required": ["state", "entity_id"],
@@ -76,10 +76,10 @@ async def hass_get_state(conn: "ConnectionHandler", entity_id=""):
         ha_response = await handle_hass_get_state(conn, entity_id)
         return ActionResponse(Action.REQLLM, ha_response, None)
     except httpx.TimeoutException:
-        logger.bind(tag=TAG).error("获取Home Assistant状态超时")
-        return ActionResponse(Action.ERROR, "请求超时", None)
+        logger.bind(tag=TAG).error("Tempo esgotado ao consultar Home Assistant")
+        return ActionResponse(Action.ERROR, "Tempo de resposta esgotado", None)
     except Exception as e:
-        error_msg = f"执行Home Assistant操作失败"
+        error_msg = f"Falha ao consultar Home Assistant: {e}"
         logger.bind(tag=TAG).error(error_msg)
         return ActionResponse(Action.ERROR, error_msg, None)
 
@@ -92,177 +92,202 @@ async def hass_set_state(conn: "ConnectionHandler", entity_id="", state=None):
         ha_response = await handle_hass_set_state(conn, entity_id, state)
         return ActionResponse(Action.REQLLM, ha_response, None)
     except httpx.TimeoutException:
-        logger.bind(tag=TAG).error("设置Home Assistant状态超时")
-        return ActionResponse(Action.ERROR, "请求超时", None)
+        logger.bind(tag=TAG).error("Tempo esgotado ao enviar comando ao Home Assistant")
+        return ActionResponse(Action.ERROR, "Tempo de resposta esgotado", None)
     except Exception as e:
-        error_msg = f"执行Home Assistant操作失败"
+        error_msg = f"Falha ao executar ação no Home Assistant: {e}"
         logger.bind(tag=TAG).error(error_msg)
         return ActionResponse(Action.ERROR, error_msg, None)
 
 
+AREA_ALL_SWITCHES = [
+    "switch.luz_area_sonoff_1000e9c246_1",
+    "switch.luz_area_sonoff_1000e9c246_2",
+    "switch.luz_area_sonoff_1000e9c246_3",
+]
+
+
 async def handle_hass_get_state(conn: "ConnectionHandler", entity_id):
+    clean_ent = (entity_id or "").strip().lower()
+    if any(k in clean_ent for k in ["home", "google", "mini", "caixa", "som"]):
+        entity_id = "media_player.home"
+    elif any(k in clean_ent for k in ["tv", "televisao"]):
+        entity_id = "media_player.tv"
+    elif any(k in clean_ent for k in ["area", "área", "garagem", "luzária", "luzaria", "arya", "aria"]):
+        if "frente" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_1"
+        elif "meio" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_2"
+        elif "fundo" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_3"
+        elif "pendente" in clean_ent:
+            entity_id = "light.pendentes_area"
+        else:
+            ha_config = initialize_hass_handler(conn)
+            api_key = ha_config.get("api_key")
+            base_url = ha_config.get("base_url")
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+                res = []
+                labels = ["Frente", "Meio", "Fundo"]
+                for i, sw in enumerate(AREA_ALL_SWITCHES):
+                    try:
+                        r = await client.get(f"{base_url}/api/states/{sw}", headers=headers)
+                        st = r.json().get("state", "desconhecido") if r.status_code == 200 else "erro"
+                        res.append(f"{labels[i]}: {st}")
+                    except Exception:
+                        res.append(f"{labels[i]}: erro")
+            return f"As luzes da área/garagem estão: {', '.join(res)}."
+
     ha_config = initialize_hass_handler(conn)
     api_key = ha_config.get("api_key")
     base_url = ha_config.get("base_url")
     url = f"{base_url}/api/states/{entity_id}"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
         response = await client.get(url, headers=headers)
 
     if response.status_code == 200:
-        responsetext = "设备状态:" + response.json()["state"] + " "
-        logger.bind(tag=TAG).info(f"api返回内容: {response.json()}")
+        data = response.json()
+        st = data.get("state", "desconhecido")
+        attrs = data.get("attributes", {})
+        responsetext = f"O dispositivo {entity_id} está atualmente: {st}. "
 
-        if "media_title" in response.json()["attributes"]:
-            responsetext = (
-                responsetext
-                + "正在播放的是:"
-                + str(response.json()["attributes"]["media_title"])
-                + " "
-            )
-        if "volume_level" in response.json()["attributes"]:
-            responsetext = (
-                responsetext
-                + "音量是:"
-                + str(response.json()["attributes"]["volume_level"])
-                + " "
-            )
-        if "color_temp_kelvin" in response.json()["attributes"]:
-            responsetext = (
-                responsetext
-                + "色温是:"
-                + str(response.json()["attributes"]["color_temp_kelvin"])
-                + " "
-            )
-        if "rgb_color" in response.json()["attributes"]:
-            responsetext = (
-                responsetext
-                + "rgb颜色是:"
-                + str(response.json()["attributes"]["rgb_color"])
-                + " "
-            )
-        if "brightness" in response.json()["attributes"]:
-            responsetext = (
-                responsetext
-                + "亮度是:"
-                + str(response.json()["attributes"]["brightness"])
-                + " "
-            )
-        logger.bind(tag=TAG).info(f"查询返回内容: {responsetext}")
+        if "media_title" in attrs:
+            responsetext += f"Tocando no momento: {attrs['media_title']}. "
+        if "volume_level" in attrs:
+            responsetext += f"Volume: {int(attrs['volume_level'] * 100)}%. "
+        if "brightness" in attrs:
+            responsetext += f"Brilho: {attrs['brightness']}. "
+        
+        logger.bind(tag=TAG).info(f"Retorno estado HA: {responsetext}")
         return responsetext
     else:
-        return f"切换失败，错误码: {response.status_code}"
+        return f"Não foi possível obter o estado de {entity_id}, código de erro: {response.status_code}"
 
 
 async def handle_hass_set_state(conn: "ConnectionHandler", entity_id, state):
+    clean_ent = (entity_id or "").strip().lower()
+    target_entities = None
+
+    if any(k in clean_ent for k in ["home", "google", "mini", "caixa", "som"]):
+        entity_id = "media_player.home"
+    elif any(k in clean_ent for k in ["tv", "televisao"]):
+        entity_id = "media_player.tv"
+    elif any(k in clean_ent for k in ["area", "área", "garagem", "luzária", "luzaria", "arya", "aria"]):
+        if "frente" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_1"
+        elif "meio" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_2"
+        elif "fundo" in clean_ent:
+            entity_id = "switch.luz_area_sonoff_1000e9c246_3"
+        elif "pendente" in clean_ent:
+            entity_id = "light.pendentes_area"
+        else:
+            target_entities = AREA_ALL_SWITCHES
+            entity_id = "switch.luz_area"
+
     ha_config = initialize_hass_handler(conn)
     api_key = ha_config.get("api_key")
     base_url = ha_config.get("base_url")
-    """
-    state = { "type":"brightness_up","input":"80","is_muted":"true"}
-    """
-    domains = entity_id.split(".")
-    if len(domains) > 1:
-        domain = domains[0]
-    else:
-        return "执行失败，错误的设备id"
-    action = ""
-    arg = ""
-    value = ""
-    if state["type"] == "turn_on":
-        description = "设备已打开"
-        if domain == "cover":
-            action = "open_cover"
-        elif domain == "vacuum":
-            action = "start"
-        else:
-            action = "turn_on"
-    elif state["type"] == "turn_off":
-        description = "设备已关闭"
-        if domain == "cover":
-            action = "close_cover"
-        elif domain == "vacuum":
-            action = "stop"
-        else:
-            action = "turn_off"
-    elif state["type"] == "brightness_up":
-        description = "灯光已调亮"
-        action = "turn_on"
-        arg = "brightness_step_pct"
-        value = 10
-    elif state["type"] == "brightness_down":
-        description = "灯光已调暗"
-        action = "turn_on"
-        arg = "brightness_step_pct"
-        value = -10
-    elif state["type"] == "brightness_value":
-        description = f"亮度已调整到{state['input']}"
-        action = "turn_on"
-        arg = "brightness_pct"
-        value = state["input"]
-    elif state["type"] == "set_color":
-        description = f"颜色已调整到{state['rgb_color']}"
-        action = "turn_on"
-        arg = "rgb_color"
-        value = state["rgb_color"]
-    elif state["type"] == "set_kelvin":
-        description = f"色温已调整到{state['input']}K"
-        action = "turn_on"
-        arg = "kelvin"
-        value = state["input"]
-    elif state["type"] == "volume_up":
-        description = "音量已调大"
-        action = state["type"]
-    elif state["type"] == "volume_down":
-        description = "音量已调小"
-        action = state["type"]
-    elif state["type"] == "volume_set":
-        description = f"音量已调整到{state['input']}"
-        action = state["type"]
-        arg = "volume_level"
-        value = state["input"]
-        if state["input"] >= 1:
-            value = state["input"] / 100
-    elif state["type"] == "volume_mute":
-        description = f"设备已静音"
-        action = state["type"]
-        arg = "is_volume_muted"
-        value = state["is_muted"]
-    elif state["type"] == "pause":
-        description = f"设备已暂停"
-        action = state["type"]
-        if domain == "media_player":
-            action = "media_pause"
-        if domain == "cover":
-            action = "stop_cover"
-        if domain == "vacuum":
-            action = "pause"
-    elif state["type"] == "continue":
-        description = f"设备已继续"
-        if domain == "media_player":
-            action = "media_play"
-        if domain == "vacuum":
-            action = "start"
-    else:
-        return f"{domain} {state['type']}功能尚未支持"
 
-    if arg == "":
-        data = {
-            "entity_id": entity_id,
-        }
+    st_type = state.get("type", "turn_on")
+
+    if target_entities:
+        domain = "switch"
+        action = "turn_on" if st_type == "turn_on" else "turn_off"
+        verbo = "ligadas" if st_type == "turn_on" else "desligadas"
+        description = f"Luzes da área (frente, meio e fundo) {verbo} com sucesso."
+        data = {"entity_id": target_entities}
     else:
-        data = {"entity_id": entity_id, arg: value}
+        domains = entity_id.split(".")
+        if len(domains) > 1:
+            domain = domains[0]
+        else:
+            return "Erro: entity_id inválido"
+
+        action = ""
+        arg = ""
+        value = ""
+
+        if st_type == "turn_on":
+            description = f"Dispositivo {entity_id} ligado com sucesso."
+            if domain == "cover":
+                action = "open_cover"
+            elif domain == "vacuum":
+                action = "start"
+            else:
+                action = "turn_on"
+        elif st_type == "turn_off":
+            description = f"Dispositivo {entity_id} desligado com sucesso."
+            if domain == "cover":
+                action = "close_cover"
+            elif domain == "vacuum":
+                action = "stop"
+            else:
+                action = "turn_off"
+        elif st_type == "brightness_up":
+            description = f"Brilho de {entity_id} aumentado."
+            action = "turn_on"
+            arg = "brightness_step_pct"
+            value = 10
+        elif st_type == "brightness_down":
+            description = f"Brilho de {entity_id} diminuído."
+            action = "turn_on"
+            arg = "brightness_step_pct"
+            value = -10
+        elif st_type == "brightness_value":
+            description = f"Brilho de {entity_id} ajustado para {state.get('input')}%."
+            action = "turn_on"
+            arg = "brightness_pct"
+            value = state.get("input", 50)
+        elif st_type == "set_color":
+            description = f"Cor de {entity_id} ajustada para {state.get('rgb_color')}."
+            action = "turn_on"
+            arg = "rgb_color"
+            value = state.get("rgb_color")
+        elif st_type == "volume_up":
+            description = f"Volume de {entity_id} aumentado."
+            action = "volume_up"
+        elif st_type == "volume_down":
+            description = f"Volume de {entity_id} diminuído."
+            action = "volume_down"
+        elif st_type == "volume_set":
+            inp = state.get("input", 50)
+            description = f"Volume de {entity_id} ajustado para {inp}%."
+            action = "volume_set"
+            arg = "volume_level"
+            value = inp / 100.0 if inp >= 1 else inp
+        elif st_type == "volume_mute":
+            description = f"Mudo alterado em {entity_id}."
+            action = "volume_mute"
+            arg = "is_volume_muted"
+            value = state.get("is_muted", "true") == "true"
+        elif st_type == "pause":
+            description = f"Reprodução pausada em {entity_id}."
+            action = "media_pause" if domain == "media_player" else "pause"
+        elif st_type == "continue":
+            description = f"Reprodução retomada em {entity_id}."
+            action = "media_play" if domain == "media_player" else "start"
+        else:
+            return f"Ação {st_type} não suportada para {entity_id}"
+
+        if arg == "":
+            data = {"entity_id": entity_id}
+        else:
+            data = {"entity_id": entity_id, arg: value}
+
     url = f"{base_url}/api/services/{domain}/{action}"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
         response = await client.post(url, headers=headers, json=data)
 
     logger.bind(tag=TAG).info(
-        f"设置状态:{description},url:{url},return_code:{response.status_code}"
+        f"Comando HA enviado: {description}, url: {url}, status: {response.status_code}"
     )
     if response.status_code == 200:
         return description
     else:
-        return f"设置失败，错误码: {response.status_code}"
+        return f"Falha ao executar ação no dispositivo {entity_id}, código de retorno HTTP: {response.status_code}"

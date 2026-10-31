@@ -169,10 +169,11 @@ class UnifiedToolHandler:
             self.logger.debug(f"调用函数: {function_name}, 参数: {arguments}")
 
             # 发送工具调用显示消息到设备
-            try:
-                await send_display_message(self.conn, f"% {function_name}")
-            except Exception as e:
-                self.logger.warning(f"发送工具调用显示消息失败: {e}")
+            if getattr(self.conn, "websocket", None) is not None:
+                try:
+                    await send_display_message(self.conn, f"% {function_name}")
+                except Exception as e:
+                    self.logger.warning(f"发送工具调用显示消息失败: {e}")
 
             # 执行工具调用
             result = await self.tool_manager.execute_tool(function_name, arguments)

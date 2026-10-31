@@ -93,10 +93,6 @@ class TTSProviderBase(ABC):
             "：",
         )
         self.first_sentence_punctuations = (
-            "，",
-            "~",
-            "、",
-            ",",
             "。",
             "？",
             "?",
@@ -150,11 +146,15 @@ class TTSProviderBase(ABC):
                         break
                     else:
                         max_repeat_time -= 1
+                        import time as _t
+                        _t.sleep(0.5)
                 except Exception as e:
                     logger.bind(tag=TAG).warning(
                         f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
                     )
                     max_repeat_time -= 1
+                    import time as _t
+                    _t.sleep(0.6)
             if max_repeat_time > 0:
                 logger.bind(tag=TAG).info(
                     f"语音生成成功: {original_text}，重试{5 - max_repeat_time}次"
@@ -291,15 +291,14 @@ class TTSProviderBase(ABC):
             else:
                 sentence_id = str(uuid.uuid4().hex)
                 conn.sentence_id = sentence_id
-        # 对于单句的文本，进行分段处理
-        segments = re.split(r"([。！？!?；;\n])", content_detail)
-        for seg in segments:
+        # Envia o texto completo para a fila de TTS sem fragmentar interjeições curtas
+        if content_detail:
             self.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=sentence_id,
                     sentence_type=SentenceType.MIDDLE,
                     content_type=content_type,
-                    content_detail=seg,
+                    content_detail=content_detail,
                     content_file=content_file,
                 )
             )
@@ -458,11 +457,12 @@ class TTSProviderBase(ABC):
                     enqueue_audio.append(audio_datas)
 
                 # 发送音频
-                future = asyncio.run_coroutine_threadsafe(
-                    sendAudioMessage(self.conn, sentence_type, audio_datas, text, sentence_id),
-                    self.conn.loop,
-                )
-                future.result()
+                if getattr(self.conn, "websocket", None) is not None:
+                    future = asyncio.run_coroutine_threadsafe(
+                        sendAudioMessage(self.conn, sentence_type, audio_datas, text, sentence_id),
+                        self.conn.loop,
+                    )
+                    future.result()
 
                 # 记录输出和报告
                 if self.conn.max_output_size > 0 and text:
@@ -498,19 +498,19 @@ class TTSProviderBase(ABC):
 
         for punct in punctuations_to_use:
             pos = current_text.rfind(punct)
-            if (pos != -1 and last_punct_pos == -1) or (
-                pos != -1 and pos < last_punct_pos
-            ):
+            if pos != -1 and pos > last_punct_pos:
                 last_punct_pos = pos
 
         if last_punct_pos != -1:
             segment_text_raw = current_text[: last_punct_pos + 1]
+            # Evita fatiar interjeições muito curtas (ex: "Tchau!", "Olha!") em chamadas separadas ao EdgeTTS (evita erro 429)
+            if len(segment_text_raw.strip()) < 30 and not self.tts_stop_request:
+                return None
             segment_text = textUtils.get_string_no_punctuation_or_emoji(
                 segment_text_raw
             )
             self.processed_chars += len(segment_text_raw)  # 更新已处理字符位置
 
-            # 如果是第一句话，在找到第一个逗号后，将标志设置为False
             if self.is_first_sentence:
                 self.is_first_sentence = False
 

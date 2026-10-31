@@ -26,9 +26,16 @@ class DeviceMCPExecutor(ToolExecutor):
             )
 
         if not await conn.mcp_client.is_ready():
+            import asyncio
+            for _ in range(30):
+                await asyncio.sleep(0.1)
+                if await conn.mcp_client.is_ready():
+                    break
+
+        if not await conn.mcp_client.is_ready():
             return ActionResponse(
                 action=Action.ERROR,
-                response="设备端MCP客户端未准备就绪",
+                response="Dispositivo ainda está inicializando a conexão MCP",
             )
 
         try:

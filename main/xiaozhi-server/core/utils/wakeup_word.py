@@ -138,3 +138,56 @@ class WakeupWordsConfig:
         except Exception as e:
             print(f"生成音频文件路径失败: {e}")
             raise
+
+
+def process_wake_word(text: str, wakeup_list: list = None):
+    """
+    Analisa se o texto é apenas a palavra de ativação (wake word)
+    ou se contém um comando após a palavra de ativação.
+
+    Retorna:
+        (status, clean_text)
+        status:
+            'WAKE_ONLY' -> Apenas a wake word (ex: "Hi, Jason", "Jason", "Oi Jason")
+            'COMMAND'   -> Wake word seguida de comando (ex: "Hi Jason, que horas são?" -> "que horas são?")
+            'NONE'      -> Não contém wake word no início
+    """
+    if not text:
+        return 'NONE', ""
+
+    raw = str(text).strip()
+    if not raw:
+        return 'NONE', ""
+
+    # 1. Regex flexível para capturar variações comuns em português/inglês
+    pattern = r'^(?:hi|hey|oi|ol[aá]|ei)?\s*[,.]?\s*(?:jason|jeson|jarvis|esp|luquinhas|xiao\s*zhi)\s*[,.!?:\-]*\s*'
+    m = re.match(pattern, raw, flags=re.IGNORECASE)
+    if m:
+        remaining = raw[m.end():].strip(' ,.!?:\t\n')
+        if not remaining:
+            return 'WAKE_ONLY', ''
+        return 'COMMAND', remaining
+
+    # 2. Verificar contra a lista de wakeup_words configurada
+    if wakeup_list:
+        from core.utils.util import remove_punctuation_and_length
+        _, filtered_raw = remove_punctuation_and_length(raw)
+
+        # Checa correspondência exata sem pontuação
+        for w in wakeup_list:
+            _, filtered_w = remove_punctuation_and_length(str(w))
+            if filtered_raw.lower() == filtered_w.lower():
+                return 'WAKE_ONLY', ''
+
+        # Checa se começa com alguma das palavras da lista
+        for w in sorted(wakeup_list, key=lambda x: len(str(x)), reverse=True):
+            w_str = str(w).strip()
+            if not w_str:
+                continue
+            if raw.lower().startswith(w_str.lower()):
+                remaining = raw[len(w_str):].strip(' ,.!?:\t\n')
+                if not remaining:
+                    return 'WAKE_ONLY', ''
+                return 'COMMAND', remaining
+
+    return 'NONE', raw

@@ -1,5 +1,7 @@
 from config.logger import setup_logging
 from core.utils.util import check_model_key
+import os
+import requests
 
 TAG = __name__
 logger = setup_logging()
@@ -11,7 +13,6 @@ def append_devices_to_prompt(conn):
             "functions", []
         )
 
-        # 安全地获取插件配置
         plugins_config = conn.config.get("plugins", {})
         config_source = (
             "home_assistant"
@@ -20,35 +21,102 @@ def append_devices_to_prompt(conn):
         )
 
         if "hass_get_state" in funcs or "hass_set_state" in funcs:
-            prompt = "\n下面是我家智能设备列表（位置，设备名，entity_id），可以通过homeassistant控制\n"
-            deviceStr = plugins_config.get(config_source, {}).get("devices", "")
-            conn.prompt += prompt + deviceStr + "\n"
-            # 更新提示词
+            device_lines = []
+            ha_cfg = plugins_config.get(config_source, {})
+            base_url = str(ha_cfg.get("base_url") or "http://homeassistant.local").rstrip("/")
+            if "192.168.5.132" in base_url:
+                base_url = "http://homeassistant.local"
+            api_key = ha_cfg.get("api_key")
+            
+            # Tenta buscar dispositivos reais diretamente da API do Home Assistant
+            if base_url and api_key:
+                try:
+                    r = requests.get(
+                        f"{base_url}/api/states",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        timeout=3
+                    )
+                    if r.status_code == 200:
+                        for e in r.json():
+                            eid = e.get("entity_id", "")
+                            fname = e.get("attributes", {}).get("friendly_name", eid)
+                            if eid == "media_player.home":
+                                fname = "Google Home da sala (Google Home Mini / Caixa de Som)"
+                            elif eid == "media_player.tv":
+                                fname = "TV da sala (Smart TV / Chromecast)"
+                            if any(eid.startswith(p) for p in ["switch.", "light.", "fan.", "climate.", "media_player.", "cover."]):
+                                device_lines.append(f"- {fname}: {eid} (estado atual: {e.get('state', 'desconhecido')})")
+                except Exception as ex:
+                    logger.bind(tag=TAG).warning(f"Erro ao buscar dispositivos no HA: {ex}")
+
+            # Se não conseguiu obter via API ou lista vazia, usa o arquivo de configuração
+            if not device_lines:
+                devices = ha_cfg.get("devices", [])
+                if isinstance(devices, list):
+                    device_lines = [f"- {d}" for d in devices]
+                elif isinstance(devices, str):
+                    device_lines = [devices]
+
+            # Garante que o alias geral para a Luz da Área / Garagem esteja sempre presente
+            device_lines.insert(0, "- Luz da Área / Garagem Geral (aciona Frente, Meio e Fundo juntos): switch.luz_area")
+
+            prompt = "\n[DISPOSITIVOS DA CASA INTELIGENTE (Home Assistant)]:\n"
+            prompt += "Use as funções 'hass_set_state' ou 'hass_get_state' para ligar/desligar/consultar usando o entity_id correspondente:\n"
+            prompt += "\n".join(device_lines) + "\n"
+            prompt += "\n[REGRAS CRÍTICAS DE CONTROLE DA CASA]:\n"
+            prompt += "- Ao receber ordem de ligar ou desligar qualquer luz ou aparelho, você DEVE EXECUTAR IMEDIATAMENTE a ferramenta 'hass_set_state'!\n"
+            prompt += "- NUNCA responda fingindo que ligou ou desligou algo sem antes ter invocado a ferramenta 'hass_set_state'!\n"
+            prompt += "- Se o Ricardo disser 'luz da área', 'luz da garagem', 'luz área', 'luzária' ou 'Arya': NUNCA ache que ele está te chamando pelo nome errado! Seu nome é Luquinhas, e 'luz da área' é o dispositivo da casa. Use entity_id='switch.luz_area' e acione 'hass_set_state' de imediato!\n"
+            prompt += "\n[REPRODUÇÃO DE MÚSICAS E ÁUDIOS (Google Home & TV)]:\n"
+            prompt += "Para tocar músicas, playlists, artistas ou áudios nos reprodutores de som, chame SEMPRE a função 'hass_play_music':\n"
+            prompt += "- No Google Home da sala (Google Home Mini / caixa de som da sala): chame 'hass_play_music' com entity_id='media_player.home'!\n"
+            prompt += "- Na TV da sala (Chromecast / Smart TV): chame 'hass_play_music' com entity_id='media_player.tv'!\n"
+            prompt += "- Se o Ricardo pedir apenas para tocar música sem especificar o aparelho, você pode tocar no Google Home da sala ('media_player.home').\n"
+            prompt += "- Para pausar ou parar: use 'hass_set_state' com state={'type': 'pause'} ou state={'type': 'turn_off'} no entity_id correspondente.\n"
+            prompt += "\n[LISTA DE COMPRAS NO HOME ASSISTANT]:\n"
+            prompt += "Você tem acesso integrado em tempo real à lista de compras do Ricardo (todo.shopping_list).\n"
+            prompt += "- Quando o Ricardo perguntar o que tem na lista de compras, o que precisa comprar ou se falta algo: chame SEMPRE 'hass_get_shopping_list'.\n"
+            prompt += "- Quando o Ricardo pedir para anotar, adicionar ou comprar algo: chame 'hass_add_to_shopping_list' com o nome do item.\n"
+            prompt += "- Quando o Ricardo disser que já comprou, ou para riscar/remover algo: chame 'hass_remove_from_shopping_list' com o nome do item.\n"
+            conn.prompt += prompt
             conn.dialogue.update_system_message(conn.prompt)
 
 
 def initialize_hass_handler(conn):
     ha_config = {}
-    if not conn.load_function_plugin:
-        return ha_config
+    plugins_config = {}
+    if conn and getattr(conn, "config", None):
+        plugins_config = conn.config.get("plugins", {})
+    else:
+        try:
+            import yaml
+            cfg_path = "data/.config.yaml" if os.path.exists("data/.config.yaml") else "config.yaml"
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f)
+            plugins_config = cfg.get("plugins", {})
+        except Exception:
+            plugins_config = {}
 
-    # 安全地获取插件配置
-    plugins_config = conn.config.get("plugins", {})
-    # 确定配置来源
     config_source = (
         "home_assistant" if plugins_config.get("home_assistant") else "hass_state"
     )
-    if not plugins_config.get(config_source):
-        return ha_config
+    plugin_config = plugins_config.get(config_source, {})
+    base_url = str(plugin_config.get("base_url") or "http://homeassistant.local").rstrip("/")
+    if "192.168.5.132" in base_url:
+        base_url = "http://homeassistant.local"
+    ha_config["base_url"] = base_url
+    ha_config["api_key"] = plugin_config.get("api_key", "")
 
-    # 统一获取配置
-    plugin_config = plugins_config[config_source]
-    ha_config["base_url"] = plugin_config.get("base_url")
-    ha_config["api_key"] = plugin_config.get("api_key")
-
-    # 统一检查API密钥
     model_key_msg = check_model_key("home_assistant", ha_config.get("api_key"))
     if model_key_msg:
         logger.bind(tag=TAG).error(model_key_msg)
+
+    if not ha_config.get("api_key") or "你的" in str(ha_config.get("api_key")):
+        if conn and getattr(conn, "config", None):
+            llm_ha = conn.config.get("LLM", {}).get("HomeAssistant", {})
+            if llm_ha.get("api_key"):
+                ha_config["api_key"] = llm_ha.get("api_key")
+            if llm_ha.get("base_url"):
+                ha_config["base_url"] = str(llm_ha.get("base_url")).rstrip("/")
 
     return ha_config

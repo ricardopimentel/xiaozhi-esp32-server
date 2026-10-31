@@ -14,6 +14,7 @@ from core.handle.sendAudioHandle import send_stt_message, send_tts_message
 from core.handle.textMessageHandler import TextMessageHandler
 from core.handle.textMessageType import TextMessageType
 from core.utils.util import remove_punctuation_and_length
+from core.utils.wakeup_word import process_wake_word
 from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 
 
@@ -32,31 +33,65 @@ class ListenTextMessageHandler(TextMessageHandler):
             conn.logger.bind(tag=TAG).debug(
                 f"客户端拾音模式：{conn.client_listen_mode}"
             )
+        if "system_prompt" in msg_json and msg_json["system_prompt"]:
+            conn.change_system_prompt(msg_json["system_prompt"])
         if msg_json["state"] == "start":
-            # 设备从播放模式切回录音模式,清除所有音频状态和缓冲区
+            # Dispositivo entrou no modo ouvir (botão BOOT, wake word ou pós-fala):
+            # limpa estados anteriores e garante que a escuta esteja 100% ativa
+            conn.server_standby = False
+            conn.standby_after_tts_ts = 0
+            conn.client_abort = False
+            conn.close_after_chat = False
+            conn.just_woken_up = False
+            conn.last_activity_time = time.time() * 1000
+            conn.last_voice_activity_time = time.time() * 1000
             conn.reset_audio_states()
+            conn.logger.bind(tag=TAG).info(
+                "Modo ouvir ativado no dispositivo (state=start). Pronto para captar e processar fala."
+            )
         elif msg_json["state"] == "stop":
-            # 收到stop但asr未初始化，跳过处理
+            # No modo 'auto' ou 'realtime', receber 'stop' significa que o usuário apertou o botão BOOT
+            # para fechar o modo ouvir e voltar para Standby (não deve enviar silêncio residual ao ASR!)
+            if conn.client_listen_mode != "manual":
+                conn.logger.bind(tag=TAG).info(
+                    "Usuário encerrou o modo ouvir pelo botão (Standby). Limpando filas e parando escuta."
+                )
+                conn.server_standby = True
+                conn.standby_after_tts_ts = 0
+                conn.close_after_chat = False
+                if getattr(conn, "client_is_speaking", False):
+                    conn.client_abort = True
+                conn.clear_queues()
+                conn.clearSpeakStatus()
+                conn.reset_audio_states()
+                conn.client_abort = False
+                return
+
+            # Modo manual (push-to-talk): processa o áudio gravado se houver voz real
             if conn.asr is None:
                 return
 
             conn.client_voice_stop = True
             if conn.asr.interface_type == InterfaceType.STREAM:
-                # 流式模式下，发送结束请求
                 asyncio.create_task(conn.asr._send_stop_request())
             else:
-                # 非流式模式：直接触发ASR识别
-                if len(conn.asr_audio) > 0:
+                if len(conn.asr_audio) > 0 and getattr(conn, "client_have_voice", False):
                     asr_audio_task = conn.asr_audio.copy()
                     conn.reset_audio_states()
-
-                    if len(asr_audio_task) > 0:
-                        await conn.asr.handle_voice_stop(conn, asr_audio_task)
+                    pcm_bytes = b"".join(asr_audio_task)
+                    if len(pcm_bytes) > 1920 * 10:
+                        await conn.asr.handle_voice_stop(conn, [pcm_bytes])
+                else:
+                    conn.server_standby = True
+                    conn.reset_audio_states()
         elif msg_json["state"] == "detect":
+            conn.server_standby = False
+            conn.client_abort = False
             conn.client_have_voice = False
             conn.reset_audio_states()
             if "text" in msg_json:
                 conn.last_activity_time = time.time() * 1000
+                conn.last_voice_activity_time = time.time() * 1000
                 original_text = msg_json["text"]  # 保留原始文本
                 filtered_len, filtered_text = remove_punctuation_and_length(
                     original_text
@@ -68,49 +103,84 @@ class ListenTextMessageHandler(TextMessageHandler):
                     call_text = original_text[len("[device_call]"):].strip()
                     conn.logger.bind(tag=TAG).info(f"收到设备呼叫指令: {call_text}")
 
-                    # 标记为来电接听模式
-                    conn.incoming_call = True
+                    # Se for notificação de alarme tocando, não aciona o LLM para não desligar o alarme automaticamente
+                    if any(w in call_text.lower() for w in ["despertador", "alarme"]):
+                        conn.logger.bind(tag=TAG).info("Notificação de alarme tocando; mantendo o alarme tocando no robô até o usuário interagir.")
+                        return
 
-                    # 准备开始新会话
-                    conn.sentence_id = uuid.uuid4().hex
+                    try:
+                        from core.console.proactive_service import get_proactive_service
+                        proactive_svc = get_proactive_service()
+                        cfg = proactive_svc.get_config()
 
-                    await send_stt_message(conn, call_text)
+                        event_type = "device_call"
+                        tag_map = {
+                            "[PROACTIVE:SHOCK]": "shock",
+                            "[PROACTIVE:HEAT]": "heat_ha",
+                            "[PROACTIVE:COLD]": "cold_ha",
+                            "[PROACTIVE:LIGHTS_OFF]": "lights_off",
+                            "[PROACTIVE:LIGHTS_ON]": "lights_on",
+                            "[PROACTIVE:NEEDS]": "pet_needs",
+                            "[PROACTIVE:CHAT]": "spontaneous_chat",
+                        }
+                        for prefix, mapped_type in tag_map.items():
+                            if call_text.startswith(prefix):
+                                event_type = mapped_type
+                                call_text = call_text[len(prefix):].strip()
+                                break
 
-                    # 等待tts初始化，最多等待3秒
-                    start_time = time.time()
-                    while time.time() - start_time < 3:
-                        if conn.tts:
-                            break
-                        await asyncio.sleep(0.1)
+                        # Verifica se a categoria específica está habilitada
+                        allowed = proactive_svc.can_trigger(event_type, cfg)
+                        if event_type in ["heat_ha", "cold_ha"] and not cfg.get("ha_bridge_enabled", True):
+                            allowed = False
+                        elif event_type in ["shock", "lights_off", "lights_on", "pet_needs"] and not cfg.get("sensor_triggers_enabled", True):
+                            allowed = False
+                        elif event_type == "spontaneous_chat" and not cfg.get("spontaneous_chat_enabled", True):
+                            allowed = False
 
-                    if conn.tts:
-                        conn.tts.store_tts_text(conn.sentence_id, call_text)
-                        conn.tts.tts_text_queue.put(TTSMessageDTO(sentence_id=conn.sentence_id, sentence_type=SentenceType.FIRST, content_type=ContentType.ACTION))
-                        conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=call_text)
-                        conn.tts.tts_text_queue.put(TTSMessageDTO(sentence_id=conn.sentence_id, sentence_type=SentenceType.LAST, content_type=ContentType.ACTION))
+                        if not allowed:
+                            conn.logger.bind(tag=TAG).info(
+                                f"Evento proativo '{event_type}' ignorado (desativado, horário de silêncio ou em cooldown)."
+                            )
+                            await conn.close()
+                            return
 
-                    # 添加到对话历史，让模型理解上下文
-                    conn.dialogue.put(Message(role="assistant", content=call_text))
-                    return
+                        conn.just_woken_up = True
+                        conn.close_after_chat = False
+                        asyncio.create_task(
+                            proactive_svc.trigger_proactive_event(
+                                event_type=event_type,
+                                custom_detail=call_text,
+                                conn_override=conn,
+                            )
+                        )
+                        return
+                    except Exception as pe:
+                        conn.logger.bind(tag=TAG).error(f"Erro ao processar device_call via ProactiveService: {pe}")
+                        conn.just_woken_up = True
+                        conn.close_after_chat = False
+                        enqueue_asr_report(conn, call_text, [])
+                        await startToChat(conn, call_text)
+                        return
 
                 # 识别是否是唤醒词
-                is_wakeup_words = filtered_text in conn.config.get("wakeup_words")
+                wakeup_list = conn.config.get("wakeup_words", [])
+                wake_status, clean_cmd = process_wake_word(original_text, wakeup_list)
+                is_wakeup_words = (wake_status == 'WAKE_ONLY') or any(filtered_text.lower() == str(w).lower() or filtered_text == str(w) for w in wakeup_list)
                 # 是否开启唤醒词回复
-                enable_greeting = conn.config.get("enable_greeting", True)
-
-                if is_wakeup_words and not enable_greeting:
-                    # 如果是唤醒词，且关闭了唤醒词回复，就不用回答
-                    await send_stt_message(conn, original_text)
-                    await send_tts_message(conn, "stop", None)
+                if is_wakeup_words:
+                    # Wake word detectada no dispositivo: apenas prepara a conexão para escutar o comando real do usuário
+                    conn.logger.bind(tag=TAG).info(f"Wake word recebida via detect: '{original_text}'. Robô pronto para ouvir comando.")
+                    conn.just_woken_up = False
+                    conn.client_have_voice = False
+                    conn.client_voice_stop = False
                     conn.client_is_speaking = False
-                elif is_wakeup_words:
-                    conn.just_woken_up = True
-                    # 上报纯文字数据（复用ASR上报功能，但不提供音频数据）
-                    enqueue_asr_report(conn, "嘿，你好呀", [])
-                    await startToChat(conn, "嘿，你好呀")
+                    return
+                elif wake_status == 'COMMAND':
+                    # Wake word com comando na mesma mensagem
+                    enqueue_asr_report(conn, clean_cmd, [])
+                    await startToChat(conn, clean_cmd)
                 else:
-                    conn.just_woken_up = True
-                    # 上报纯文字数据（复用ASR上报功能，但不提供音频数据）
+                    conn.just_woken_up = False
                     enqueue_asr_report(conn, original_text, [])
-                    # 否则需要LLM对文字内容进行答复
                     await startToChat(conn, original_text)

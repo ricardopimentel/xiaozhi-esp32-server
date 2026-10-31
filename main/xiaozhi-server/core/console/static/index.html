@@ -1,0 +1,1058 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>XiaoZhi Console - Painel de Controle do Robô</title>
+  <link rel="stylesheet" href="/console/static/style.css?v=8">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="app-sidebar">
+      <div class="brand">
+        <div class="brand-icon">🤖</div>
+        <div class="brand-text">
+          <h1>Robô Console</h1>
+          <p>Servidor XiaoZhi Local</p>
+        </div>
+        <button class="sidebar-collapse-btn" onclick="toggleSidebar(false)" title="Ocultar Menu Lateral">«</button>
+      </div>
+      <ul class="nav-menu">
+        <li class="nav-item active" data-tab="dashboard">
+          <span>📊</span> Visão Geral & Sistema
+        </li>
+        <li class="nav-item" data-tab="llm">
+          <span>🧠</span> Cérebro (Modelo LLM)
+        </li>
+        <li class="nav-item" data-tab="tts">
+          <span>🎙️</span> Voz e Fala (TTS)
+        </li>
+        <li class="nav-item" data-tab="prompt">
+          <span>🎭</span> Personalidade & Prompt
+        </li>
+        <li class="nav-item" data-tab="faces">
+          <span>😊</span> Carinhas & Expressões
+        </li>
+        <li class="nav-item" data-tab="memory">
+          <span>💭</span> Memórias (Sobre Mim)
+        </li>
+        <li class="nav-item" data-tab="knowledge">
+          <span>📚</span> Base de Conhecimento
+        </li>
+        <li class="nav-item" data-tab="speakers">
+          <span>🎙️</span> Locutores & Vozes
+        </li>
+        <li class="nav-item" data-tab="chats">
+          <span>💬</span> Conversas (WhatsApp)
+        </li>
+        <li class="nav-item" data-tab="users">
+          <span>👥</span> Usuários do App
+        </li>
+      </ul>
+      <div class="sidebar-footer">
+        <p>Ricardo • XiaoZhi ESP32</p>
+        <p style="color:var(--primary);margin-top:4px;">Firmware v2.2.6</p>
+        <a href="/app" target="_blank" style="display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:7px 12px;border-radius:8px;background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff;font-weight:700;font-size:0.8rem;text-decoration:none;box-shadow:0 4px 12px rgba(139,92,246,0.35);">📱 Abrir App Companion</a>
+      </div>
+    </aside>
+
+    <!-- Overlay escuro para mobile quando o menu estiver aberto -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" onclick="toggleSidebar(false)"></div>
+
+    <!-- Main Content Area -->
+    <main class="main-content">
+      
+      <!-- ABA 1: DASHBOARD & SISTEMA -->
+      <section id="tab-dashboard" class="tab-pane">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Visão Geral do Servidor</h2>
+              <p>Monitore o estado do servidor, conexões e configure o fuso horário</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <a href="/app" target="_blank" class="btn" style="background:linear-gradient(135deg,#06b6d4,#8b5cf6);color:#fff;text-decoration:none;font-weight:700;">📱 App Smartphone (/app)</a>
+            <button class="btn btn-primary" onclick="saveGeneralConfig()">💾 Salvar Configurações</button>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-header">
+              <h3>📡 Rede & Portas</h3>
+              <span class="badge badge-green"><span class="dot"></span> Online</span>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;">IP do Servidor: <strong id="stat-ip" style="color:#fff;">--</strong></p>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:6px;">Porta WebSocket: <strong id="stat-ws-port" style="color:#fff;">8000</strong></p>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:6px;">Porta HTTP/OTA: <strong id="stat-http-port" style="color:#fff;">8003</strong></p>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>⏰ Hora do Servidor</h3>
+              <span class="badge badge-blue">Local</span>
+            </div>
+            <p style="font-size:1.6rem;font-weight:700;color:var(--primary);margin:10px 0;" id="stat-time">--:--:--</p>
+            <p style="color:var(--text-muted);font-size:0.82rem;">Sincronizado com relógio do sistema</p>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>⚙️ Módulos Ativos</h3>
+              <span class="badge badge-green">OK</span>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;">LLM: <strong id="badge-llm" style="color:#fff;">--</strong></p>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:6px;">TTS: <strong id="badge-tts" style="color:#fff;">--</strong></p>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-top:6px;">ASR: <strong id="badge-asr" style="color:#fff;">--</strong></p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>🌐 Configurações de Fuso Horário e Relógio</h3>
+            <button class="btn btn-primary" onclick="saveGeneralConfig()">💾 Salvar Fuso Horário</button>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="server-timezone">Fuso Horário do Robô</label>
+              <select id="server-timezone" onchange="updateRobotClockPreview()">
+                <option value="-3">Araguaína / Tocantins / Brasília (GMT -3:00) [Padrão Oficial]</option>
+                <option value="-2">Ajuste +1 hora / Horário de Verão (GMT -2:00)</option>
+                <option value="-4">Ajuste -1 hora / Manaus (GMT -4:00)</option>
+                <option value="-5">Ajuste -2 horas / Acre (GMT -5:00)</option>
+                <option value="0">UTC / GMT (0:00)</option>
+                <option value="1">Europa Central / Berlim (GMT +1:00)</option>
+                <option value="8">China / Pequim (GMT +8:00)</option>
+              </select>
+              <p class="hint">Define o horário enviado ao ESP32 durante a sincronização OTA e usado nas respostas da IA.</p>
+            </div>
+            <div class="form-group">
+              <label>Formato do Relógio</label>
+              <select disabled>
+                <option value="24">24 Horas (HH:MM) - Ativo</option>
+              </select>
+              <p class="hint">O relógio do robô opera nativamente no formato 24 horas (ex: 20:30 em vez de 08:30 PM).</p>
+            </div>
+          </div>
+          <div style="background:var(--bg-input);padding:12px 16px;border-radius:8px;border:1px solid var(--border);margin-top:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div>
+              <span style="color:var(--text-muted);font-size:0.85rem;">Horário sincronizado para o robô:</span>
+              <strong id="robot-clock-preview" style="font-size:1.15rem;color:var(--primary);margin-left:8px;">--:--:--</strong>
+              <span style="color:var(--text-muted);font-size:0.8rem;margin-left:8px;">(Formato 24h)</span>
+            </div>
+            <span style="font-size:0.8rem;color:#94a3b8;">⚠️ Ao salvar, reinicie o robô para atualizar o relógio imediatamente.</span>
+          </div>
+        </div>
+
+        <!-- FASE 1: VIDA PRÓPRIA, PROATIVIDADE & PONTE HOME ASSISTANT -->
+        <div class="card proactive-main-card">
+          <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+            <div>
+              <h3 style="display:flex;align-items:center;gap:8px;">
+                🧠 Vida Própria, Proatividade &amp; Ponte Home Assistant
+                <span id="proactive-status-badge" class="badge badge-green">Ativo</span>
+              </h3>
+              <p style="color:var(--text-muted);font-size:0.82rem;margin-top:4px;">
+                O robô puxa assunto sozinho na mesa e no WhatsApp com base nos sensores físicos, necessidades Tamagotchi e clima da sala.
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button class="btn btn-primary" onclick="saveProactiveConfig()">💾 Salvar Proatividade</button>
+            </div>
+          </div>
+
+          <!-- Painel Ao Vivo: Sensores Físicos & Estado Tamagotchi -->
+          <div class="proactive-telemetry-grid">
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">🤖</span>
+              <div>
+                <div class="proactive-stat-label">Conexão na Mesa</div>
+                <div class="proactive-stat-val" id="proactive-conn-state">Standby / Pronto</div>
+              </div>
+            </div>
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">🌡️</span>
+              <div>
+                <div class="proactive-stat-label">Clima da Sala</div>
+                <div class="proactive-stat-val" id="proactive-climate-val">--°C • --% Umid.</div>
+              </div>
+            </div>
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">💡</span>
+              <div>
+                <div class="proactive-stat-label">Luz Ambiente</div>
+                <div class="proactive-stat-val" id="proactive-light-val">--%</div>
+              </div>
+            </div>
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">🍖</span>
+              <div>
+                <div class="proactive-stat-label">Fome / Energia</div>
+                <div class="proactive-stat-val" id="proactive-hunger-val">--/100</div>
+              </div>
+            </div>
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">🎾</span>
+              <div>
+                <div class="proactive-stat-label">Diversão &amp; Vínculo</div>
+                <div class="proactive-stat-val" id="proactive-mood-val">--/100 • ❤️ --</div>
+              </div>
+            </div>
+            <div class="proactive-stat-pill">
+              <span class="proactive-stat-icon">🌙</span>
+              <div>
+                <div class="proactive-stat-label">Modo Silêncio</div>
+                <div class="proactive-stat-val" id="proactive-quiet-val">Liberado para falar</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Botões de Disparo Rápido / Simulação Imediata -->
+          <div class="proactive-trigger-bar">
+            <div style="font-size:0.82rem;font-weight:600;color:#cbd5e1;margin-bottom:8px;">
+              ⚡ Testar / Disparar Fala Proativa Agora (Fala na Mesa + Envia no WhatsApp):
+            </div>
+            <div class="proactive-trigger-buttons">
+              <button class="btn btn-secondary btn-sm" onclick="triggerProactiveNow('spontaneous_chat')">
+                💬 Puxar Assunto Agora
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerProactiveNow('ha_heat')">
+                🔥 Simular Calor + Home Assistant
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerProactiveNow('ha_cold')">
+                ❄️ Simular Frio + Home Assistant
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerProactiveNow('lights_off')">
+                🌙 Simular Luz Apagada
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="triggerProactiveNow('tamagotchi_needs')">
+                🍖 Simular Fome / Carência
+              </button>
+            </div>
+          </div>
+
+          <!-- Configurações de Proatividade e Ponte Home Assistant -->
+          <div class="grid-2" style="margin-top:16px;">
+            <!-- Coluna 1: Fala Espontânea e Sensores -->
+            <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:10px;padding:16px;">
+              <h4 style="color:var(--primary);font-size:0.95rem;margin-bottom:12px;">💬 1.1. Fala Espontânea &amp; Sensores Físicos</h4>
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-enabled" checked>
+                <div>
+                  <strong>Ativar Vida Própria (Proatividade Global)</strong>
+                  <p>Permite que o robô tome a iniciativa de falar na mesa e mandar mensagem no WhatsApp.</p>
+                </div>
+              </label>
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-spontaneous-enabled" checked>
+                <div>
+                  <strong>Puxar Assunto no Silêncio</strong>
+                  <p>Quando você ficar muito tempo em silêncio, o robô comenta algo sobre o dia, memórias ou faz companhia.</p>
+                </div>
+              </label>
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-sensors-enabled" checked>
+                <div>
+                  <strong>Reagir a Sensores &amp; Tamagotchi</strong>
+                  <p>Reage ao apagar/acender a luz da sala, batidas na mesa, fome alta ou carência de atenção.</p>
+                </div>
+              </label>
+
+              <div class="grid-2" style="margin-top:12px;gap:12px;">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-target-speaker">Humano Alvo no WhatsApp</label>
+                  <input type="text" id="proactive-target-speaker" value="Ricardo" placeholder="Ricardo">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-interval-min">Puxar Assunto Após (min)</label>
+                  <input type="number" id="proactive-interval-min" min="5" max="240" value="25">
+                </div>
+              </div>
+            </div>
+
+            <!-- Coluna 2: Ponte Home Assistant & Horário de Silêncio -->
+            <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:10px;padding:16px;">
+              <h4 style="color:#10b981;font-size:0.95rem;margin-bottom:12px;">🏠 1.2. Ponte Sensores ➔ Home Assistant &amp; Silêncio</h4>
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-ha-enabled" checked>
+                <div>
+                  <strong>Ativar Ponte Sensores do Robô ➔ Home Assistant</strong>
+                  <p>Monitora a temperatura real na mesa e sugere/aciona ar-condicionado ou ventilador via Home Assistant.</p>
+                </div>
+              </label>
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-ha-auto">
+                <div>
+                  <strong>Ação Automática no Home Assistant (Sem Perguntar)</strong>
+                  <p>Se marcado, o robô já liga/desliga o aparelho sozinho via <code>hass_set_state</code> e te avisa. Se desmarcado, ele pergunta antes.</p>
+                </div>
+              </label>
+
+              <div class="grid-2" style="margin-top:10px;gap:12px;">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-heat-thresh">Gatilho de Calor (°C ≥)</label>
+                  <input type="number" step="0.5" id="proactive-heat-thresh" min="22" max="40" value="29.0">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-cold-thresh">Gatilho de Frio (°C ≤)</label>
+                  <input type="number" step="0.5" id="proactive-cold-thresh" min="10" max="25" value="19.0">
+                </div>
+              </div>
+
+              <hr style="border:none;border-top:1px solid var(--border);margin:12px 0;">
+
+              <label class="proactive-switch-row">
+                <input type="checkbox" id="proactive-quiet-enabled" checked>
+                <div>
+                  <strong>🌙 Horário de Silêncio (Não Perturbe)</strong>
+                  <p>Bloqueia falas espontâneas durante a madrugada para o robô não te acordar.</p>
+                </div>
+              </label>
+
+              <div class="grid-3" style="margin-top:8px;gap:10px;">
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-quiet-start">Início Silêncio</label>
+                  <input type="time" id="proactive-quiet-start" value="23:00">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-quiet-end">Fim Silêncio</label>
+                  <input type="time" id="proactive-quiet-end" value="08:00">
+                </div>
+                <div class="form-group" style="margin-bottom:0;">
+                  <label for="proactive-cooldown-min">Cooldown (min)</label>
+                  <input type="number" id="proactive-cooldown-min" min="1" max="180" value="15">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Histórico Recente de Iniciativas do Robô -->
+          <div style="margin-top:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <h4 style="font-size:0.88rem;color:var(--text-muted);">📜 Últimas Iniciativas Proativas do Robô</h4>
+              <span style="font-size:0.75rem;color:var(--text-muted);">Também registradas na aba 💬 Conversas (WhatsApp)</span>
+            </div>
+            <div id="proactive-events-list" class="proactive-events-list">
+              <div style="color:var(--text-muted);font-size:0.82rem;padding:8px;">Nenhuma iniciativa registrada ainda. Clique em um dos botões acima para testar!</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 2: CÉREBRO (LLM) -->
+      <section id="tab-llm" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Modelo de Linguagem (LLM)</h2>
+              <p>Escolha qual inteligência artificial alimenta a personalidade e as respostas do robô</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" onclick="saveLLMConfig()">💾 Salvar Modelo LLM</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>Configuração do Modelo</h3>
+            </div>
+            <div class="form-group">
+              <label for="sel-llm">Provedor Ativo</label>
+              <select id="sel-llm">
+                <option value="GeminiLLM">Google Gemini (GeminiLLM) [Padrão Atual]</option>
+                <option value="AliLLM">Xiaozhi Lite / Qwen-Flash (AliLLM - Ultrarrápido ~200ms)</option>
+                <option value="ChatGLMLLM">Xiaozhi GLM / Zhipu (ChatGLMLLM - GLM-4-Flash)</option>
+                <option value="DeepSeekLLM">DeepSeek AI (DeepSeekLLM - V3/R1)</option>
+                <option value="OpenaiLLM">OpenAI ChatGPT (OpenaiLLM - GPT-4o-mini)</option>
+                <option value="GroqLLM">Groq Ultra-Rápido (GroqLLM - Llama 3.3)</option>
+                <option value="DoubaoLLM">Xiaozhi Doubao (DoubaoLLM - ByteDance)</option>
+                <option value="OllamaLLM">Ollama (Modelo Local Offline)</option>
+                <option value="LMStudioLLM">LM Studio (Modelo Local Offline)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="llm-model">Nome do Modelo</label>
+              <input type="text" id="llm-model" placeholder="ex: gemini-2.5-flash ou qwen-flash">
+              <p class="hint">Para Xiaozhi Lite: qwen-flash. Para Gemini: gemini-2.5-flash. Para GLM: glm-4-flash. Para OpenAI: gpt-4o-mini.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="llm-key">Chave de API (API Key)</label>
+              <input type="password" id="llm-key" placeholder="Insira sua chave de API">
+              <p class="hint">Armazenada com segurança no seu arquivo local data/.config.yaml.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="llm-url">Base URL (Opcional / Proxies)</label>
+              <input type="text" id="llm-url" placeholder="https://api.openai.com/v1 ou deixe em branco">
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>🧪 Testador de Conexão com a IA</h3>
+            </div>
+            <div class="form-group">
+              <label for="test-llm-input">Mensagem de Teste</label>
+              <input type="text" id="test-llm-input" value="Olá! Quem é você e onde você mora?">
+            </div>
+            <button class="btn btn-secondary" onclick="testLLM()">🚀 Testar Resposta do LLM</button>
+            <div style="margin-top:16px;">
+              <label style="font-size:0.85rem;color:var(--text-muted);">Resposta Retornada:</label>
+              <div id="test-llm-output" style="background:var(--bg-input);padding:14px;border-radius:8px;border:1px solid var(--border);min-height:90px;font-size:0.88rem;color:#e2e8f0;margin-top:6px;white-space:pre-wrap;">Clique em testar para validar sua API Key...</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 3: VOZ (TTS) -->
+      <section id="tab-tts" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Voz e Síntese de Fala (TTS)</h2>
+              <p>Selecione a voz, tom e velocidade da fala do robô em Português do Brasil</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" onclick="saveTTSConfig()">💾 Salvar Voz</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>Voz do Robô</h3>
+            </div>
+            <div class="form-group">
+              <label for="sel-tts">Provedor TTS</label>
+              <select id="sel-tts">
+                <option value="EdgeTTS">EdgeTTS (Microsoft Azure Gratuito)</option>
+                <option value="OpenaiTTS">OpenAI TTS</option>
+                <option value="DoubaoTTS">Volcano Doubao TTS</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="tts-voice">Voz Neural</label>
+              <select id="tts-voice">
+                <optgroup label="🎙️ Vozes Masculinas Gratuitas em Português (EdgeTTS)">
+                  <option value="pt-BR-AntonioNeural">pt-BR-AntonioNeural (Antônio - Brasileira, Enérgica & Natural) [Padrão]</option>
+                  <option value="en-US-BrianMultilingualNeural">en-US-BrianMultilingualNeural (Brian - Multilíngue Jovem, Casual & Muito Natural em PT-BR)</option>
+                  <option value="en-US-AndrewMultilingualNeural">en-US-AndrewMultilingualNeural (Andrew - Multilíngue Confiante, Acolhedor & Estilo Assistente em PT-BR)</option>
+                  <option value="en-AU-WilliamMultilingualNeural">en-AU-WilliamMultilingualNeural (William - Multilíngue Calmo, Positivo & Equilibrado em PT-BR)</option>
+                  <option value="pt-PT-DuarteNeural">pt-PT-DuarteNeural (Duarte - Português Europeu, Claro & Polido)</option>
+                  <option value="fr-FR-RemyMultilingualNeural">fr-FR-RemyMultilingualNeural (Remy - Multilíngue Suave & Elegante em PT-BR)</option>
+                  <option value="de-DE-FlorianMultilingualNeural">de-DE-FlorianMultilingualNeural (Florian - Multilíngue Grave, Firme & Encorpado em PT-BR)</option>
+                </optgroup>
+                <optgroup label="🌸 Vozes Femininas Gratuitas em Português (EdgeTTS)">
+                  <option value="pt-BR-FranciscaNeural">pt-BR-FranciscaNeural (Francisca - Brasileira, Suave, Afetuosa & Acolhedora)</option>
+                  <option value="pt-BR-ThalitaMultilingualNeural">pt-BR-ThalitaMultilingualNeural (Thalita - Brasileira, Jovem, Alegre & Estilo Pet)</option>
+                  <option value="en-US-AvaMultilingualNeural">en-US-AvaMultilingualNeural (Ava - Multilíngue Expressiva, Doce & Empática em PT-BR)</option>
+                  <option value="en-US-EmmaMultilingualNeural">en-US-EmmaMultilingualNeural (Emma - Multilíngue Clara, Animada & Dinâmica em PT-BR)</option>
+                  <option value="pt-PT-RaquelNeural">pt-PT-RaquelNeural (Raquel - Português Europeu, Formal & Articulada)</option>
+                </optgroup>
+                <optgroup label="💎 Vozes de Estúdio OpenAI (Requer API Key paga)">
+                  <option value="echo">OpenAI echo (Masculina - Clara e acolhedora)</option>
+                  <option value="onyx">OpenAI onyx (Masculina - Grave e formal)</option>
+                  <option value="fable">OpenAI fable (Neutra/Masculina - Expressiva e britânica)</option>
+                  <option value="alloy">OpenAI alloy (Neutra - Equilibrada e dinâmica)</option>
+                  <option value="nova">OpenAI nova (Feminina - Expressiva e enérgica)</option>
+                  <option value="shimmer">OpenAI shimmer (Feminina - Suave e calorosa)</option>
+                </optgroup>
+              </select>
+              <p class="hint">⚡ <strong>EdgeTTS 100% Gratuito:</strong> Síntese de voz neural da Microsoft em tempo real, sem necessidade de chaves pagas. As vozes multilíngues e brasileiras pronunciam em Português do Brasil com entonação humana ultra realista e baixíssima latência.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>🎧 Teste de Áudio ao Vivo</h3>
+            </div>
+            <div class="form-group">
+              <label for="test-tts-input">Texto para Ouvir</label>
+              <input type="text" id="test-tts-input" value="Oi Ricardo! Estou muito feliz em falar com você com a minha nova voz!">
+            </div>
+            <button id="btn-test-tts" class="btn btn-secondary" onclick="testTTS()">🔊 Ouvir Voz no Navegador</button>
+            <p class="hint" style="margin-top:12px;">Gera o áudio pelo servidor e reproduz instantaneamente nos alto-falantes do seu computador.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 4: PROMPT & PERSONALIDADE -->
+      <section id="tab-prompt" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Personalidade & Instruções</h2>
+              <p>Defina o comportamento, estilo de fala e regras de funcionamento do modelo de linguagem</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" onclick="savePrompts()">💾 Salvar Instruções</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Presets Rápidos de Personalidade</h3>
+          </div>
+          <div class="preset-grid">
+            <div class="preset-card" onclick="applyPreset('sensivel')">
+              <h4>💖 Pet Carinhoso & Carente</h4>
+              <p>Amoroso, emotivo, carente, drama adorável se ignorado. Focado no Ricardo.</p>
+            </div>
+            <div class="preset-card" onclick="applyPreset('sarcastico')">
+              <h4>😏 Sarcástico & Bem-humorado</h4>
+              <p>Espirituoso, brincalhão, piadas inteligentes, piadas leves com o dono.</p>
+            </div>
+            <div class="preset-card" onclick="applyPreset('assistente')">
+              <h4>⚡ Assistente Objetivo</h4>
+              <p>Conciso, direto ao ponto, respostas curtas de 1 a 2 frases, alta precisão.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Prompt de Personalidade do Robô (Diretrizes de Conversação)</h3>
+          </div>
+          <div class="form-group">
+            <textarea id="system-prompt-text" rows="5" placeholder="Insira o comportamento do robô..."></textarea>
+            <p class="hint">Este texto orienta diretamente o tom e estilo de fala do Tamagotchi.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Template Completo do Sistema (agent-base-prompt.txt)</h3>
+          </div>
+          <div class="form-group">
+            <textarea id="agent-prompt-text" rows="12" placeholder="Carregando template base..."></textarea>
+            <p class="hint">Contém as regras rígidas de saída em Português, controle de ferramentas e contexto.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 5: MEMÓRIAS (SOBRE MIM) -->
+      <section id="tab-memory" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Memórias do Robô ("O que ele sabe sobre mim")</h2>
+              <p>Visualize e edite as informações acumuladas sobre o Ricardo e suas preferências</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" onclick="loadMemories()">🔄 Atualizar</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Adicionar ou Editar Memória</h3>
+          </div>
+          <input type="hidden" id="mem-id">
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="mem-topic">Tópico / Categoria</label>
+              <input type="text" id="mem-topic" placeholder="ex: Gostos Musicais, Trabalho, Rotina">
+            </div>
+            <div class="form-group">
+              <label for="mem-content">O que o Robô sabe sobre isso?</label>
+              <input type="text" id="mem-content" placeholder="ex: O Ricardo adora ouvir forró animado na TV da sala.">
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="saveMemoryForm()">💾 Salvar Memória</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Memórias Ativas Registradas</h3>
+          </div>
+          <div id="memory-grid" class="memory-grid">
+            <!-- Cards injetados via JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 6: BASE DE CONHECIMENTO -->
+      <section id="tab-knowledge" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Base de Conhecimento do Robô</h2>
+              <p>Adicione manuais, listas de comandos e informações que o robô consulta como contexto</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" onclick="loadKnowledge()">🔄 Atualizar</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Documentos Salvos na Base de Conhecimento</h3>
+          </div>
+          <div id="knowledge-list">
+            <!-- Documentos injetados via JS -->
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Editor de Documento</h3>
+          </div>
+          <div class="form-group">
+            <label for="kb-filename">Nome do Arquivo</label>
+            <input type="text" id="kb-filename" placeholder="ex: regras_da_casa.txt ou lista_dispositivos.md">
+          </div>
+          <div class="form-group">
+            <label for="kb-content">Conteúdo do Documento</label>
+            <textarea id="kb-content" rows="8" placeholder="Digite aqui as informações que você quer que o robô conheça..."></textarea>
+          </div>
+          <button class="btn btn-primary" onclick="saveDoc()">💾 Salvar Documento</button>
+        </div>
+      </section>
+
+      <!-- ABA 7: LOCUTORES & RECONHECIMENTO DE VOZ -->
+      <section id="tab-speakers" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Reconhecimento de Voz &amp; Usuários</h2>
+              <p>Gerencie quem o robô reconhece pela voz, edite nomes e permissões para controlar os dispositivos inteligentes do Home Assistant.</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" onclick="loadRecordings(); loadSpeakers();">🔄 Atualizar</button>
+          </div>
+        </div>
+
+        <!-- Locutores Cadastrados -->
+        <div class="card">
+          <div class="card-header">
+            <h3>👥 Pessoas Cadastradas</h3>
+            <span class="badge badge-blue" id="count-speakers">0 Pessoas</span>
+          </div>
+          <p style="color:var(--text-muted);font-size:0.85rem;">
+            Pessoas que o robô já reconhece pela voz. Para cadastrar uma nova pessoa ou adicionar mais amostras, escolha uma gravação abaixo e clique em "Atribuir Voz".
+          </p>
+          <div class="speaker-grid" id="speakers-grid">
+            <!-- Injetado via JS -->
+          </div>
+        </div>
+
+        <!-- Gravações de Voz Recentes -->
+        <div class="card" style="margin-top:20px;">
+          <div class="card-header">
+            <h3>🎙️ Gravações Recentes de Voz</h3>
+            <span class="badge badge-green" id="count-recordings">0 Áudios</span>
+          </div>
+          <p style="color:var(--text-muted);font-size:0.85rem;">
+            Ouça as últimas falas captadas pelo microfone do robô e vincule-as ao nome de quem falou:
+          </p>
+          <div class="recording-list" id="recordings-list">
+            <!-- Injetado via JS -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 8: CONVERSAS ESTILO WHATSAPP (TELA CHEIA RESPONSIVA) -->
+      <section id="tab-chats" class="tab-pane" style="display:none;">
+        <div class="whatsapp-container" id="whatsapp-container">
+          <!-- Coluna Esquerda: Contatos / Locutores -->
+          <div class="wa-contacts-panel" id="wa-contacts-panel">
+            <div class="wa-panel-header">
+              <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Menu Lateral">
+                <span>☰</span>
+              </button>
+              <div class="wa-panel-title">
+                <span>💬 Conversas</span>
+              </div>
+              <button class="wa-icon-btn" onclick="loadChats()" title="Atualizar Conversas">
+                <span>🔄</span>
+              </button>
+            </div>
+            <div class="wa-search-bar">
+              <input type="text" id="wa-search-input" placeholder="Buscar conversa..." oninput="filterContacts()">
+            </div>
+            <div class="wa-contacts-list" id="wa-contacts-list">
+              <!-- Injetado via JS -->
+            </div>
+          </div>
+
+          <!-- Coluna Direita: Janela de Chat -->
+          <div class="wa-chat-window" id="wa-chat-window">
+            <div class="wa-chat-header" id="wa-chat-header" style="display:none;">
+              <div class="wa-chat-header-info">
+                <button class="wa-back-btn" onclick="backToContactsList()" title="Voltar para lista de conversas">
+                  <span>←</span>
+                </button>
+                <div class="wa-avatar" id="wa-header-avatar">?</div>
+                <div class="wa-header-text">
+                  <h3 id="wa-header-name">Nome da Pessoa</h3>
+                  <span id="wa-header-status"><span class="wa-status-dot"></span> Online no Robô</span>
+                </div>
+              </div>
+              <div class="wa-header-actions">
+                <label class="wa-voice-toggle-wrap" title="Quando ativado, o robô fala a resposta em voz alta">
+                  <input type="checkbox" id="wa-auto-voice-toggle" checked onchange="toggleAutoVoice(this.checked)">
+                  <span class="wa-voice-toggle-text">🔊 Falar Resposta</span>
+                </label>
+                <button class="btn btn-danger-sm" onclick="clearCurrentChat()" title="Limpar conversa">🗑️ Limpar</button>
+              </div>
+            </div>
+
+            <div class="wa-messages-area" id="wa-messages-area">
+              <div class="wa-empty-state">
+                <span>💬</span>
+                <h3>Selecione uma conversa</h3>
+                <p>Escolha uma pessoa na lista à esquerda para visualizar as mensagens trocadas com o robô.</p>
+              </div>
+              <div id="wa-scroll-anchor" style="height:1px;width:100%;margin-top:2px;visibility:hidden;pointer-events:none;"></div>
+            </div>
+
+            <!-- Barra Inferior de Envio de Mensagens de Texto -->
+            <div class="wa-input-bar" id="wa-input-bar" style="display:none;">
+              <input type="text" id="wa-text-input" placeholder="Digite uma mensagem ou comando para o robô..." onkeydown="handleChatInputKey(event)" autocomplete="off">
+              <button class="wa-send-btn" id="wa-send-btn" onclick="sendTextMessage()" title="Enviar mensagem (Enter)">
+                <span id="wa-send-icon">➤</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ABA 9: GALERIA DE CARINHAS & EXPRESSÕES (PRÉVIA 60 FPS) -->
+      <section id="tab-faces" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Galeria de Carinhas & Expressões do Robô</h2>
+              <p>Prévia interativa em tempo real (60 FPS) de todas as carinhas, animações idle e emoções em todas as personalidades</p>
+            </div>
+          </div>
+          <div class="header-actions faces-mode-controls">
+            <button id="btn-faces-lcd" class="btn faces-mode-btn active" onclick="setFacesDisplayMode('lcd')">🎨 Display LCD (Colorido)</button>
+            <button id="btn-faces-oled" class="btn faces-mode-btn" onclick="setFacesDisplayMode('oled')">⬛ Display OLED (P&amp;B)</button>
+            <button id="btn-faces-speed" class="btn faces-speed-btn" onclick="toggleFacesSlowMo()">⚡ Velocidade: 1.0x</button>
+          </div>
+        </div>
+
+        <!-- Barra de Filtros por Personalidade / Categoria -->
+        <div class="faces-filter-bar">
+          <button class="faces-filter-btn active" data-filter="all" onclick="setFacesCategoryFilter('all')">
+            ✨ Todas as Expressões (34)
+          </button>
+          <button class="faces-filter-btn" data-filter="sarcastica" onclick="setFacesCategoryFilter('sarcastica')">
+            😏 Personalidade Sarcástica (7)
+          </button>
+          <button class="faces-filter-btn" data-filter="basica" onclick="setFacesCategoryFilter('basica')">
+            🤖 Personalidade Básica (7)
+          </button>
+          <button class="faces-filter-btn" data-filter="sensivel" onclick="setFacesCategoryFilter('sensivel')">
+            💖 Personalidade Sensível (7)
+          </button>
+          <button class="faces-filter-btn" data-filter="emocoes" onclick="setFacesCategoryFilter('emocoes')">
+            🎭 Emoções, Sensores &amp; Ações (13)
+          </button>
+        </div>
+
+        <!-- Grade de Canvases Animados -->
+        <div id="faces-preview-grid" class="faces-preview-grid"></div>
+      </section>
+
+      <!-- ABA 10: USUÁRIOS DO APP COMPANION -->
+      <section id="tab-users" class="tab-pane" style="display:none;">
+        <div class="header-bar">
+          <div class="header-title-wrap">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Alternar Menu Lateral">☰</button>
+            <div class="page-title">
+              <h2>Usuários do App Companion</h2>
+              <p>Cadastre e gerencie as contas que podem acessar o aplicativo mobile do robô (/app).</p>
+            </div>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" onclick="loadUsersList()">🔄 Atualizar</button>
+            <button class="btn btn-primary" onclick="openCreateUserModal()">➕ Novo Usuário</button>
+          </div>
+        </div>
+
+        <div class="grid-3" style="margin-bottom:20px;">
+          <div class="card">
+            <div class="card-header">
+              <h3>👥 Total de Contas</h3>
+              <span class="badge badge-blue" id="count-users-total">0</span>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;">Usuários cadastrados no sistema.</p>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>🛡️ Administradores</h3>
+              <span class="badge badge-purple" id="count-users-admin">0</span>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;">Acesso total às permissões e configurações.</p>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>✅ Status das Contas</h3>
+              <span class="badge badge-green" id="count-users-active">0 Ativas</span>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;">Contas liberadas para login.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Lista de Usuários Autorizados</h3>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table" style="width:100%;border-collapse:collapse;margin-top:10px;">
+              <thead>
+                <tr style="border-bottom:1px solid var(--border);text-align:left;color:var(--text-muted);font-size:0.85rem;">
+                  <th style="padding:10px 14px;">Nome</th>
+                  <th style="padding:10px 14px;">Usuário</th>
+                  <th style="padding:10px 14px;">Locutor Vinculado</th>
+                  <th style="padding:10px 14px;">Moedas & Vínculo</th>
+                  <th style="padding:10px 14px;">Função</th>
+                  <th style="padding:10px 14px;">Status</th>
+                  <th style="padding:10px 14px;">Último Acesso</th>
+                  <th style="padding:10px 14px;text-align:right;">Ações</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body">
+                <!-- Injetado via JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Modal para Atribuir Gravação a um Locutor -->
+  <div id="assign-speaker-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Atribuir Voz a uma Pessoa</h3>
+        <button class="modal-close" onclick="closeAssignModal()">✖</button>
+      </div>
+      <div class="modal-body">
+        <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:14px;">
+          Esta gravação será usada como modelo acústico para que o robô reconheça a voz desta pessoa no futuro.
+        </p>
+        
+        <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:14px;display:flex;align-items:center;gap:12px;">
+          <button class="play-audio-btn" id="modal-play-btn" onclick="toggleModalAudio()">▶</button>
+          <div>
+            <p style="font-size:0.85rem;color:#fff;" id="modal-rec-text">"Texto da fala"</p>
+            <span style="font-size:0.75rem;color:var(--text-muted);" id="modal-rec-meta">Data e hora</span>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="assign-speaker-select">Vincular a Pessoa Existente</label>
+          <select id="assign-speaker-select" onchange="onSelectExistingSpeaker()">
+            <option value="">-- Ou criar novo nome abaixo --</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="assign-speaker-name">Nome da Pessoa</label>
+          <input type="text" id="assign-speaker-name" placeholder="ex: Ricardo, Mariana, Carlos">
+        </div>
+
+        <div class="form-group">
+          <label for="assign-speaker-desc">Descrição / Parentesco</label>
+          <input type="text" id="assign-speaker-desc" placeholder="ex: Criador do robô, Minha mãe, Amigo de infância">
+        </div>
+
+        <!-- Checkbox de Autorização Home Assistant ao cadastrar -->
+        <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:12px;">
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:0;">
+            <input type="checkbox" id="assign-speaker-ha" style="width:18px;height:18px;margin-top:2px;accent-color:#10b981;cursor:pointer;">
+            <div>
+              <span style="font-weight:600;color:#fff;font-size:0.88rem;">🏠 Autorizar Uso do Home Assistant</span>
+              <p style="color:var(--text-muted);font-size:0.75rem;margin:2px 0 0 0;">
+                Permitir que este usuário controle luzes, eletrodomésticos e lista de compras via voz.
+              </p>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" style="background:var(--border);color:#fff;" onclick="closeAssignModal()">Cancelar</button>
+        <button class="btn btn-primary" onclick="confirmAssignSpeaker()">💾 Salvar Perfil de Voz</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal para Editar Perfil do Locutor / Usuário -->
+  <div id="edit-speaker-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>✏️ Editar Perfil do Usuário</h3>
+        <button class="modal-close" onclick="closeEditSpeakerModal()">✖</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-speaker-id">
+
+        <div class="form-group">
+          <label for="edit-speaker-name">Nome da Pessoa</label>
+          <input type="text" id="edit-speaker-name" placeholder="ex: Ricardo, Mariana, Carlos">
+          <p class="hint">Nome como o robô deve reconhecer e chamar a pessoa na conversa.</p>
+        </div>
+
+        <div class="form-group">
+          <label for="edit-speaker-desc">Descrição / Parentesco / Papel</label>
+          <input type="text" id="edit-speaker-desc" placeholder="ex: Criador e dono do robô, Namorado do Ricardo, Amigo">
+          <p class="hint">Usado pelo robô para saber o grau de intimidade e como se comportar com ela.</p>
+        </div>
+
+        <!-- Autorização do Home Assistant -->
+        <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:14px;margin-top:14px;">
+          <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;margin:0;">
+            <input type="checkbox" id="edit-speaker-ha" style="width:20px;height:20px;margin-top:2px;accent-color:#10b981;cursor:pointer;">
+            <div>
+              <span style="font-weight:600;color:#fff;font-size:0.92rem;display:flex;align-items:center;gap:6px;">
+                🏠 Autorizar Controle do Home Assistant
+              </span>
+              <p style="color:var(--text-muted);font-size:0.8rem;margin:4px 0 0 0;line-height:1.4;">
+                Permite que este usuário acione dispositivos inteligentes da casa (lâmpadas, tomadas, ar condicionado, TV) e gerencie a lista de compras via comandos de voz. Usuários não autorizados são educadamente bloqueados por segurança.
+              </p>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" style="background:var(--border);color:#fff;" onclick="closeEditSpeakerModal()">Cancelar</button>
+        <button class="btn btn-primary" onclick="saveSpeakerEdit()">💾 Salvar Alterações</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal para Criar Novo Usuário -->
+  <div id="create-user-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>➕ Novo Usuário do App</h3>
+        <button class="modal-close" onclick="closeCreateUserModal()">✖</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="new-user-username">Nome de Usuário (Login)</label>
+          <input type="text" id="new-user-username" placeholder="ex: lucas, mariana" autocomplete="off">
+          <p class="hint">Usado para fazer login no app. Letras minúsculas e sem espaços.</p>
+        </div>
+        <div class="form-group">
+          <label for="new-user-name">Nome Completo ou Apelido</label>
+          <input type="text" id="new-user-name" placeholder="ex: Lucas Silva, Mari">
+        </div>
+        <div class="form-group">
+          <label for="new-user-password">Senha de Acesso</label>
+          <input type="password" id="new-user-password" placeholder="Mínimo 4 caracteres">
+        </div>
+        <div class="form-group">
+          <label for="new-user-role">Nível de Permissão</label>
+          <select id="new-user-role">
+            <option value="user">Usuário Padrão</option>
+            <option value="admin">Administrador</option>
+            <option value="guest">Convidado</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="new-user-speaker">Locutor Vinculado (Reconhecimento de Voz)</label>
+          <select id="new-user-speaker">
+            <option value="">-- Vincular automaticamente pelo Nome --</option>
+          </select>
+          <p class="hint">O robô identifica quem está interagindo no app e na voz através deste locutor.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" style="background:var(--border);color:#fff;" onclick="closeCreateUserModal()">Cancelar</button>
+        <button class="btn btn-primary" onclick="submitCreateUser()">💾 Cadastrar Usuário</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal para Editar Usuário -->
+  <div id="edit-user-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>✏️ Editar Usuário do App</h3>
+        <button class="modal-close" onclick="closeEditUserModal()">✖</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-user-id">
+        <div class="form-group">
+          <label>Nome de Usuário (Login)</label>
+          <input type="text" id="edit-user-username" disabled style="opacity:0.7;cursor:not-allowed;">
+        </div>
+        <div class="form-group">
+          <label for="edit-user-name">Nome Completo ou Apelido</label>
+          <input type="text" id="edit-user-name">
+        </div>
+        <div class="form-group">
+          <label for="edit-user-role">Nível de Permissão</label>
+          <select id="edit-user-role">
+            <option value="user">Usuário Padrão</option>
+            <option value="admin">Administrador</option>
+            <option value="guest">Convidado</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="edit-user-speaker">Locutor Vinculado (Reconhecimento de Voz)</label>
+          <select id="edit-user-speaker">
+            <option value="">-- Vincular automaticamente pelo Nome --</option>
+          </select>
+          <p class="hint">Altere o perfil de voz/locutor associado a este usuário.</p>
+        </div>
+        <div class="form-group">
+          <label for="edit-user-password">Nova Senha (deixe em branco para manter a atual)</label>
+          <input type="password" id="edit-user-password" placeholder="Digite apenas para redefinir">
+        </div>
+        <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:8px;padding:12px;margin-top:12px;">
+          <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0;">
+            <input type="checkbox" id="edit-user-active" style="width:18px;height:18px;accent-color:#10b981;cursor:pointer;">
+            <div>
+              <span style="font-weight:600;color:#fff;font-size:0.88rem;">Conta Ativa</span>
+              <p style="color:var(--text-muted);font-size:0.75rem;margin:2px 0 0 0;">Desmarque para impedir o login deste usuário temporariamente.</p>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" style="background:var(--border);color:#fff;" onclick="closeEditUserModal()">Cancelar</button>
+        <button class="btn btn-primary" onclick="submitEditUser()">💾 Salvar Alterações</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/console/static/faces_preview.js?v=9"></script>
+  <script src="/console/static/app.js?v=10"></script>
+</body>
+</html>

@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 from core.utils.dialogue import Message
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
-from core.utils.wakeup_word import WakeupWordsConfig
+from core.utils.wakeup_word import WakeupWordsConfig, process_wake_word
 from core.handle.sendAudioHandle import sendAudioMessage, send_tts_message
 from core.utils.util import remove_punctuation_and_length, opus_datas_to_wav_bytes
 from core.providers.tools.device_mcp import MCPClient, send_mcp_initialize_message
@@ -20,15 +20,14 @@ TAG = __name__
 WAKEUP_CONFIG = {
     "refresh_time": 10,
     "responses": [
-        "我一直都在呢，您请说。",
-        "在的呢，请随时吩咐我。",
-        "来啦来啦，请告诉我吧。",
-        "您请说，我正听着。",
-        "请您讲话，我准备好了。",
-        "请您说出指令吧。",
-        "我认真听着呢，请讲。",
-        "请问您需要什么帮助？",
-        "我在这里，等候您的指令。",
+        "Estou aqui, pode falar!",
+        "Opa, estou te ouvindo!",
+        "Diga, mestre!",
+        "Pode falar, estou atento.",
+        "Em que posso ajudar?",
+        "Estou pronto, manda ver!",
+        "Ouvindo com atenção, pode dizer.",
+        "Prontinho, o que manda?",
     ],
 }
 
@@ -54,9 +53,16 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
         if features.get("mcp"):
             conn.logger.bind(tag=TAG).debug("客户端支持MCP")
             conn.mcp_client = MCPClient()
+            if hasattr(conn, "func_handler") and conn.func_handler:
+                conn.func_handler.tool_manager.refresh_tools()
+            if hasattr(conn, "_inject_tool_call_fewshot"):
+                conn._inject_tool_call_fewshot()
         if features.get("aec"):
             conn.logger.bind(tag=TAG).debug("客户端启用了服务端AEC")
             conn.client_aec = True
+
+    if "system_prompt" in msg_json and msg_json["system_prompt"]:
+        conn.change_system_prompt(msg_json["system_prompt"])
 
     await conn.websocket.send(json.dumps(conn.welcome_msg))
 
@@ -64,11 +70,39 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
     if features and features.get("mcp"):
         asyncio.create_task(send_mcp_initialize_message(conn))
 
+    # Se houver alguma fala proativa pendente gerada segundos antes, reproduz na mesa
+    try:
+        from core.console.proactive_service import get_proactive_service
+        asyncio.create_task(get_proactive_service().deliver_pending_speech_if_any(conn))
+    except Exception:
+        pass
+
 
 async def checkWakeupWords(conn: "ConnectionHandler", text):
-    enable_wakeup_words_response_cache = conn.config[
-        "enable_wakeup_words_response_cache"
-    ]
+    wakeup_list = conn.config.get("wakeup_words", [])
+    _, filtered_text = remove_punctuation_and_length(text)
+    wake_status, _ = process_wake_word(text, wakeup_list)
+    is_wake = (wake_status == 'WAKE_ONLY') or any(filtered_text.lower() == str(w).lower() or filtered_text == str(w) for w in wakeup_list)
+
+    if not is_wake:
+        return False
+
+    enable_wakeup_words_response_cache = conn.config.get(
+        "enable_wakeup_words_response_cache", False
+    )
+    enable_greeting = conn.config.get("enable_greeting", False)
+
+    # Se a resposta verbal de saudação estiver desativada (padrão):
+    if not enable_greeting or not enable_wakeup_words_response_cache:
+        conn.logger.bind(tag=TAG).info(
+            f"Wake word detectada ('{text}'). Resposta de saudação desativada; mantendo o robô no modo escuta sem responder como comando."
+        )
+        conn.last_activity_time = time.time() * 1000
+        conn.just_woken_up = False
+        conn.client_have_voice = False
+        conn.client_voice_stop = False
+        conn.reset_audio_states()
+        return True
 
     # 等待tts初始化，最多等待3秒
     start_time = time.time()
@@ -77,13 +111,6 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
             break
         await asyncio.sleep(0.1)
     else:
-        return False
-
-    if not enable_wakeup_words_response_cache:
-        return False
-
-    _, filtered_text = remove_punctuation_and_length(text)
-    if filtered_text not in conn.config.get("wakeup_words"):
         return False
 
     conn.just_woken_up = True
@@ -101,7 +128,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
             "voice": "default",
             "file_path": "config/assets/wakeup_words_short.wav",
             "time": 0,
-            "text": "我在这里哦！",
+            "text": "Estou aqui!",
         }
 
     # 获取音频数据

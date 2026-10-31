@@ -6,6 +6,7 @@ import random
 import asyncio
 import threading
 import requests
+import httpx
 from typing import Dict, Any, List, Optional
 from config.logger import setup_logging
 from config.config_loader import read_config
@@ -130,6 +131,7 @@ ACHIEVEMENTS_CATALOG = [
     {"id": "jokenpo_champ", "title": "Mestre do Jokenpô", "emoji": "✌️", "desc": "Venceu uma série melhor de 3 no Pedra, Papel e Tesoura.", "reward": 20},
     {"id": "fashion_star", "title": "Ícone Fashion", "emoji": "👑", "desc": "Desbloqueou e equipou um acessório na tela do robô.", "reward": 25},
     {"id": "focus_buddy", "title": "Parceiro de Foco", "emoji": "🍅", "desc": "Iniciou uma sessão de foco Pomodoro junto com o robô.", "reward": 20},
+    {"id": "millionaire_champ", "title": "Gênio do Milhão", "emoji": "🏆", "desc": "Acertou a pergunta de 1 Milhão no Show do Milhão!", "reward": 100},
 ]
 
 PUPPET_REACTIONS = [
@@ -153,12 +155,21 @@ DAILY_ROUTINE_SCHEDULE = [
     {"start": 22, "end": 24, "icon": "🌙", "title": "Preparando para Dormir", "desc": "Bocejando baixinho e diminuindo a energia dos circuitos."},
 ]
 
+DEFAULT_PLAYLISTS = [
+    {"id": "pl_lofi", "name": "☕ Lofi Hip Hop", "url": "https://www.youtube.com/watch?v=rFZHOHl-L8A"},
+    {"id": "pl_pop", "name": "🔥 Pop Hits", "url": "https://www.youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj"},
+    {"id": "pl_rock", "name": "🎸 Rock Clássico", "url": "https://www.youtube.com/watch?v=erfv9QasZAw"},
+    {"id": "pl_sertanejo", "name": "🤠 Sertanejo", "url": "https://www.youtube.com/watch?v=K44oVjSPbbk"},
+    {"id": "pl_chuva", "name": "🌧️ Sons de Chuva", "url": "https://www.youtube.com/watch?v=eTeD8DAta4c"},
+]
+
 
 class CompanionService:
     def __init__(self, data_dir: str, console_handler=None):
         self.data_dir = data_dir
         self.console_handler = console_handler
         self.profile_file = os.path.join(self.data_dir, "companion_profile.json")
+        self.user_profiles_file = os.path.join(self.data_dir, "companion_user_profiles.json")
         self._lock = threading.Lock()
         self.ws_clients: set = set()
         self.last_robot_speech: Dict[str, Any] = {
@@ -166,6 +177,9 @@ class CompanionService:
             "timestamp": int(time.time() * 1000),
         }
         self._pomodoro_task: Optional[asyncio.Task] = None
+        self.active_timer: Optional[Dict[str, Any]] = None
+        self.active_media: Optional[Dict[str, Any]] = None
+        self._timer_task: Optional[asyncio.Task] = None
         self._speech_queue: asyncio.Queue = asyncio.Queue()
         self._speech_worker_task: Optional[asyncio.Task] = None
         self._ensure_profile()
@@ -174,6 +188,7 @@ class CompanionService:
         return {
             "pet_name": "Luquinhas",
             "botcoins": 250,
+            "bond_points": 40,
             "equipped_accessory": 0,
             "owned_accessories": [0],
             "unlocked_achievements": {},
@@ -194,38 +209,96 @@ class CompanionService:
                 "started_at": 0,
                 "ends_at": 0,
             },
+            "playlists": list(DEFAULT_PLAYLISTS),
         }
 
     def _ensure_profile(self):
         os.makedirs(self.data_dir, exist_ok=True)
         with self._lock:
-            if not os.path.exists(self.profile_file):
-                with open(self.profile_file, "w", encoding="utf-8") as f:
-                    json.dump(self._default_profile(), f, ensure_ascii=False, indent=2)
+            all_profiles = {}
+            if os.path.exists(self.user_profiles_file):
+                try:
+                    with open(self.user_profiles_file, "r", encoding="utf-8") as f:
+                        all_profiles = json.load(f)
+                except Exception:
+                    all_profiles = {}
 
-    def get_profile(self) -> Dict[str, Any]:
-        with self._lock:
+            # Migra perfil existente legado para u_admin se ainda não existir
+            if "u_admin" not in all_profiles and os.path.exists(self.profile_file):
+                try:
+                    with open(self.profile_file, "r", encoding="utf-8") as f:
+                        legacy = json.load(f)
+                    if isinstance(legacy, dict):
+                        if "bond_points" not in legacy:
+                            legacy["bond_points"] = 40
+                        all_profiles["u_admin"] = legacy
+                except Exception:
+                    pass
+
+            if "u_admin" not in all_profiles:
+                all_profiles["u_admin"] = self._default_profile()
+
             try:
-                with open(self.profile_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                base = self._default_profile()
-                if isinstance(data, dict):
-                    for k, v in data.items():
-                        if isinstance(v, dict) and isinstance(base.get(k), dict):
-                            base[k].update(v)
-                        else:
-                            base[k] = v
-                return base
+                with open(self.user_profiles_file, "w", encoding="utf-8") as f:
+                    json.dump(all_profiles, f, ensure_ascii=False, indent=2)
             except Exception:
-                return self._default_profile()
+                pass
 
-    def save_profile(self, profile: Dict[str, Any]):
+    def get_profile(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        uid = user_id or "u_admin"
         with self._lock:
+            all_profiles = {}
             try:
-                with open(self.profile_file, "w", encoding="utf-8") as f:
-                    json.dump(profile, f, ensure_ascii=False, indent=2)
+                if os.path.exists(self.user_profiles_file):
+                    with open(self.user_profiles_file, "r", encoding="utf-8") as f:
+                        all_profiles = json.load(f)
+            except Exception:
+                all_profiles = {}
+
+            base = self._default_profile()
+            data = all_profiles.get(uid)
+
+            # Fallback para profile_file legado se for u_admin e não estiver no multi-perfil
+            if not data and uid == "u_admin" and os.path.exists(self.profile_file):
+                try:
+                    with open(self.profile_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                except Exception:
+                    pass
+
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(v, dict) and isinstance(base.get(k), dict):
+                        base[k].update(v)
+                    else:
+                        base[k] = v
+            return base
+
+    def save_profile(self, profile: Dict[str, Any], user_id: Optional[str] = None):
+        uid = user_id or "u_admin"
+        with self._lock:
+            all_profiles = {}
+            try:
+                if os.path.exists(self.user_profiles_file):
+                    with open(self.user_profiles_file, "r", encoding="utf-8") as f:
+                        all_profiles = json.load(f)
+            except Exception:
+                all_profiles = {}
+
+            all_profiles[uid] = profile
+            try:
+                with open(self.user_profiles_file, "w", encoding="utf-8") as f:
+                    json.dump(all_profiles, f, ensure_ascii=False, indent=2)
             except Exception as e:
-                logger.bind(tag=TAG).error(f"Erro ao salvar companion_profile.json: {e}")
+                logger.bind(tag=TAG).error(f"Erro ao salvar companion_user_profiles.json: {e}")
+
+            # Sincroniza com o arquivo legado se for u_admin
+            if uid == "u_admin":
+                try:
+                    with open(self.profile_file, "w", encoding="utf-8") as f:
+                        json.dump(profile, f, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
 
     def get_active_robot_conn(self):
         # 1. Tenta obter pelo proactive_service
@@ -286,6 +359,20 @@ class CompanionService:
             rs["is_sick"] = bool(deltas_or_fields["is_sick"])
         if "emotion_code" in deltas_or_fields:
             rs["emotion_code"] = deltas_or_fields["emotion_code"]
+            if deltas_or_fields["emotion_code"] not in ("neutral", "idle"):
+                # Restaura para neutral após alguns segundos para não travar a animação
+                asyncio.create_task(self._revert_emotion_code_later(5.0))
+
+    async def _revert_emotion_code_later(self, delay: float = 5.0):
+        try:
+            await asyncio.sleep(delay)
+            ps = getattr(self.console_handler, "proactive_service", None) if self.console_handler else None
+            if ps and ps.robot_state:
+                ps.robot_state["emotion_code"] = "neutral"
+                full = self.build_full_snapshot()
+                await self.broadcast_ws({"event": "state_update", "data": full})
+        except Exception:
+            pass
 
     def get_personality_key(self) -> str:
         st = self.get_robot_live_state()
@@ -331,6 +418,23 @@ class CompanionService:
         except Exception as e:
             logger.bind(tag=TAG).error(f"[Companion] Falha ao enviar pacote ao robo: {e}")
             return False
+
+    def notify_robot_speech(self, text: str):
+        if not text:
+            return
+        self.last_robot_speech = {
+            "text": text,
+            "timestamp": int(time.time() * 1000),
+        }
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                asyncio.run_coroutine_threadsafe(
+                    self.broadcast_ws({"event": "robot_speech", "speech": self.last_robot_speech}),
+                    loop
+                )
+        except Exception:
+            pass
 
     async def speak_on_robot(self, text: str, delay_sec: float = 0.0) -> bool:
         if not text:
@@ -461,7 +565,7 @@ class CompanionService:
             if self._speech_queue.empty():
                 await self.broadcast_ws({"event": "robot_speaking", "speaking": False})
 
-    def pick_quip(self, category: str, extra: str = "") -> str:
+    def pick_quip(self, category: str, extra: str = "", user_name: str = "") -> str:
         pers = self.get_personality_key()
         bank = {
             "feed_burger": {
@@ -568,20 +672,31 @@ class CompanionService:
         }
         group = bank.get(category, {})
         options = group.get(pers) or group.get("sarcastica") or [extra or "Bip bop!"]
-        return random.choice(options)
+        chosen = random.choice(options)
+        if user_name and user_name.strip():
+            clean = user_name.strip()
+            if clean.lower() not in chosen.lower():
+                if chosen.endswith("!"):
+                    chosen = f"{clean}, {chosen[0].lower() + chosen[1:]}"
+                else:
+                    chosen = f"{clean}! {chosen}"
+        return chosen
 
-    async def handle_feed(self, food_id: str) -> Dict[str, Any]:
+    async def handle_feed(self, food_id: str, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        if self.is_speaking():
+            return {"success": False, "error": "O robô está falando no momento. Aguarde ele terminar!"}
+
         food = FOOD_CATALOG.get(food_id)
         if not food:
             return {"success": False, "error": "Alimento inválido."}
 
-        profile = self.get_profile()
+        profile = self.get_profile(user_id=user_id)
         cost = int(food.get("cost", 0))
         if int(profile.get("botcoins", 0)) < cost:
             return {"success": False, "error": f"BotCoins insuficientes! Esse lanche custa {cost} 🪙. Vença jogos para ganhar moedas!"}
 
         profile["botcoins"] = max(0, int(profile.get("botcoins", 0)) - cost)
-
+        profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 2))
         profile["counters"]["feeds"] = int(profile["counters"].get("feeds", 0)) + 1
         unlocked_list = []
         a1 = self.unlock_achievement(profile, "first_meal")
@@ -592,7 +707,7 @@ class CompanionService:
             if a2:
                 unlocked_list.append(a2)
 
-        self.save_profile(profile)
+        self.save_profile(profile, user_id=user_id)
         self._update_cached_robot_state(
             hunger_gain=food["hunger_gain"],
             fun_gain=food["fun_gain"],
@@ -600,6 +715,10 @@ class CompanionService:
             bond_gain=2,
             emotion_code="embarrassed" if food_id == "pepper" else "happy",
         )
+
+        conn = self.get_active_robot_conn()
+        if conn and speaker_name:
+            conn.current_speaker = speaker_name
 
         emo = "embarrassed" if food_id == "pepper" else ("cold" if food_id == "ice_cream" else "happy")
         await self.send_to_robot(
@@ -616,38 +735,57 @@ class CompanionService:
         quip_key = f"feed_{food_id}" if f"feed_{food_id}" in [
             "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee", "feed_healthy", "feed_cake"
         ] else "feed_burger"
-        speech = self.pick_quip(quip_key)
+        speech = self.pick_quip(quip_key, user_name=speaker_name)
         asyncio.create_task(self.speak_on_robot(speech))
 
-        full = self.build_full_snapshot()
+        try:
+            from core.console.chat_service import get_chat_service
+            chat_svc = get_chat_service(self.data_dir)
+            chat_svc.add_interaction(
+                speaker=speaker_name or "Desconhecido",
+                user_message=f"Alimentou o robô com {food['name']} pelo App",
+                robot_response=speech,
+                proactive_tag="Alimentação App"
+            )
+        except Exception:
+            pass
+
+        full = self.build_full_snapshot(user_id=user_id)
         await self.broadcast_ws({"event": "state_update", "data": full, "unlocked": unlocked_list})
         return {"success": True, "speech": speech, "unlocked": unlocked_list, "data": full}
 
-    async def handle_heal(self, med_id: str) -> Dict[str, Any]:
+    async def handle_heal(self, med_id: str, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        if self.is_speaking():
+            return {"success": False, "error": "O robô está falando no momento. Aguarde ele terminar!"}
+
         med = MEDICINE_CATALOG.get(med_id)
         if not med:
             return {"success": False, "error": "Item médico inválido."}
 
-        profile = self.get_profile()
+        profile = self.get_profile(user_id=user_id)
         cost = int(med.get("cost", 0))
         if int(profile.get("botcoins", 0)) < cost:
             return {"success": False, "error": f"BotCoins insuficientes! Esse medicamento custa {cost} 🪙. Vença jogos para ganhar moedas!"}
 
         profile["botcoins"] = max(0, int(profile.get("botcoins", 0)) - cost)
-
+        profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 4))
         profile["counters"]["heals"] = int(profile["counters"].get("heals", 0)) + 1
         unlocked_list = []
         a1 = self.unlock_achievement(profile, "doctor_care")
         if a1:
             unlocked_list.append(a1)
 
-        self.save_profile(profile)
+        self.save_profile(profile, user_id=user_id)
         self._update_cached_robot_state(
             health_gain=med["health_gain"],
             bond_gain=4,
             is_sick=False if med["cures_sick"] else self.get_robot_live_state().get("is_sick", False),
             emotion_code="happy",
         )
+
+        conn = self.get_active_robot_conn()
+        if conn and speaker_name:
+            conn.current_speaker = speaker_name
 
         await self.send_to_robot(
             {
@@ -657,16 +795,32 @@ class CompanionService:
             },
             fallback_emotion="happy",
         )
-        speech = self.pick_quip("heal")
+        speech = self.pick_quip("heal", user_name=speaker_name)
         asyncio.create_task(self.speak_on_robot(speech))
 
-        full = self.build_full_snapshot()
+        try:
+            from core.console.chat_service import get_chat_service
+            chat_svc = get_chat_service(self.data_dir)
+            chat_svc.add_interaction(
+                speaker=speaker_name or "Desconhecido",
+                user_message=f"Cuidou da saúde do robô com {med['name']} pelo App",
+                robot_response=speech,
+                proactive_tag="Saúde App"
+            )
+        except Exception:
+            pass
+
+        full = self.build_full_snapshot(user_id=user_id)
         await self.broadcast_ws({"event": "state_update", "data": full, "unlocked": unlocked_list})
         return {"success": True, "speech": speech, "unlocked": unlocked_list, "data": full}
 
-    async def handle_pet(self) -> Dict[str, Any]:
-        profile = self.get_profile()
+    async def handle_pet(self, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        if self.is_speaking():
+            return {"success": False, "error": "O robô está falando no momento. Aguarde ele terminar!"}
+
+        profile = self.get_profile(user_id=user_id)
         profile["counters"]["pets"] = int(profile["counters"].get("pets", 0)) + 1
+        profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 3))
 
         unlocked_list = []
         if profile["counters"]["pets"] >= 5:
@@ -674,25 +828,42 @@ class CompanionService:
             if a1:
                 unlocked_list.append(a1)
 
-        self.save_profile(profile)
+        self.save_profile(profile, user_id=user_id)
         self._update_cached_robot_state(fun_gain=4, bond_gain=3, emotion_code="loving")
+
+        conn = self.get_active_robot_conn()
+        if conn and speaker_name:
+            conn.current_speaker = speaker_name
 
         await self.send_to_robot({"action": "pet"}, fallback_emotion="loving")
         speech = ""
         if profile["counters"]["pets"] % 2 == 1:
-            speech = self.pick_quip("pet")
+            speech = self.pick_quip("pet", user_name=speaker_name)
             asyncio.create_task(self.speak_on_robot(speech))
 
-        full = self.build_full_snapshot()
+        try:
+            if speech:
+                from core.console.chat_service import get_chat_service
+                chat_svc = get_chat_service(self.data_dir)
+                chat_svc.add_interaction(
+                    speaker=speaker_name or "Desconhecido",
+                    user_message="Fez carinho no robô pelo App",
+                    robot_response=speech,
+                    proactive_tag="Carinho App"
+                )
+        except Exception:
+            pass
+
+        full = self.build_full_snapshot(user_id=user_id)
         await self.broadcast_ws({"event": "state_update", "data": full, "unlocked": unlocked_list})
         return {"success": True, "speech": speech, "unlocked": unlocked_list, "data": full}
 
-    async def handle_accessory(self, acc_id: int) -> Dict[str, Any]:
+    async def handle_accessory(self, acc_id: int, user_id: str = None) -> Dict[str, Any]:
         item = next((a for a in ACCESSORY_CATALOG if a["id"] == acc_id), None)
         if not item:
             return {"success": False, "error": "Acessório não encontrado."}
 
-        profile = self.get_profile()
+        profile = self.get_profile(user_id=user_id)
         owned = profile.setdefault("owned_accessories", [0])
         unlocked_list = []
 
@@ -709,7 +880,7 @@ class CompanionService:
             if a1:
                 unlocked_list.append(a1)
 
-        self.save_profile(profile)
+        self.save_profile(profile, user_id=user_id)
         await self.send_to_robot({"action": "accessory", "accessory_id": acc_id}, fallback_emotion="happy")
 
         if acc_id != 0:
@@ -718,7 +889,7 @@ class CompanionService:
         else:
             speech = "Voltando pro meu rostinho clássico natural!"
 
-        full = self.build_full_snapshot()
+        full = self.build_full_snapshot(user_id=user_id)
         await self.broadcast_ws({"event": "state_update", "data": full, "unlocked": unlocked_list})
         return {"success": True, "speech": speech, "unlocked": unlocked_list, "data": full}
 
@@ -777,13 +948,17 @@ class CompanionService:
         except Exception:
             pass
 
-    async def handle_pomodoro(self, active: bool, duration_min: int = 25) -> Dict[str, Any]:
-        profile = self.get_profile()
+    async def handle_pomodoro(self, active: bool, duration_min: int = 25, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        profile = self.get_profile(user_id=user_id)
         unlocked_list = []
         now = int(time.time())
 
         if self._pomodoro_task and not self._pomodoro_task.done():
             self._pomodoro_task.cancel()
+
+        conn = self.get_active_robot_conn()
+        if conn and speaker_name:
+            conn.current_speaker = speaker_name
 
         if active:
             duration_min = max(1, min(120, int(duration_min)))
@@ -798,12 +973,12 @@ class CompanionService:
             a1 = self.unlock_achievement(profile, "focus_buddy")
             if a1:
                 unlocked_list.append(a1)
-            self.save_profile(profile)
+            self.save_profile(profile, user_id=user_id)
 
             await self.send_to_robot({"action": "pomodoro", "active": True, "duration_minutes": duration_min})
-            speech = f"Modo foco ativado por {duration_min} minutos! Já botei meus óculos de leitura e vou ficar quietinho estudando com você."
+            speech = f"Modo foco ativado por {duration_min} minutos, {speaker_name or 'amigo'}! Já botei meus óculos de leitura e vou ficar quietinho estudando com você."
             asyncio.create_task(self.speak_on_robot(speech))
-            self._pomodoro_task = asyncio.create_task(self._watch_pomodoro_completion(duration_min * 60))
+            self._pomodoro_task = asyncio.create_task(self._watch_pomodoro_completion(duration_min * 60, user_id=user_id, speaker_name=speaker_name))
         else:
             profile["pomodoro"] = {
                 "active": False,
@@ -812,43 +987,544 @@ class CompanionService:
                 "started_at": 0,
                 "ends_at": 0,
             }
-            self.save_profile(profile)
+            self.save_profile(profile, user_id=user_id)
             await self.send_to_robot({"action": "pomodoro", "active": False, "duration_minutes": 0})
-            speech = "Sessão Pomodoro encerrada! Bora esticar as costas."
+            speech = f"Sessão Pomodoro encerrada, {speaker_name or 'amigo'}! Bora esticar as costas."
             asyncio.create_task(self.speak_on_robot(speech))
 
-        full = self.build_full_snapshot()
+        full = self.build_full_snapshot(user_id=user_id)
         await self.broadcast_ws({"event": "state_update", "data": full, "unlocked": unlocked_list})
         return {"success": True, "speech": speech, "unlocked": unlocked_list, "data": full}
 
-    async def _watch_pomodoro_completion(self, wait_sec: int):
+    async def _watch_pomodoro_completion(self, wait_sec: int, user_id: str = None, speaker_name: str = None):
         try:
             await asyncio.sleep(wait_sec)
-            profile = self.get_profile()
+            profile = self.get_profile(user_id=user_id)
             if profile.get("pomodoro", {}).get("active"):
                 profile["pomodoro"]["active"] = False
                 profile["botcoins"] = int(profile.get("botcoins", 0)) + 25
-                self.save_profile(profile)
+                profile["bond_points"] = max(0, min(120, int(profile.get("bond_points", 40)) + 5))
+                self.save_profile(profile, user_id=user_id)
                 self._update_cached_robot_state(fun_gain=10, bond_gain=5, emotion_code="happy")
                 await self.send_to_robot({"action": "overlay", "overlay_type": "victory", "duration_ms": 5000})
-                await self.speak_on_robot("Missão cumprida! Terminamos o Pomodoro! Levanta um pouco, bebe uma água e aproveita suas vinte e cinco moedas de bônus!")
-                await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot()})
+                await self.speak_on_robot(f"Missão cumprida, {speaker_name or 'amigo'}! Terminamos o Pomodoro! Levanta um pouco, bebe uma água e aproveita suas vinte e cinco moedas de bônus!")
+                await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot(user_id=user_id)})
         except asyncio.CancelledError:
             pass
 
-    def build_full_snapshot(self) -> Dict[str, Any]:
-        profile = self.get_profile()
+    def get_active_timer_snapshot(self) -> Optional[Dict[str, Any]]:
+        if not self.active_timer or not self.active_timer.get("active"):
+            return None
+        now_ts = int(time.time())
+        if self.active_timer.get("paused"):
+            rem = max(0, int(self.active_timer.get("remaining_sec", 0)))
+        else:
+            rem = max(0, int(self.active_timer.get("ends_at", 0) - now_ts))
+            self.active_timer["remaining_sec"] = rem
+        if rem <= 0 and not self.active_timer.get("paused"):
+            self.active_timer["active"] = False
+            return None
+        snap = dict(self.active_timer)
+        snap["remaining_sec"] = rem
+        return snap
+
+    async def handle_timer(self, action: str, duration_sec: int = 300, label: str = "Timer", user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
+        now = int(time.time())
+        clean_label = str(label or "Timer").strip()
+
+        if action in ["cancel", "stop"]:
+            if self._timer_task and not self._timer_task.done():
+                self._timer_task.cancel()
+            self.active_timer = None
+            conn = self.get_active_robot_conn()
+            if conn and getattr(conn, "mcp_client", None):
+                try:
+                    from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
+                    await call_mcp_tool(
+                        conn,
+                        conn.mcp_client,
+                        "self_stop_timer",
+                        "{}",
+                        timeout=5,
+                    )
+                except Exception as ex:
+                    logger.bind(tag=TAG).debug(f"Erro ao cancelar timer no robô via MCP: {ex}")
+
+            try:
+                await self.send_to_robot({"action": "timer", "active": False})
+            except Exception:
+                pass
+
+            try:
+                await self.speak_on_robot(f"Timer cancelado!")
+            except Exception:
+                pass
+
+            await self.broadcast_ws({
+                "event": "timer_cancelled",
+                "message": "Timer cancelado."
+            })
+            return {"success": True, "active_timer": None}
+
+        if action == "pause":
+            if self.active_timer and self.active_timer.get("active") and not self.active_timer.get("paused"):
+                rem = max(1, int(self.active_timer.get("ends_at", now) - now))
+                self.active_timer["paused"] = True
+                self.active_timer["remaining_sec"] = rem
+                if self._timer_task and not self._timer_task.done():
+                    self._timer_task.cancel()
+                snap = self.get_active_timer_snapshot()
+                await self.broadcast_ws({"event": "timer_paused", "active_timer": snap})
+                return {"success": True, "active_timer": snap}
+            return {"success": False, "error": "Nenhum timer ativo para pausar."}
+
+        if action == "resume":
+            if self.active_timer and self.active_timer.get("active") and self.active_timer.get("paused"):
+                rem = max(1, int(self.active_timer.get("remaining_sec", 60)))
+                self.active_timer["paused"] = False
+                self.active_timer["ends_at"] = now + rem
+                lbl = self.active_timer.get("label", "Timer")
+                spk = self.active_timer.get("speaker_name", speaker_name)
+                self._timer_task = asyncio.create_task(self._timer_worker(rem, lbl, spk))
+                snap = self.get_active_timer_snapshot()
+                await self.broadcast_ws({"event": "timer_resumed", "active_timer": snap})
+                return {"success": True, "active_timer": snap}
+            return {"success": False, "error": "Timer não está pausado."}
+
+        if action == "add":
+            if self.active_timer and self.active_timer.get("active"):
+                add_sec = max(10, int(duration_sec or 60))
+                if self.active_timer.get("paused"):
+                    self.active_timer["remaining_sec"] = int(self.active_timer.get("remaining_sec", 0)) + add_sec
+                    self.active_timer["duration_sec"] = int(self.active_timer.get("duration_sec", 0)) + add_sec
+                else:
+                    self.active_timer["ends_at"] = int(self.active_timer.get("ends_at", now)) + add_sec
+                    self.active_timer["duration_sec"] = int(self.active_timer.get("duration_sec", 0)) + add_sec
+                    rem = max(1, int(self.active_timer["ends_at"] - now))
+                    lbl = self.active_timer.get("label", "Timer")
+                    spk = self.active_timer.get("speaker_name", speaker_name)
+                    if self._timer_task and not self._timer_task.done():
+                        self._timer_task.cancel()
+                    self._timer_task = asyncio.create_task(self._timer_worker(rem, lbl, spk))
+                snap = self.get_active_timer_snapshot()
+                await self.broadcast_ws({"event": "timer_updated", "active_timer": snap})
+                return {"success": True, "active_timer": snap}
+            return {"success": False, "error": "Nenhum timer ativo."}
+
+        if self._timer_task and not self._timer_task.done():
+            self._timer_task.cancel()
+
+        duration_sec = max(10, min(86400, int(duration_sec)))
+        ends_at = now + duration_sec
+        self.active_timer = {
+            "active": True,
+            "paused": False,
+            "duration_sec": duration_sec,
+            "started_at": now,
+            "ends_at": ends_at,
+            "remaining_sec": duration_sec,
+            "label": clean_label,
+            "speaker_name": speaker_name or "Amigo",
+        }
+
+        # Notifica o robô físico via MCP (ativa a tela de contagem regressiva)
+        conn = self.get_active_robot_conn()
+        if conn and getattr(conn, "mcp_client", None):
+            try:
+                from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
+                await call_mcp_tool(
+                    conn,
+                    conn.mcp_client,
+                    "self_start_timer",
+                    json.dumps({"duration_seconds": duration_sec, "label": clean_label}),
+                    timeout=5,
+                )
+            except Exception as ex:
+                logger.bind(tag=TAG).debug(f"Erro ao disparar self_start_timer no robô via MCP: {ex}")
+
+        # Envia protocolo companion para o display
+        try:
+            await self.send_to_robot({
+                "action": "timer",
+                "active": True,
+                "duration_seconds": duration_sec,
+                "label": clean_label,
+            })
+        except Exception:
+            pass
+
+        # Fala de confirmação no robô
+        min_val = duration_sec // 60
+        sec_val = duration_sec % 60
+        tempo_txt = f"{min_val} minuto" if min_val == 1 else f"{min_val} minutos"
+        if sec_val > 0:
+            tempo_txt += f" e {sec_val} segundos"
+        try:
+            await self.speak_on_robot(f"Timer de {clean_label} iniciado para {tempo_txt}!")
+        except Exception:
+            pass
+
+        self._timer_task = asyncio.create_task(self._timer_worker(duration_sec, clean_label, speaker_name))
+
+        timer_snap = self.get_active_timer_snapshot()
+        await self.broadcast_ws({
+            "event": "timer_started",
+            "active_timer": timer_snap,
+        })
+        return {"success": True, "active_timer": timer_snap}
+
+    async def _timer_worker(self, duration_sec: int, label: str, speaker_name: Optional[str]):
+        try:
+            await asyncio.sleep(duration_sec)
+            self.active_timer = None
+            alert_text = f"⏰ Atenção, {speaker_name or 'pessoal'}! O timer de {label} terminou!"
+            self.last_robot_speech = {
+                "text": alert_text,
+                "speaker": speaker_name or "Robô",
+                "timestamp": int(time.time() * 1000),
+            }
+            await self.broadcast_ws({
+                "event": "timer_expired",
+                "label": label,
+                "duration_sec": duration_sec,
+                "speech": alert_text,
+            })
+            await self.speak_on_robot(alert_text)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            logger.error(f"Erro no timer_worker: {e}")
+
+    async def sync_timer_from_robot(self, duration_sec: int, label: str = "Timer", speaker_name: Optional[str] = None):
+        """Sincroniza um timer disparado diretamente pelo robô (comando de voz ou MCP) com o Companion App."""
+        now = int(time.time())
+        duration_sec = max(5, int(duration_sec))
+        clean_label = str(label or "Timer").strip()
+
+        if self._timer_task and not self._timer_task.done():
+            self._timer_task.cancel()
+
+        self.active_timer = {
+            "label": clean_label,
+            "duration_sec": duration_sec,
+            "started_at": now,
+            "ends_at": now + duration_sec,
+            "paused": False,
+            "active": True,
+            "created_by": speaker_name or "Robô",
+        }
+
+        self._timer_task = asyncio.create_task(self._timer_worker(duration_sec, clean_label, speaker_name))
+
+        timer_snap = self.get_active_timer_snapshot()
+        await self.broadcast_ws({
+            "event": "timer_started",
+            "active_timer": timer_snap,
+        })
+        logger.bind(tag=TAG).info(f"Timer sincronizado a partir do robô físico: {clean_label} ({duration_sec}s)")
+        return timer_snap
+
+    async def sync_stop_timer_from_robot(self):
+        """Cancela/para o timer no Companion App quando interrompido no robô físico."""
+        if self._timer_task and not self._timer_task.done():
+            self._timer_task.cancel()
+        self.active_timer = None
+        await self.broadcast_ws({
+            "event": "timer_cancelled",
+            "message": "Timer cancelado pelo robô."
+        })
+        logger.bind(tag=TAG).info("Timer cancelado a partir do robô físico.")
+        return {"success": True, "active_timer": None}
+
+    def get_ha_credentials(self):
+        for cfg_path in ["data/.config.yaml", "config.yaml"]:
+            if os.path.exists(cfg_path):
+                cfg = read_config(cfg_path) or {}
+                ha = cfg.get("plugins", {}).get("home_assistant", {})
+                base_url = str(ha.get("base_url") or "http://homeassistant.local").rstrip("/")
+                api_key = ha.get("api_key")
+                if api_key:
+                    return base_url, api_key
+        return "http://homeassistant.local", ""
+
+    async def ha_get_shopping_list(self) -> Dict[str, Any]:
+        base_url, api_key = self.get_ha_credentials()
+        if not api_key:
+            return {"success": False, "error": "Chave de API do Home Assistant não encontrada."}
+        url = f"{base_url}/api/services/todo/get_items?return_response"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {"entity_id": "todo.shopping_list", "status": ["needs_action", "completed"]}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                items = data.get("service_response", {}).get("todo.shopping_list", {}).get("items", [])
+                return {"success": True, "items": items}
+            return {"success": False, "error": f"Erro HA {resp.status_code}: {resp.text}"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def ha_add_shopping_list_item(self, item: str) -> Dict[str, Any]:
+        base_url, api_key = self.get_ha_credentials()
+        if not api_key:
+            return {"success": False, "error": "Chave de API do Home Assistant não encontrada."}
+        item_clean = (item or "").strip()
+        if not item_clean:
+            return {"success": False, "error": "Nome do item não pode ser vazio."}
+        url = f"{base_url}/api/services/todo/add_item"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+                resp = await client.post(url, headers=headers, json={"entity_id": "todo.shopping_list", "item": item_clean})
+            if resp.status_code == 200:
+                return await self.ha_get_shopping_list()
+            return {"success": False, "error": f"Erro HA {resp.status_code}: {resp.text}"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def ha_remove_shopping_list_item(self, item: str) -> Dict[str, Any]:
+        base_url, api_key = self.get_ha_credentials()
+        if not api_key:
+            return {"success": False, "error": "Chave de API do Home Assistant não encontrada."}
+        item_clean = (item or "").strip()
+        url = f"{base_url}/api/services/todo/remove_item"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+                resp = await client.post(url, headers=headers, json={"entity_id": "todo.shopping_list", "item": item_clean})
+            if resp.status_code == 200:
+                return await self.ha_get_shopping_list()
+            return {"success": False, "error": f"Erro HA {resp.status_code}: {resp.text}"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def ha_update_shopping_list_item(self, item: str, status: str = "completed") -> Dict[str, Any]:
+        base_url, api_key = self.get_ha_credentials()
+        if not api_key:
+            return {"success": False, "error": "Chave de API do Home Assistant não encontrada."}
+        item_clean = (item or "").strip()
+        url = f"{base_url}/api/services/todo/update_item"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.0, connect=3.0)) as client:
+                resp = await client.post(url, headers=headers, json={"entity_id": "todo.shopping_list", "item": item_clean, "status": status})
+            if resp.status_code == 200:
+                return await self.ha_get_shopping_list()
+            return {"success": False, "error": f"Erro HA {resp.status_code}: {resp.text}"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def ha_get_media_players(self) -> List[Dict[str, Any]]:
+        base_url, api_key = self.get_ha_credentials()
+        if not api_key:
+            return [
+                {"entity_id": "media_player.home", "name": "Google Home da Sala", "state": "unknown", "type": "speaker"},
+                {"entity_id": "media_player.tv", "name": "TV da Sala", "state": "unknown", "type": "tv"},
+                {"entity_id": "media_player.projetor_quarto", "name": "Projetor do Quarto", "state": "unknown", "type": "projector"},
+            ]
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.0)) as client:
+                resp = await client.get(f"{base_url}/api/states", headers=headers)
+            if resp.status_code == 200:
+                mps = []
+                for s in resp.json():
+                    eid = s.get("entity_id", "")
+                    if eid.startswith("media_player."):
+                        fname = s.get("attributes", {}).get("friendly_name", eid)
+                        ptype = "speaker" if ("home" in eid or "mini" in eid or "som" in eid) else ("tv" if "tv" in eid else "projector")
+                        mps.append({
+                            "entity_id": eid,
+                            "name": fname,
+                            "state": s.get("state", "off"),
+                            "type": ptype,
+                            "volume_level": s.get("attributes", {}).get("volume_level", 0.5),
+                        })
+                if mps:
+                    return mps
+        except Exception:
+            pass
+        return [
+            {"entity_id": "media_player.home", "name": "Google Home da Sala", "state": "off", "type": "speaker"},
+            {"entity_id": "media_player.tv", "name": "TV da Sala", "state": "off", "type": "tv"},
+            {"entity_id": "media_player.projetor_quarto", "name": "Projetor do Quarto", "state": "off", "type": "projector"},
+        ]
+
+    async def ha_play_media(self, entity_id: str, media_url: str) -> Dict[str, Any]:
+        media_url = (media_url or "").strip()
+        if not media_url:
+            return {"success": False, "error": "URL do YouTube ou mídia não informada."}
+
+        # 1. Tenta reproduzir usando o pipeline completo do hass_play_music (Direct Cast, MASS e HA)
+        play_res = None
+        try:
+            from plugins_func.functions.hass_play_music import handle_hass_play_music
+            conn = self.get_active_robot_conn()
+            play_res = await handle_hass_play_music(conn, entity_id, media_url)
+            if play_res and "Reproduzindo" in play_res:
+                self.active_media = {
+                    "entity_id": entity_id,
+                    "url": media_url,
+                    "title": "Música no " + ("Google Home" if "home" in entity_id else "Dispositivo"),
+                    "device": "Google Home" if "home" in entity_id else "TV",
+                    "device_type": "speaker" if "home" in entity_id else "tv",
+                    "state": "playing",
+                    "updated_at": int(time.time()),
+                }
+                await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot()})
+                return {"success": True, "message": play_res, "active_media": self.active_media}
+            elif play_res and "Não foi possível" not in play_res:
+                self.active_media = {
+                    "entity_id": entity_id,
+                    "url": media_url,
+                    "title": "Música no " + ("Google Home" if "home" in entity_id else "Dispositivo"),
+                    "device": "Google Home" if "home" in entity_id else "TV",
+                    "device_type": "speaker" if "home" in entity_id else "tv",
+                    "state": "playing",
+                    "updated_at": int(time.time()),
+                }
+                await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot()})
+                return {"success": True, "message": play_res, "active_media": self.active_media}
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Erro ao delegar para handle_hass_play_music: {e}")
+            play_res = str(e)
+
+        # 2. Fallback genérico direto no Home Assistant se necessário
+        base_url, api_key = self.get_ha_credentials()
+        if base_url and api_key:
+            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            fallback_url = f"{base_url}/api/services/media_player/play_media"
+            for ct in ["music", "video"]:
+                try:
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.0)) as client:
+                        resp = await client.post(
+                            fallback_url,
+                            headers=headers,
+                            json={
+                                "entity_id": entity_id,
+                                "media_content_id": media_url,
+                                "media_content_type": ct,
+                            }
+                        )
+                    if resp.status_code == 200:
+                        self.active_media = {
+                            "entity_id": entity_id,
+                            "url": media_url,
+                            "title": "Música no " + ("Google Home" if "home" in entity_id else "Dispositivo"),
+                            "device": "Google Home" if "home" in entity_id else "TV",
+                            "device_type": "speaker" if "home" in entity_id else "tv",
+                            "state": "playing",
+                            "updated_at": int(time.time()),
+                        }
+                        await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot()})
+                        return {"success": True, "message": f"Reprodução iniciada ({ct}) em {entity_id}!", "active_media": self.active_media}
+                except Exception:
+                    pass
+
+        return {"success": False, "error": play_res or f"Não foi possível iniciar a reprodução em {entity_id}."}
+
+    async def ha_control_media(self, entity_id: str, action: str) -> Dict[str, Any]:
+        base_url, api_key = self.get_ha_credentials()
+        if not base_url or not api_key:
+            return {"success": False, "error": "Home Assistant não configurado."}
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        act_map = {
+            "play": ["media_play"],
+            "pause": ["media_pause", "media_play_pause"],
+            "stop": ["media_stop", "turn_off"],
+            "toggle": ["media_play_pause", "media_play"],
+        }
+        candidates = act_map.get(action, ["media_play_pause"])
+        for service_act in candidates:
+            url = f"{base_url}/api/services/media_player/{service_act}"
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=1.5)) as client:
+                    resp = await client.post(url, headers=headers, json={"entity_id": entity_id})
+                if resp.status_code == 200:
+                    if action == "stop":
+                        self.active_media = None
+                    elif action == "pause":
+                        if self.active_media:
+                            self.active_media["state"] = "paused"
+                        else:
+                            self.active_media = {"entity_id": entity_id, "state": "paused", "title": "Música pausada"}
+                    elif action in ["play", "toggle"]:
+                        if self.active_media:
+                            self.active_media["state"] = "playing"
+                        else:
+                            self.active_media = {"entity_id": entity_id, "state": "playing", "title": "Música"}
+                    await self.broadcast_ws({"event": "state_update", "data": self.build_full_snapshot()})
+                    return {"success": True, "active_media": self.active_media}
+            except Exception:
+                pass
+        return {"success": False, "error": f"Não foi possível executar {action} em {entity_id}."}
+
+    def get_playlists(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        prof = self.get_profile(user_id=user_id)
+        pls = prof.get("playlists")
+        if not pls or not isinstance(pls, list):
+            return list(DEFAULT_PLAYLISTS)
+        return pls
+
+    def save_playlists(self, playlists: List[Dict[str, Any]], user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        prof = self.get_profile(user_id=user_id)
+        clean_pls = []
+        for p in (playlists or []):
+            if isinstance(p, dict) and p.get("name") and p.get("url"):
+                clean_pls.append({
+                    "id": str(p.get("id") or f"pl_{uuid.uuid4().hex[:8]}"),
+                    "name": str(p["name"]).strip()[:40],
+                    "url": str(p["url"]).strip(),
+                })
+        if not clean_pls:
+            clean_pls = list(DEFAULT_PLAYLISTS)
+        prof["playlists"] = clean_pls
+        self.save_profile(prof, user_id=user_id)
+        return clean_pls
+
+    def build_full_snapshot(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        profile = self.get_profile(user_id=user_id)
         # Verifica expiração passiva do pomodoro
         pomo = profile.get("pomodoro", {})
         if pomo.get("active") and pomo.get("ends_at", 0) > 0 and time.time() >= pomo["ends_at"]:
             pomo["active"] = False
-            self.save_profile(profile)
+            self.save_profile(profile, user_id=user_id)
+
+        live_robot = self.get_robot_live_state()
+        live_robot["bond_points"] = int(profile.get("bond_points", 40))
+        live_robot["accessory_id"] = int(profile.get("equipped_accessory", 0))
+
+        active_media = None
+        active_media_list = []
+        try:
+            from core.console.media_service import get_media_service
+            ms = get_media_service()
+            if ms:
+                items = ms.query_home_assistant_media()
+                if items:
+                    ms.active_media_info = items
+                    active_media_list = items
+                elif ms.active_media_info:
+                    active_media_list = list(ms.active_media_info)
+        except Exception:
+            pass
+
+        if not active_media_list and self.active_media:
+            active_media_list = [dict(self.active_media)]
+
+        if active_media_list:
+            active_media = active_media_list[0]
 
         return {
             "profile": profile,
-            "robot": self.get_robot_live_state(),
+            "robot": live_robot,
             "routine": self.get_current_routine(),
             "last_speech": self.last_robot_speech,
+            "active_timer": self.get_active_timer_snapshot(),
+            "active_media": active_media,
+            "active_media_list": active_media_list,
+            "playlists": self.get_playlists(user_id=user_id),
             "catalogs": {
                 "foods": list(FOOD_CATALOG.values()),
                 "medicines": list(MEDICINE_CATALOG.values()),
@@ -863,13 +1539,20 @@ class CompanionService:
         if not self.ws_clients:
             return
         dead = []
-        raw = json.dumps(message, ensure_ascii=False)
+        is_state_update = message.get("event") == "state_update"
+        raw_general = json.dumps(message, ensure_ascii=False)
         for ws in list(self.ws_clients):
             try:
                 if ws.closed:
                     dead.append(ws)
                 else:
-                    await ws.send_str(raw)
+                    if is_state_update:
+                        uid = getattr(ws, "get", lambda k: None)("user_id") or "u_admin"
+                        msg_copy = dict(message)
+                        msg_copy["data"] = self.build_full_snapshot(user_id=uid)
+                        await ws.send_str(json.dumps(msg_copy, ensure_ascii=False))
+                    else:
+                        await ws.send_str(raw_general)
             except Exception:
                 dead.append(ws)
         for d in dead:

@@ -1,16 +1,20 @@
-import os, json, uuid
+import os
+import json
+import uuid
+import socket
 from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import requests
-from google import generativeai as genai
-from google.generativeai import types, GenerationConfig
+import urllib3.util.connection
+from requests import RequestException
 
 from core.providers.llm.base import LLMProviderBase
 from core.utils.util import check_model_key
 from config.logger import setup_logging
-from google.generativeai.types import GenerateContentResponse
-from requests import RequestException
+
+# Força IPv4 para evitar o timeout de 21 segundos de fallback IPv6 no Windows ao acessar a API do Google
+urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
 
 log = setup_logging()
 TAG = __name__
@@ -18,17 +22,13 @@ TAG = __name__
 
 def test_proxy(proxy_url: str, test_url: str) -> bool:
     try:
-        resp = requests.get(test_url, proxies={"http": proxy_url, "https": proxy_url})
+        resp = requests.get(test_url, proxies={"http": proxy_url, "https": proxy_url}, timeout=5)
         return 200 <= resp.status_code < 400
     except RequestException:
         return False
 
 
 def setup_proxy_env(http_proxy: str | None, https_proxy: str | None):
-    """
-    分别测试 HTTP 和 HTTPS 代理是否可用，并设置环境变量。
-    如果 HTTPS 代理不可用但 HTTP 可用，会将 HTTPS_PROXY 也指向 HTTP。
-    """
     test_http_url = "http://www.google.com"
     test_https_url = "https://www.google.com"
 
@@ -38,37 +38,28 @@ def setup_proxy_env(http_proxy: str | None, https_proxy: str | None):
         ok_http = test_proxy(http_proxy, test_http_url)
         if ok_http:
             os.environ["HTTP_PROXY"] = http_proxy
-            log.bind(tag=TAG).info(f"配置提供的Gemini HTTPS代理连通成功: {http_proxy}")
         else:
-            log.bind(tag=TAG).warning(f"配置提供的Gemini HTTP代理不可用: {http_proxy}")
+            log.bind(tag=TAG).warning(f"Proxy HTTP Gemini indisponível: {http_proxy}")
 
     if https_proxy:
         ok_https = test_proxy(https_proxy, test_https_url)
         if ok_https:
             os.environ["HTTPS_PROXY"] = https_proxy
-            log.bind(tag=TAG).info(f"配置提供的Gemini HTTPS代理连通成功: {https_proxy}")
         else:
-            log.bind(tag=TAG).warning(
-                f"配置提供的Gemini HTTPS代理不可用: {https_proxy}"
-            )
+            log.bind(tag=TAG).warning(f"Proxy HTTPS Gemini indisponível: {https_proxy}")
 
-    # 如果https_proxy不可用，但http_proxy可用且能走通https，则复用http_proxy作为https_proxy
     if ok_http and not ok_https:
         if test_proxy(http_proxy, test_https_url):
             os.environ["HTTPS_PROXY"] = http_proxy
             ok_https = True
-            log.bind(tag=TAG).info(f"复用HTTP代理作为HTTPS代理: {http_proxy}")
 
     if not ok_http and not ok_https:
-        log.bind(tag=TAG).error(
-            f"Gemini 代理设置失败: HTTP 和 HTTPS 代理都不可用，请检查配置"
-        )
-        raise RuntimeError("HTTP 和 HTTPS 代理都不可用，请检查配置")
+        raise RuntimeError("Proxy HTTP e HTTPS indisponíveis para Gemini")
 
 
 class LLMProvider(LLMProviderBase):
     def __init__(self, cfg: Dict[str, Any]):
-        self.model_name = cfg.get("model_name", "gemini-2.0-flash")
+        self.model_name = cfg.get("model_name", "gemini-2.5-flash")
         self.api_key = cfg["api_key"]
         http_proxy = cfg.get("http_proxy")
         https_proxy = cfg.get("https_proxy")
@@ -78,57 +69,80 @@ class LLMProvider(LLMProviderBase):
             log.bind(tag=TAG).error(model_key_msg)
 
         if http_proxy or https_proxy:
-            log.bind(tag=TAG).info(
-                f"检测到Gemini代理配置，开始测试代理连通性和设置代理环境..."
-            )
             setup_proxy_env(http_proxy, https_proxy)
-            log.bind(tag=TAG).info(
-                f"Gemini 代理设置成功 - HTTP: {http_proxy}, HTTPS: {https_proxy}"
-            )
-        # 配置API密钥
-        genai.configure(api_key=self.api_key)
 
-        # 设置请求超时（秒）
-        self.timeout = cfg.get("timeout", 120)  # 默认120秒
-
-        # 创建模型实例
-        self.model = genai.GenerativeModel(self.model_name)
-
-        self.gen_cfg = GenerationConfig(
-            temperature=0.7,
-            top_p=0.9,
-            top_k=40,
-            max_output_tokens=2048,
-        )
+        self.timeout = cfg.get("timeout", 30)
+        self.session = requests.Session()
+        self.gen_cfg = {
+            "temperature": 0.7,
+            "topP": 0.9,
+            "topK": 40,
+            "maxOutputTokens": 1024,
+        }
 
     @staticmethod
-    def _build_tools(funcs: List[Dict[str, Any]] | None):
+    def _clean_schema(schema_dict):
+        """Limpa recursivamente o JSON Schema mantendo apenas campos suportados pela API REST do Gemini."""
+        if not isinstance(schema_dict, dict):
+            return schema_dict
+        ALLOWED_KEYS = {
+            "type", "format", "description", "nullable", "enum",
+            "properties", "required", "items"
+        }
+        cleaned = {}
+        for k, v in schema_dict.items():
+            if k in ALLOWED_KEYS:
+                if k == "properties" and isinstance(v, dict):
+                    cleaned["properties"] = {
+                        prop_name: LLMProvider._clean_schema(prop_val)
+                        for prop_name, prop_val in v.items()
+                    }
+                elif k == "items" and isinstance(v, dict):
+                    cleaned["items"] = LLMProvider._clean_schema(v)
+                else:
+                    cleaned[k] = v
+        if "type" not in cleaned and "properties" in cleaned:
+            cleaned["type"] = "object"
+        return cleaned
+
+    @classmethod
+    def _build_tools(cls, funcs):
         if not funcs:
             return None
-        return [
-            types.Tool(
-                function_declarations=[
-                    types.FunctionDeclaration(
-                        name=f["function"]["name"],
-                        description=f["function"]["description"],
-                        parameters=f["function"]["parameters"],
-                    )
-                    for f in funcs
-                ]
-            )
-        ]
 
-    # Gemini文档提到，无需维护session-id，直接用dialogue拼接而成
+        declarations = []
+        for f in funcs:
+            if not isinstance(f, dict):
+                continue
+            func_data = f.get("function", {}) if "function" in f else f
+            name = func_data.get("name")
+            if not name:
+                continue
+            desc = func_data.get("description", "")
+            raw_params = func_data.get("parameters", {"type": "object", "properties": {}})
+            cleaned_params = cls._clean_schema(raw_params)
+
+            decl = {
+                "name": name,
+                "description": desc,
+                "parameters": cleaned_params,
+            }
+            declarations.append(decl)
+
+        if not declarations:
+            return None
+        return [{"functionDeclarations": declarations}]
+
     def response(self, session_id, dialogue, **kwargs):
-        yield from self._generate(dialogue, None)
+        yield from self._generate(dialogue, None, is_function_call=False)
 
     def response_with_functions(self, session_id, dialogue, functions=None):
-        yield from self._generate(dialogue, self._build_tools(functions))
+        yield from self._generate(dialogue, self._build_tools(functions), is_function_call=True)
 
-    def _generate(self, dialogue, tools):
+    def _generate(self, dialogue, tools, is_function_call=False):
         role_map = {"assistant": "model", "user": "user"}
         contents: list = []
-        # 拼接对话
+
         for m in dialogue:
             r = m["role"]
 
@@ -137,77 +151,189 @@ class LLMProvider(LLMProviderBase):
                 contents.append(
                     {
                         "role": "model",
-                        "parts": [
-                            {
-                                "function_call": {
-                                    "name": tc["function"]["name"],
-                                    "args": json.loads(tc["function"]["arguments"]),
-                                }
-                            }
-                        ],
+                        "parts": [{"text": f"[SYSTEM NOTE: The assistant successfully executed the tool {tc['function']['name']} with arguments {tc['function']['arguments']} in a previous turn.]"}]
                     }
                 )
                 continue
 
             if r == "tool":
+                text = f"Tool response: {str(m.get('content', ''))}"
+                if m is dialogue[-1]:
+                    text += "\n\n[CRITICAL INSTRUCTION: You MUST respond in Brazilian Portuguese (PT-BR). Do NOT output any Chinese characters!]"
                 contents.append(
                     {
-                        "role": "model",
-                        "parts": [{"text": str(m.get("content", ""))}],
+                        "role": "user",
+                        "parts": [{"text": text}]
                     }
                 )
                 continue
 
+            text = str(m.get("content", ""))
+            if r == "user" and m is dialogue[-1]:
+                text += "\n\n[CRITICAL INSTRUCTION: You MUST respond in Brazilian Portuguese (PT-BR). Do NOT output any Chinese characters!]"
+
             contents.append(
                 {
                     "role": role_map.get(r, "user"),
-                    "parts": [{"text": str(m.get("content", ""))}],
+                    "parts": [{"text": text}]
                 }
             )
 
-        stream: GenerateContentResponse = self.model.generate_content(
-            contents=contents,
-            generation_config=self.gen_cfg,
-            tools=tools,
-            stream=True,
-            timeout=self.timeout,
-        )
+        merged_contents = []
+        for c in contents:
+            if not c.get("parts") or not c["parts"][0].get("text"):
+                continue
+            if merged_contents and merged_contents[-1]["role"] == c["role"]:
+                merged_contents[-1]["parts"][0]["text"] += "\n" + c["parts"][0]["text"]
+            else:
+                merged_contents.append(c)
+
+        while merged_contents and merged_contents[0]["role"] != "user":
+            merged_contents.pop(0)
+
+        if merged_contents and merged_contents[-1]["role"] == "model":
+            merged_contents.append({
+                "role": "user",
+                "parts": [{"text": "Por favor, continue e responda ao usuário em português do Brasil confirmando a ação."}]
+            })
+
+        if not merged_contents:
+            merged_contents = [{"role": "user", "parts": [{"text": "Olá"}]}]
+
+        payload: Dict[str, Any] = {
+            "contents": merged_contents,
+            "generationConfig": self.gen_cfg,
+        }
+        if tools:
+            payload["tools"] = tools
+
+        models_to_try = [self.model_name]
+        for fb in ["gemini-2.5-flash", "gemini-3.5-flash-lite"]:
+            if fb not in models_to_try:
+                models_to_try.append(fb)
 
         try:
-            for chunk in stream:
-                cand = chunk.candidates[0]
-                for part in cand.content.parts:
-                    # a) 函数调用-通常是最后一段话才是函数调用
-                    if getattr(part, "function_call", None):
-                        fc = part.function_call
-                        yield None, [
-                            SimpleNamespace(
-                                id=uuid.uuid4().hex,
-                                type="function",
-                                function=SimpleNamespace(
-                                    name=fc.name,
-                                    arguments=json.dumps(
-                                        dict(fc.args), ensure_ascii=False
-                                    ),
-                                ),
-                            )
-                        ]
+            last_error = None
+            executed_successfully = False
+
+            for cur_model in models_to_try:
+                sse_url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{cur_model}:streamGenerateContent?alt=sse&key={self.api_key}"
+                )
+
+                try:
+                    resp = self.session.post(
+                        sse_url,
+                        json=payload,
+                        stream=True,
+                        timeout=(5, self.timeout),
+                    )
+                    if resp.status_code != 200:
+                        err_body = resp.content.decode("utf-8", errors="replace")[:300]
+                        raise RuntimeError(f"HTTP {resp.status_code}: {err_body}")
+
+                    resp.encoding = "utf-8"
+                    got_content = False
+                    for raw_line in resp.iter_lines(decode_unicode=False):
+                        if not raw_line:
+                            continue
+                        line = (
+                            raw_line.decode("utf-8", errors="replace").strip()
+                            if isinstance(raw_line, (bytes, bytearray))
+                            else str(raw_line).strip()
+                        )
+                        if not line.startswith("data:"):
+                            continue
+                        json_str = line[5:].strip()
+                        if not json_str or json_str == "[DONE]":
+                            continue
+
+                        try:
+                            chunk = json.loads(json_str)
+                        except Exception:
+                            continue
+
+                        candidates = chunk.get("candidates") or []
+                        if not candidates:
+                            continue
+                        content_obj = candidates[0].get("content") or {}
+                        parts = content_obj.get("parts") or []
+
+                        for part in parts:
+                            fc = part.get("functionCall")
+                            if fc:
+                                fc_name = fc.get("name", "")
+                                fc_args = fc.get("args", {})
+                                call_id = fc.get("id") or uuid.uuid4().hex
+                                yield None, [
+                                    SimpleNamespace(
+                                        id=call_id,
+                                        type="function",
+                                        function=SimpleNamespace(
+                                            name=fc_name,
+                                            arguments=json.dumps(fc_args, ensure_ascii=False),
+                                        ),
+                                    )
+                                ]
+                                return
+
+                            txt = part.get("text")
+                            if txt:
+                                got_content = True
+                                yield (txt, None) if is_function_call else txt
+
+                    if got_content:
+                        executed_successfully = True
                         return
-                    # b) 普通文本
-                    if getattr(part, "text", None):
-                        yield part.text if tools is None else (part.text, None)
 
+                except Exception as e:
+                    last_error = e
+                    log.bind(tag=TAG).warning(f"Gemini SSE com '{cur_model}' falhou ({e}). Tentando fallback...")
+                    continue
+
+            # Fallback final non-streaming caso o streaming de todos tenha falhado
+            if not executed_successfully:
+                for fallback_model in ["gemini-2.5-flash", self.model_name]:
+                    try:
+                        non_stream_url = (
+                            f"https://generativelanguage.googleapis.com/v1beta/models/"
+                            f"{fallback_model}:generateContent?key={self.api_key}"
+                        )
+                        r2 = self.session.post(non_stream_url, json=payload, timeout=(5, self.timeout))
+                        r2.encoding = "utf-8"
+                        if r2.status_code != 200:
+                            continue
+                        data = json.loads(r2.content.decode("utf-8", errors="replace"))
+                        candidates = data.get("candidates") or []
+                        if candidates:
+                            parts = (candidates[0].get("content") or {}).get("parts") or []
+                            for part in parts:
+                                fc = part.get("functionCall")
+                                if fc:
+                                    call_id = fc.get("id") or uuid.uuid4().hex
+                                    yield None, [
+                                        SimpleNamespace(
+                                            id=call_id,
+                                            type="function",
+                                            function=SimpleNamespace(
+                                                name=fc.get("name", ""),
+                                                arguments=json.dumps(fc.get("args", {}), ensure_ascii=False),
+                                            ),
+                                        )
+                                    ]
+                                    return
+                                txt = part.get("text")
+                                if txt:
+                                    executed_successfully = True
+                                    yield (txt, None) if is_function_call else txt
+                            if executed_successfully:
+                                return
+                    except Exception as ne:
+                        last_error = ne
+
+                if not executed_successfully and last_error:
+                    raise last_error
         finally:
-            if tools is not None:
-                yield None, None  # function‑mode 结束，返回哑包
-
-    # 关闭stream，预留后续打断对话功能的功能方法，官方文档推荐打断对话要关闭上一个流，可以有效减少配额计费和资源占用
-    @staticmethod
-    def _safe_finish_stream(stream: GenerateContentResponse):
-        if hasattr(stream, "resolve"):
-            stream.resolve()  # Gemini SDK version ≥ 0.5.0
-        elif hasattr(stream, "close"):
-            stream.close()  # Gemini SDK version < 0.5.0
-        else:
-            for _ in stream:  # 兜底耗尽
-                pass
+            if is_function_call:
+                yield None, None
