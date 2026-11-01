@@ -179,6 +179,7 @@ function switchTab(tabId) {
   }
 
   if (tabId === "live") {
+    initLiveSubtabs();
     loadHaShoppingList();
     loadHaMediaPlayers();
     loadMediaHistory();
@@ -928,6 +929,7 @@ async function fetchInitialState() {
 
 document.addEventListener("DOMContentLoaded", () => {
   checkStandaloneMode();
+  initLiveSubtabs();
   setInterval(updateLiveClock, 1000);
   updateLiveClock();
   if ("serviceWorker" in navigator) {
@@ -3324,3 +3326,40 @@ async function triggerLiveWeather() {
   }
 }
 window.triggerLiveWeather = triggerLiveWeather;
+
+// ==========================================
+// NAVEGAÇÃO DE SUB-ABAS NA TELA AO VIVO
+// ==========================================
+function switchLiveSubtab(group) {
+  if (typeof haptic === 'function') haptic(12);
+  const validGroups = ['media', 'routine', 'interaction', 'all'];
+  if (!validGroups.includes(group)) group = 'media';
+
+  localStorage.setItem('live_active_subtab', group);
+
+  document.querySelectorAll('.live-subtab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.subtab === group);
+  });
+
+  document.querySelectorAll('.live-card').forEach(card => {
+    const cardGroup = card.dataset.liveGroup;
+    const shouldShow = (group === 'all' || cardGroup === group);
+    if (shouldShow) {
+      card.style.display = '';
+      card.classList.remove('live-card-fadein');
+      void card.offsetWidth; // force reflow for smooth animation
+      card.classList.add('live-card-fadein');
+    } else {
+      card.style.display = 'none';
+      card.classList.remove('live-card-fadein');
+    }
+  });
+}
+
+function initLiveSubtabs() {
+  const saved = localStorage.getItem('live_active_subtab') || 'media';
+  switchLiveSubtab(saved);
+}
+
+window.switchLiveSubtab = switchLiveSubtab;
+window.initLiveSubtabs = initLiveSubtabs;
