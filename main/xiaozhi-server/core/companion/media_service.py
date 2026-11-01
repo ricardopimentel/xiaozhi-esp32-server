@@ -1,4 +1,5 @@
 import os
+import re
 import hashlib
 import json
 import time
@@ -21,7 +22,7 @@ except ImportError:
 import httpx
 
 GIPHY_API_KEY = "GlVGYHkr3WSBnllca54iNt0yFbjz7L65"
-USER_AGENT = "XiaoZhiCompanionBot/1.0 (https://github.com/ricardopimentel/RoboArduinoMega)"
+USER_AGENT = "XiaoZhiRobotAssistant/1.0 (contact: ricardo.pimentel@gmail.com; https://github.com/ricardopimentel/RoboArduinoMega) httpx/0.28"
 
 
 class MediaService:
@@ -71,78 +72,136 @@ class MediaService:
     def get_recent_history(self, limit: int = 15) -> List[Dict[str, Any]]:
         return self.history[:limit]
 
-    async def search_wikipedia_image_and_summary(self, query: str) -> Optional[Dict[str, Any]]:
-        """Pesquisa na Wikipedia e retorna resumo + imagem em alta qualidade."""
-        headers = {"User-Agent": USER_AGENT}
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
-            search_url = (
-                f"https://pt.wikipedia.org/w/api.php?action=query&generator=search&"
-                f"gsrsearch={urllib.parse.quote(query)}&gsrlimit=1&prop=pageimages|extracts&"
-                f"piprop=original|thumbnail&pithumbsize=600&exintro=1&explaintext=1&exchars=300&format=json"
-            )
-            try:
-                r = await client.get(search_url)
-                if r.status_code == 200:
-                    pages = r.json().get("query", {}).get("pages", {})
-                    for _, pdata in pages.items():
-                        title = pdata.get("title")
-                        extract = pdata.get("extract", "")
-                        img_url = pdata.get("original", {}).get("source") or pdata.get("thumbnail", {}).get("source")
-                        if img_url:
-                            return {
-                                "source": "wikipedia",
-                                "title": title,
-                                "extract": extract,
-                                "image_url": img_url,
-                            }
-            except Exception as e:
-                logger.bind(tag=TAG).debug(f"Erro na busca Wikipedia para '{query}': {e}")
-        return None
+    def clean_query(self, query: str) -> str:
+        """Limpa prefixos comuns de conversação em pedidos de imagens."""
+        q = re.sub(r'^(me\s+)?(mostra|mostre|veja|pesquisa|pesquise|coloque|quero\s+ver)\s+', '', query, flags=re.IGNORECASE)
+        q = re.sub(r'^(uma\s+|um\s+)?(foto|imagem|desenho|ilustracao|ilustração|figura)\s+(de\s+|do\s+|da\s+|dum\s+|duma\s+|de\s+um\s+|de\s+uma\s+)?', '', q, flags=re.IGNORECASE)
+        q = re.sub(r'^(como\s+é\s+(o\s+|a\s+|um\s+|uma\s+)?|o\s+que\s+é\s+(o\s+|a\s+|um\s+|uma\s+)?)', '', q, flags=re.IGNORECASE)
+        return q.strip() or query
 
-    async def search_wikimedia_commons(self, query: str) -> Optional[Dict[str, Any]]:
-        """Pesquisa fotográfica ampla no Wikimedia Commons."""
+    async def translate_to_en(self, text: str) -> str:
+        """Traduz termo para inglês para pesquisa ampla e precisa de fotos no Wikimedia Commons."""
+        clean_q = self.clean_query(text)
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q={urllib.parse.quote(clean_q)}"
         headers = {"User-Agent": USER_AGENT}
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers) as client:
-            url = (
-                f"https://commons.wikimedia.org/w/api.php?action=query&generator=search&"
-                f"gsrnamespace=6&gsrsearch={urllib.parse.quote(query)}&gsrlimit=3&"
-                f"prop=imageinfo&iiprop=url|size&iiurlwidth=600&format=json"
-            )
-            try:
+        try:
+            async with httpx.AsyncClient(timeout=4.0, headers=headers) as client:
+                r = await client.get(url)
+                if r.status_code == 200:
+                    data = r.json()
+                    trans = data[0][0][0]
+                    if trans and isinstance(trans, str):
+                        return trans.strip()
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Erro na tradução para '{clean_q}': {e}")
+        return clean_q
+
+    def is_valid_photo(self, title: str, url: str, mime: str = "") -> bool:
+        """Verifica se o resultado é uma foto/imagem bitmap real e descarta SVGs, logos, mapas e ícones."""
+        if not url or not url.startswith("http"):
+            return False
+        lower = f"{url} {title}".lower()
+        if lower.endswith(".svg") or ".svg" in lower or "svg" in mime.lower():
+            return False
+        if any(lower.endswith(ext) for ext in [".pdf", ".djvu", ".tif", ".tiff"]):
+            return False
+        bad_terms = [
+            "logo", "icon", "flag", "coat of arms", "brasão", "brasao", "bandeira",
+            "map", "mapa", "chart", "diagram", "stamp", "selo", "coin", "moeda",
+            "currency", "symbol", "símbolo", "simbolo", "insignia", "insígnia"
+        ]
+        if any(b in lower for b in bad_terms):
+            return False
+        return True
+
+    async def search_wikimedia_commons(self, query: str, limit: int = 8) -> Optional[Dict[str, Any]]:
+        """Pesquisa fotográfica no Wikimedia Commons com filtro estrito de fotos de alta resolução."""
+        headers = {"User-Agent": USER_AGENT}
+        search_q = f"filetype:bitmap {query}"
+        url = (
+            f"https://commons.wikimedia.org/w/api.php?action=query&format=json&"
+            f"generator=search&gsrsearch={urllib.parse.quote(search_q)}&gsrnamespace=6&gsrlimit={limit}&"
+            f"prop=imageinfo&iiprop=url|size|mime&iiurlwidth=600"
+        )
+        try:
+            async with httpx.AsyncClient(headers=headers, timeout=6.0, follow_redirects=True) as client:
                 r = await client.get(url)
                 if r.status_code == 200:
                     pages = r.json().get("query", {}).get("pages", {})
-                    for _, pdata in pages.items():
-                        title = pdata.get("title", "").replace("File:", "").split(".")[0]
-                        info = pdata.get("imageinfo", [{}])[0]
+                    for _, p in pages.items():
+                        title = p.get("title", "").replace("File:", "").split(".")[0]
+                        info_list = p.get("imageinfo", [])
+                        if not info_list:
+                            continue
+                        info = info_list[0]
                         thumb = info.get("thumburl") or info.get("url")
-                        if thumb:
+                        mime = info.get("mime", "")
+                        if self.is_valid_photo(title, thumb, mime):
                             return {
                                 "source": "wikimedia",
                                 "title": title,
                                 "extract": "",
                                 "image_url": thumb,
                             }
-            except Exception as e:
-                logger.bind(tag=TAG).debug(f"Erro na busca Wikimedia Commons para '{query}': {e}")
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Erro na busca Wikimedia Commons para '{query}': {e}")
+        return None
+
+    async def search_wikipedia_rest(self, query: str) -> Optional[Dict[str, Any]]:
+        """Busca página exata e resumo na Wikipedia em português via REST API."""
+        headers = {"User-Agent": USER_AGENT}
+        clean_q = self.clean_query(query)
+        url = f"https://pt.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean_q)}"
+        try:
+            async with httpx.AsyncClient(headers=headers, timeout=5.0, follow_redirects=True) as client:
+                r = await client.get(url)
+                if r.status_code == 200:
+                    data = r.json()
+                    thumb = data.get("originalimage", {}).get("source") or data.get("thumbnail", {}).get("source")
+                    title = data.get("title") or clean_q
+                    extract = data.get("extract", "")
+                    if thumb and self.is_valid_photo(title, thumb):
+                        return {
+                            "source": "wikipedia",
+                            "title": title,
+                            "extract": extract,
+                            "image_url": thumb,
+                        }
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Erro na busca Wikipedia REST para '{clean_q}': {e}")
         return None
 
     async def search_image(self, query: str) -> Optional[Dict[str, Any]]:
-        """Pesquisa imagem em múltiplas fontes com fallback robusto."""
-        # 1. Tenta Wikipedia (traz imagem e contexto)
-        res = await self.search_wikipedia_image_and_summary(query)
+        """Pesquisa imagem em múltiplas fontes com tradução inteligente e fallback robusto."""
+        clean_q = self.clean_query(query)
+
+        # 1. Tenta traduzir para inglês e buscar no Wikimedia Commons (melhor cobertura e precisão fotográfica)
+        en_q = await self.translate_to_en(clean_q)
+        if en_q and en_q.lower() != clean_q.lower():
+            logger.bind(tag=TAG).info(f"Buscando Wikimedia Commons (EN): '{en_q}'")
+            res = await self.search_wikimedia_commons(en_q)
+            if res and res.get("image_url"):
+                processed = await self.process_image_url(res["image_url"], title=clean_q)
+                if processed:
+                    self.add_to_history(processed)
+                    return processed
+
+        # 2. Busca no Wikimedia Commons com termo original (ideal para termos locais, figuras brasileiras e cidades)
+        logger.bind(tag=TAG).info(f"Buscando Wikimedia Commons (Original): '{clean_q}'")
+        res = await self.search_wikimedia_commons(clean_q)
         if res and res.get("image_url"):
-            processed = await self.process_image_url(res["image_url"], title=res.get("title") or query)
+            processed = await self.process_image_url(res["image_url"], title=res.get("title") or clean_q)
             if processed:
-                processed["extract"] = res.get("extract", "")
                 self.add_to_history(processed)
                 return processed
 
-        # 2. Tenta Wikimedia Commons
-        res2 = await self.search_wikimedia_commons(query)
-        if res2 and res2.get("image_url"):
-            processed = await self.process_image_url(res2["image_url"], title=res2.get("title") or query)
+        # 3. Fallback: Wikipedia REST API (artigo enciclopédico exato em português)
+        logger.bind(tag=TAG).info(f"Buscando Wikipedia REST (PT): '{clean_q}'")
+        res = await self.search_wikipedia_rest(clean_q)
+        if res and res.get("image_url"):
+            processed = await self.process_image_url(res["image_url"], title=res.get("title") or clean_q)
             if processed:
+                processed["extract"] = res.get("extract", "")
                 self.add_to_history(processed)
                 return processed
 
