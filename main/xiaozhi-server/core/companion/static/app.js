@@ -898,6 +898,8 @@ function connectAppWebSocket() {
       } else if (msg.event === "media_display" && msg.media) {
         showLiveMediaOverlay(msg.media);
         loadMediaHistory();
+      } else if (msg.event === "weather_display" && msg.weather) {
+        showLiveWeatherOverlay(msg.weather);
       }
     } catch (_) {}
   };

@@ -116,7 +116,7 @@ async def fetch_weather_open_meteo(location: str, default_location: str = "Para�
         # Consulta previsão do tempo
         forecast_url = (
             f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m"
+            "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,is_day"
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max"
             "&timezone=auto&forecast_days=7"
         )
@@ -165,7 +165,68 @@ async def fetch_weather_open_meteo(location: str, default_location: str = "Para�
                     f"- {label} ({d}): {cond}. Máxima de {mx}°C, mínima de {mn}°C. Chance de chuva: {prob}% (volume estimado: {psum} mm)."
                 )
 
-        return "\n".join(lines)
+        cur_wcode = cur.get("weather_code", 0)
+        is_day_val = cur.get("is_day", 1)
+        
+        # Categoriza condition para UI
+        if cur_wcode in [95, 96, 99]:
+            condition = "storm"
+        elif cur_wcode in [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82]:
+            condition = "rain"
+        elif cur_wcode in [71, 73, 75, 77, 85, 86]:
+            condition = "snow"
+        elif cur_wcode in [3, 45, 48]:
+            condition = "cloudy"
+        elif cur_wcode == 2:
+            condition = "partly_cloudy"
+        else:
+            condition = "clear" if is_day_val else "night"
+
+        try:
+            t_val = int(round(float(cur_temp)))
+        except Exception:
+            t_val = 28
+            
+        try:
+            t_min_val = int(round(float(t_min[0]))) if t_min else 22
+        except Exception:
+            t_min_val = 22
+
+        try:
+            t_max_val = int(round(float(t_max[0]))) if t_max else 34
+        except Exception:
+            t_max_val = 34
+
+        try:
+            hum_val = int(round(float(cur_hum)))
+        except Exception:
+            hum_val = 60
+
+        try:
+            prob_val = int(round(float(rain_prob[0]))) if rain_prob else 0
+        except Exception:
+            prob_val = 0
+
+        city_short = location if (location and not is_paraiso) else "Paraiso"
+        if len(city_short) > 12:
+            city_short = city_short[:12]
+
+        weather_dict = {
+            "condition": condition,
+            "condition_text": cur_desc,
+            "city": city_short,
+            "loc_display": loc_display,
+            "temp": t_val,
+            "feels_like": int(round(float(cur_app))) if isinstance(cur_app, (int, float)) else t_val,
+            "temp_min": t_min_val,
+            "temp_max": t_max_val,
+            "humidity": hum_val,
+            "wind": int(round(float(cur_wind))) if isinstance(cur_wind, (int, float)) else 10,
+            "rain_prob": prob_val,
+            "is_day": int(is_day_val)
+        }
+
+        return "\n".join(lines), weather_dict
 
 
 @register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
@@ -180,16 +241,52 @@ async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str
         location = default_location
 
     cache_key = f"weather_{location.strip().lower()}"
-    cached_report = cache_manager.get(CacheType.WEATHER, cache_key)
-    if cached_report:
-        logger.bind(tag=TAG).debug(f"Retornando previsão do tempo em cache para '{location}'")
-        return ActionResponse(Action.REQLLM, cached_report, None)
+    cached = cache_manager.get(CacheType.WEATHER, cache_key)
+    report = None
+    weather_dict = None
 
-    try:
-        report = await fetch_weather_open_meteo(location, default_location=default_location)
-        # Salva em cache por 30 minutos (1800 segundos)
-        cache_manager.set(CacheType.WEATHER, cache_key, report, ttl=1800)
-        return ActionResponse(Action.REQLLM, report, None)
-    except Exception as e:
-        logger.bind(tag=TAG).error(f"Erro ao obter previsão do tempo: {e}")
-        return ActionResponse(Action.REQLLM, f"Não foi possível obter a previsão do tempo para {location} devido a uma falha na conexão.", None)
+    if cached:
+        if isinstance(cached, tuple) and len(cached) == 2:
+            report, weather_dict = cached
+        else:
+            report = cached
+        logger.bind(tag=TAG).debug(f"Retornando previsão do tempo em cache para '{location}'")
+    else:
+        try:
+            res = await fetch_weather_open_meteo(location, default_location=default_location)
+            if isinstance(res, tuple):
+                report, weather_dict = res
+            else:
+                report = res
+            cache_manager.set(CacheType.WEATHER, cache_key, (report, weather_dict), ttl=1800)
+        except Exception as e:
+            logger.bind(tag=TAG).error(f"Erro ao obter previsão do tempo: {e}")
+            return ActionResponse(Action.REQLLM, f"Não foi possível obter a previsão do tempo para {location} devido a uma falha na conexão.", None)
+
+    # Dispara o Card Meteorológico Visual com Céu Animado para a Cabeça LCD e App Companion
+    if weather_dict:
+        try:
+            from core.companion.companion_service import get_companion_service
+            companion_svc = get_companion_service()
+            await companion_svc.send_to_robot({
+                "action": "show_weather",
+                "condition": weather_dict["condition"],
+                "condition_text": weather_dict["condition_text"],
+                "city": weather_dict["city"],
+                "temp": weather_dict["temp"],
+                "temp_min": weather_dict["temp_min"],
+                "temp_max": weather_dict["temp_max"],
+                "humidity": weather_dict["humidity"],
+                "rain_prob": weather_dict["rain_prob"],
+                "is_day": weather_dict["is_day"],
+                "duration_ms": 14000
+            }, fallback_emotion="happy")
+
+            await companion_svc.broadcast_ws({
+                "event": "weather_display",
+                "weather": weather_dict
+            })
+        except Exception as ex:
+            logger.bind(tag=TAG).debug(f"Erro ao enviar visualização de clima para display: {ex}")
+
+    return ActionResponse(Action.REQLLM, report, None)

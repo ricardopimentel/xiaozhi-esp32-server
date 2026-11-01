@@ -82,6 +82,8 @@ class CompanionHandler:
             ("GET", "/api/companion/media/recent", self.handle_get_media_recent),
             ("POST", "/api/companion/media/display", self.handle_post_media_display),
             ("POST", "/api/companion/media/search", self.handle_post_media_search),
+            ("GET", "/api/companion/weather", self.handle_get_weather),
+            ("POST", "/api/companion/weather/display", self.handle_post_weather_display),
         ]
         for method, path, handler in routes:
             if method == "GET":
@@ -652,3 +654,53 @@ class CompanionHandler:
         })
 
         return self._json({"success": True, "data": res, "full_url": full_url})
+
+    async def handle_get_weather(self, request: web.Request) -> web.Response:
+        location = request.query.get("location", "Paraíso do Tocantins")
+        from plugins_func.functions.get_weather import fetch_weather_open_meteo
+        try:
+            res = await fetch_weather_open_meteo(location)
+            if isinstance(res, tuple):
+                report, wdict = res
+            else:
+                report, wdict = res, {}
+            return self._json({"success": True, "weather": wdict, "report": report})
+        except Exception as e:
+            return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_post_weather_display(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        location = body.get("location", "Paraíso do Tocantins")
+        from plugins_func.functions.get_weather import fetch_weather_open_meteo
+        try:
+            res = await fetch_weather_open_meteo(location)
+            if isinstance(res, tuple):
+                report, wdict = res
+            else:
+                report, wdict = res, {}
+            if wdict:
+                await self.service.send_to_robot({
+                    "action": "show_weather",
+                    "condition": wdict["condition"],
+                    "condition_text": wdict["condition_text"],
+                    "city": wdict["city"],
+                    "temp": wdict["temp"],
+                    "temp_min": wdict["temp_min"],
+                    "temp_max": wdict["temp_max"],
+                    "humidity": wdict["humidity"],
+                    "rain_prob": wdict["rain_prob"],
+                    "is_day": wdict["is_day"],
+                    "duration_ms": 14000
+                }, fallback_emotion="happy")
+
+                await self.service.broadcast_ws({
+                    "event": "weather_display",
+                    "weather": wdict
+                })
+            return self._json({"success": True, "weather": wdict})
+        except Exception as e:
+            return self._json({"success": False, "error": str(e)}, status=500)
+
