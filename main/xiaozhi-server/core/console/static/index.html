@@ -441,31 +441,74 @@
             <div class="form-group">
               <label for="sel-tts">Provedor TTS</label>
               <select id="sel-tts">
-                <option value="EdgeTTS">EdgeTTS (Microsoft Azure Gratuito)</option>
+                <option value="PiperTTS">PiperTTS (Local Offline, 100% Gratuito & Nativo PT-BR) [Recomendado]</option>
+                <option value="EdgeTTS">EdgeTTS (Microsoft Nuvem Gratuita)</option>
+                <option value="AzureTTS">AzureTTS Oficial (Plano F0 Gratuito com Chave)</option>
                 <option value="OpenaiTTS">OpenAI TTS</option>
                 <option value="DoubaoTTS">Volcano Doubao TTS</option>
               </select>
             </div>
 
+            <!-- Campos Específicos para Azure Speech -->
+            <div id="azure-tts-fields" style="display:none; background:rgba(59,130,246,0.08); border:1px solid rgba(59,130,246,0.3); border-radius:8px; padding:12px; margin-bottom:16px;">
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="azure-tts-key">Azure Speech API Key (Plano F0 Grátis)</label>
+                <input type="password" id="azure-tts-key" placeholder="Insira sua chave do Azure Speech F0...">
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="azure-tts-region">Região Azure (ex: eastus, brazilsouth)</label>
+                <input type="text" id="azure-tts-region" value="eastus" placeholder="eastus">
+              </div>
+            </div>
+
             <div class="form-group">
               <label for="tts-voice">Voz Neural</label>
               <select id="tts-voice">
-                <optgroup label="🎙️ Vozes Masculinas Gratuitas em Português (EdgeTTS)">
-                  <option value="pt-BR-AntonioNeural">pt-BR-AntonioNeural (Antônio - Brasileira, Enérgica & Natural) [Padrão]</option>
-                  <option value="en-US-BrianMultilingualNeural">en-US-BrianMultilingualNeural (Brian - Multilíngue Jovem, Casual & Muito Natural em PT-BR)</option>
-                  <option value="en-US-AndrewMultilingualNeural">en-US-AndrewMultilingualNeural (Andrew - Multilíngue Confiante, Acolhedor & Estilo Assistente em PT-BR)</option>
-                  <option value="en-AU-WilliamMultilingualNeural">en-AU-WilliamMultilingualNeural (William - Multilíngue Calmo, Positivo & Equilibrado em PT-BR)</option>
-                  <option value="pt-PT-DuarteNeural">pt-PT-DuarteNeural (Duarte - Português Europeu, Claro & Polido)</option>
-                  <option value="fr-FR-RemyMultilingualNeural">fr-FR-RemyMultilingualNeural (Remy - Multilíngue Suave & Elegante em PT-BR)</option>
-                  <option value="de-DE-FlorianMultilingualNeural">de-DE-FlorianMultilingualNeural (Florian - Multilíngue Grave, Firme & Encorpado em PT-BR)</option>
+                <!-- OPÇÃO 1: VOZES LOCAIS PIPER VITS (100% PT-BR SEM INTERNET) -->
+                <optgroup label="🤖 Vozes Masculinas Locais Piper (100% Offline & PT-BR Nativo)">
+                  <option value="piper-faber">Faber (Piper Local - Homem Jovem, Expressivo e Claro em PT-BR) [Destaque]</option>
+                  <option value="piper-cadu">Cadu (Piper Local - Homem Adulto, Confiante e Firme em PT-BR)</option>
+                  <option value="piper-jeff">Jeff (Piper Local - Voz Masculina Equilibrada em PT-BR)</option>
+                  <option value="piper-edresson">Edresson (Piper Local - Rápido, Compacto & Baixo Consumo em PT-BR)</option>
                 </optgroup>
-                <optgroup label="🌸 Vozes Femininas Gratuitas em Português (EdgeTTS)">
-                  <option value="pt-BR-FranciscaNeural">pt-BR-FranciscaNeural (Francisca - Brasileira, Suave, Afetuosa & Acolhedora)</option>
-                  <option value="pt-BR-ThalitaMultilingualNeural">pt-BR-ThalitaMultilingualNeural (Thalita - Brasileira, Jovem, Alegre & Estilo Pet)</option>
-                  <option value="en-US-AvaMultilingualNeural">en-US-AvaMultilingualNeural (Ava - Multilíngue Expressiva, Doce & Empática em PT-BR)</option>
-                  <option value="en-US-EmmaMultilingualNeural">en-US-EmmaMultilingualNeural (Emma - Multilíngue Clara, Animada & Dinâmica em PT-BR)</option>
-                  <option value="pt-PT-RaquelNeural">pt-PT-RaquelNeural (Raquel - Português Europeu, Formal & Articulada)</option>
+
+                <!-- OPÇÃO 4: PRESETS DE TIMBRE DO ANTÔNIO (100% PT-BR NATIVO NO EDGETTS) -->
+                <optgroup label="🎭 Presets de Timbre Antônio (EdgeTTS 100% Brasileiro Sem Perda de Sotaque)">
+                  <option value="pt-BR-AntonioNeural">Antônio Original (Brasileiro, Enérgico & Natural) [Padrão]</option>
+                  <option value="antonio-jovem">Antônio Jovem/Pet (Tom Agudo +18Hz, +10% Vel - Estilo Companion Ágil)</option>
+                  <option value="antonio-grave">Antônio Grave/Robô (Tom Grave -16Hz, -4% Vel - Estilo Maduro & Robusto)</option>
+                  <option value="antonio-sarcastico">Antônio Sarcástico (Tom +8Hz, +15% Vel - Estilo Rápido & Irônico)</option>
                 </optgroup>
+
+                <!-- OPÇÃO 3: VOZES OFICIAIS AZURE SPEECH (PLANO F0 GRATUITO) -->
+                <optgroup label="☁️ Vozes Brasileiras Azure Speech Oficial (Plano F0 Gratuito)">
+                  <option value="pt-BR-MacerioMultilingualNeural">Macerio HD (Azure Oficial - Homem Jovem, Expressão Multilíngue)</option>
+                  <option value="pt-BR-FabioNeural">Fabio (Azure Oficial - Homem Adulto, Formal e Polido em PT-BR)</option>
+                  <option value="pt-BR-DonatoNeural">Donato (Azure Oficial - Homem Maduro, Tom Profundo)</option>
+                  <option value="pt-BR-JulioNeural">Julio (Azure Oficial - Homem Casual e Amigável em PT-BR)</option>
+                  <option value="pt-BR-HumbertoNeural">Humberto (Azure Oficial - Homem Sério e Noticioso)</option>
+                  <option value="pt-BR-NicolauNeural">Nicolau (Azure Oficial - Homem Dinâmico)</option>
+                  <option value="pt-BR-ValerioNeural">Valerio (Azure Oficial - Homem Articulado e Firme)</option>
+                </optgroup>
+
+                <!-- VOZES MULTILÍNGUES EDGETTS CONVENCIONAIS -->
+                <optgroup label="🎙️ Outras Vozes Multilíngues (EdgeTTS Nuvem)">
+                  <option value="en-US-BrianMultilingualNeural">Brian (Multilíngue Jovem - Leve Sotaque Americano em frases curtas)</option>
+                  <option value="en-US-AndrewMultilingualNeural">Andrew (Multilíngue Assistente - Leve Sotaque Americano)</option>
+                  <option value="en-AU-WilliamMultilingualNeural">William (Multilíngue Calmo)</option>
+                  <option value="pt-PT-DuarteNeural">Duarte (Português de Portugal, Claro & Polido)</option>
+                  <option value="fr-FR-RemyMultilingualNeural">Remy (Multilíngue Francês)</option>
+                  <option value="de-DE-FlorianMultilingualNeural">Florian (Multilíngue Alemão)</option>
+                </optgroup>
+
+                <optgroup label="🌸 Vozes Femininas Gratuitas em Português">
+                  <option value="pt-BR-FranciscaNeural">Francisca (Brasileira, Suave, Afetuosa & Acolhedora)</option>
+                  <option value="pt-BR-ThalitaMultilingualNeural">Thalita (Brasileira, Jovem, Alegre & Estilo Pet)</option>
+                  <option value="en-US-AvaMultilingualNeural">Ava (Multilíngue Expressiva & Doce)</option>
+                  <option value="en-US-EmmaMultilingualNeural">Emma (Multilíngue Clara & Dinâmica)</option>
+                  <option value="pt-PT-RaquelNeural">Raquel (Português de Portugal)</option>
+                </optgroup>
+
                 <optgroup label="💎 Vozes de Estúdio OpenAI (Requer API Key paga)">
                   <option value="echo">OpenAI echo (Masculina - Clara e acolhedora)</option>
                   <option value="onyx">OpenAI onyx (Masculina - Grave e formal)</option>
@@ -475,7 +518,7 @@
                   <option value="shimmer">OpenAI shimmer (Feminina - Suave e calorosa)</option>
                 </optgroup>
               </select>
-              <p class="hint">⚡ <strong>EdgeTTS 100% Gratuito:</strong> Síntese de voz neural da Microsoft em tempo real, sem necessidade de chaves pagas. As vozes multilíngues e brasileiras pronunciam em Português do Brasil com entonação humana ultra realista e baixíssima latência.</p>
+              <p class="hint">⚡ <strong>Dica de Vozes PT-BR:</strong> As vozes <strong>Piper Local</strong> e as variações <strong>Antônio</strong> são 100% nativas em Português do Brasil e nunca mudam de sotaque nem mesmo em palavras curtas como "Oi", "Sim" ou "Ok".</p>
             </div>
           </div>
 

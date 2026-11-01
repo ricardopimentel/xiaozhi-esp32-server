@@ -463,8 +463,45 @@ class ConsoleHandler:
                 voice = cfg_voice
             rate = data.get("rate", "+0%")
             pitch = data.get("pitch", "+0Hz")
+            provider = data.get("provider") or selected_tts
 
-            # Se for voz da OpenAI
+            # 1. Provedor Piper TTS (Offline e Local)
+            if provider == "PiperTTS" or voice in ["piper-faber", "piper-cadu", "piper-edresson", "piper-jeff", "faber", "cadu", "edresson", "jeff"]:
+                from core.providers.tts.piper import TTSProvider as PiperTTS
+                clean_voice = voice.replace("piper-", "")
+                p_inst = PiperTTS({"voice": clean_voice, "output_dir": "tmp/"}, delete_audio_file=True)
+                audio_bytes = await p_inst.text_to_speak(text, None)
+                return web.Response(
+                    body=audio_bytes,
+                    content_type="audio/wav",
+                    headers={
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Disposition": 'inline; filename="test.wav"'
+                    }
+                )
+
+            # 2. Provedor AzureTTS Oficial (com chave de API)
+            if provider == "AzureTTS":
+                from core.providers.tts.azure import TTSProvider as AzureTTS
+                az_cfg = self.config.get("TTS", {}).get("AzureTTS", {})
+                p_inst = AzureTTS({
+                    "api_key": az_cfg.get("api_key", ""),
+                    "region": az_cfg.get("region", "eastus"),
+                    "voice": voice,
+                    "rate": rate.replace("%", ""),
+                    "pitch": pitch.replace("Hz", "")
+                }, delete_audio_file=True)
+                audio_bytes = await p_inst.text_to_speak(text, None)
+                return web.Response(
+                    body=audio_bytes,
+                    content_type="audio/mpeg",
+                    headers={
+                        "Access-Control-Allow-Origin": "*",
+                        "Content-Disposition": 'inline; filename="test.mp3"'
+                    }
+                )
+
+            # 3. Vozes da OpenAI
             if voice in ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]:
                 openai_key = (
                     self.config.get("TTS", {}).get("OpenAITTS", {}).get("api_key")
@@ -488,9 +525,24 @@ class ConsoleHandler:
                                 }
                             )
 
-            # Mapeamento inteligente: vozes legadas/chinesas são convertidas para a voz configurada do servidor
+            # 4. Provedor EdgeTTS (Microsoft Gratuito) + Presets de Timbre Neural
+            # Mapeamento de presets de timbre sobre pt-BR-AntonioNeural
             edge_voice = voice
-            v_low = voice.lower()
+            if voice == "antonio-jovem":
+                edge_voice = "pt-BR-AntonioNeural"
+                pitch = "+18Hz"
+                rate = "+10%"
+            elif voice == "antonio-grave":
+                edge_voice = "pt-BR-AntonioNeural"
+                pitch = "-16Hz"
+                rate = "-4%"
+            elif voice == "antonio-sarcastico":
+                edge_voice = "pt-BR-AntonioNeural"
+                pitch = "+8Hz"
+                rate = "+15%"
+
+            # Mapeamento inteligente: vozes legadas/chinesas são convertidas para a voz configurada do servidor
+            v_low = edge_voice.lower()
             if any(k in v_low for k in ["zh_", "shaonianzixin", "yunxi", "xiaozhi", "wanwan", "xiaohe", "xiaoxiao", "zh-cn"]):
                 edge_voice = cfg_voice
 

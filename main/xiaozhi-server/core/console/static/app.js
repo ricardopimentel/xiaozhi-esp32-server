@@ -204,9 +204,15 @@ function updateLLMFields(provider) {
 function updateTTSFields(provider) {
   const ttsConf = fullConfig.TTS?.[provider] || {};
   let defaultVoice = "pt-BR-AntonioNeural";
-  if (provider === "OpenaiTTS") defaultVoice = "echo";
+  if (provider === "PiperTTS") defaultVoice = "piper-faber";
+  else if (provider === "AzureTTS") defaultVoice = "pt-BR-AntonioNeural";
+  else if (provider === "OpenaiTTS") defaultVoice = "echo";
   
   let currentVoice = ttsConf.voice || defaultVoice;
+  if (provider === "PiperTTS" && !currentVoice.startsWith("piper-")) {
+    currentVoice = "piper-" + currentVoice;
+  }
+
   // Se contiver voz legada chinesa, redirecionar para voz em português
   if (currentVoice.includes("zh-CN") || currentVoice.includes("zh_male") || currentVoice.includes("zh_female") || currentVoice.includes("shaonianzixin") || currentVoice.includes("wanwan")) {
     currentVoice = defaultVoice;
@@ -217,6 +223,19 @@ function updateTTSFields(provider) {
     selectElem.value = currentVoice;
     if (!selectElem.value) {
       selectElem.value = defaultVoice;
+    }
+  }
+
+  // Exibir ou ocultar campos do Azure TTS
+  const azureBox = document.getElementById("azure-tts-fields");
+  if (azureBox) {
+    if (provider === "AzureTTS") {
+      azureBox.style.display = "block";
+      const azKey = ttsConf.api_key || "";
+      document.getElementById("azure-tts-key").value = (azKey.includes("你") || azKey.includes("your")) ? "" : azKey;
+      document.getElementById("azure-tts-region").value = ttsConf.region || "eastus";
+    } else {
+      azureBox.style.display = "none";
     }
   }
 }
@@ -269,6 +288,12 @@ async function saveTTSConfig() {
       [provider]: { voice: voice }
     }
   };
+  if (provider === "AzureTTS") {
+    const key = document.getElementById("azure-tts-key").value;
+    const region = document.getElementById("azure-tts-region").value;
+    payload.TTS.AzureTTS.api_key = key;
+    payload.TTS.AzureTTS.region = region;
+  }
   await sendConfigUpdate(payload);
 }
 
@@ -327,6 +352,7 @@ async function testLLM() {
 async function testTTS() {
   const text = document.getElementById("test-tts-input").value;
   const voice = document.getElementById("tts-voice").value;
+  const provider = document.getElementById("sel-tts").value;
   const btn = document.getElementById("btn-test-tts");
   btn.innerText = "Sintetizando...";
   btn.disabled = true;
@@ -335,7 +361,7 @@ async function testTTS() {
     const res = await fetch("/api/console/test/tts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, voice })
+      body: JSON.stringify({ text, voice, provider })
     });
     if (res.ok) {
       const blob = await res.blob();
