@@ -586,10 +586,20 @@ class CompanionHandler:
         if not url:
             return self._json({"success": False, "error": "URL obrigatoria"}, status=400)
 
+        from core.utils.util import get_local_ip
+        local_ip = get_local_ip()
+        http_port = 8003
+        if isinstance(self.config.get("server"), dict):
+            http_port = self.config["server"].get("http_port", 8003)
+
+        full_url = url
+        if url.startswith("/"):
+            full_url = f"http://{local_ip}:{http_port}{url}"
+
         action = "show_gif" if media_type == "gif" else "show_image"
         await self.service.send_to_robot({
             "action": action,
-            "url": url,
+            "url": full_url,
             "title": title,
             "duration_ms": duration_ms
         }, fallback_emotion="happy")
