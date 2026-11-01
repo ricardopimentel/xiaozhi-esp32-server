@@ -544,7 +544,9 @@ class CompanionHandler:
         try:
             with open(path, "rb") as f:
                 data = f.read()
-            return web.Response(body=data, content_type="image/jpeg", headers=self._cors_headers())
+            headers = self._cors_headers()
+            headers["Content-Length"] = str(len(data))
+            return web.Response(body=data, content_type="image/jpeg", headers=headers)
         except Exception as e:
             return web.Response(status=500, text=str(e))
 
@@ -557,7 +559,9 @@ class CompanionHandler:
         try:
             with open(path, "rb") as f:
                 data = f.read()
-            return web.Response(body=data, content_type="image/gif", headers=self._cors_headers())
+            headers = self._cors_headers()
+            headers["Content-Length"] = str(len(data))
+            return web.Response(body=data, content_type="image/gif", headers=headers)
         except Exception as e:
             return web.Response(status=500, text=str(e))
 
