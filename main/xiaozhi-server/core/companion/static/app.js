@@ -3217,3 +3217,110 @@ async function replayMediaHistory(item) {
   showToast(`📺 Enviando "${item.title || "Mídia"}" para o LCD da cabeça!`);
 }
 window.replayMediaHistory = replayMediaHistory;
+
+
+/* ========================================================================== */
+/* CARD METEOROLÓGICO VISUAL COM CÉU ANIMADO (LCD DA CABEÇA & PWA)            */
+/* ========================================================================== */
+let liveWeatherTimer = null;
+
+function showLiveWeatherOverlay(weather) {
+  if (!weather) return;
+  haptic(25);
+  const overlay = document.getElementById("live-weather-overlay");
+  if (!overlay) return;
+
+  const sky = document.getElementById("live-weather-sky");
+  const celestial = document.getElementById("sky-celestial");
+  const rainBox = document.getElementById("sky-rain-box");
+  const tempEl = document.getElementById("live-weather-temp");
+  const cityEl = document.getElementById("live-weather-city");
+  const descEl = document.getElementById("live-weather-desc");
+  const humEl = document.getElementById("live-weather-hum");
+  const windEl = document.getElementById("live-weather-wind");
+  const rainEl = document.getElementById("live-weather-rain");
+
+  if (tempEl) tempEl.textContent = `${weather.temp != null ? weather.temp : "--"}°C`;
+  if (cityEl) cityEl.textContent = weather.city || "Paraíso";
+  if (descEl) {
+    let desc = weather.condition_text || "Previsão do Tempo";
+    if (weather.temp_min != null && weather.temp_max != null) {
+      desc += ` • Mín ${weather.temp_min}° / Máx ${weather.temp_max}°`;
+    }
+    descEl.textContent = desc;
+  }
+  if (humEl) humEl.textContent = `💧 ${weather.humidity != null ? weather.humidity : 0}%`;
+  if (windEl) windEl.textContent = `💨 ${weather.wind != null ? weather.wind : 0} km/h`;
+  if (rainEl) rainEl.textContent = `🌧️ ${weather.rain_prob != null ? weather.rain_prob : 0}%`;
+
+  const isDay = weather.is_day !== 0;
+  const cond = weather.condition || "sunny";
+
+  if (sky) {
+    sky.className = "live-weather-sky";
+    if (isDay) {
+      if (cond === "rain" || cond === "thunderstorm") {
+        sky.classList.add("sky-day-rain");
+      } else if (cond === "cloudy" || cond === "partly_cloudy") {
+        sky.classList.add("sky-day-cloudy");
+      } else {
+        sky.classList.add("sky-day-clear");
+      }
+    } else {
+      if (cond === "rain" || cond === "thunderstorm") {
+        sky.classList.add("sky-night-rain");
+      } else if (cond === "cloudy" || cond === "partly_cloudy") {
+        sky.classList.add("sky-night-cloudy");
+      } else {
+        sky.classList.add("sky-night-clear");
+      }
+    }
+  }
+
+  if (celestial) {
+    celestial.className = "sky-celestial";
+    celestial.classList.add(isDay ? "celestial-sun" : "celestial-moon");
+  }
+
+  if (rainBox) {
+    if (cond === "rain" || cond === "thunderstorm") {
+      rainBox.classList.add("active");
+    } else {
+      rainBox.classList.remove("active");
+    }
+  }
+
+  overlay.style.display = "block";
+  if (liveWeatherTimer) clearTimeout(liveWeatherTimer);
+  liveWeatherTimer = setTimeout(() => {
+    overlay.style.display = "none";
+  }, 10000);
+}
+window.showLiveWeatherOverlay = showLiveWeatherOverlay;
+
+function closeLiveWeatherOverlay(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const overlay = document.getElementById("live-weather-overlay");
+  if (overlay) overlay.style.display = "none";
+  if (liveWeatherTimer) clearTimeout(liveWeatherTimer);
+}
+window.closeLiveWeatherOverlay = closeLiveWeatherOverlay;
+
+async function triggerLiveWeather() {
+  haptic(20);
+  showToast("🌤️ Consultando clima para o robô...");
+  try {
+    const res = await apiPost("/api/companion/weather/display", { location: "Paraíso do Tocantins", duration: 14 });
+    if (res && res.success && (res.data || res.weather)) {
+      const w = res.data || res.weather;
+      showLiveWeatherOverlay(w);
+      showToast(`🌤️ ${w.temp}°C em ${w.city || "Paraíso"} enviado para o LCD!`);
+    } else {
+      showToast(`⚠️ ${res && res.error ? res.error : "Não foi possível obter dados do clima."}`);
+    }
+  } catch (err) {
+    console.error("Erro ao consultar clima:", err);
+    showToast("⚠️ Erro ao consultar clima.");
+  }
+}
+window.triggerLiveWeather = triggerLiveWeather;
