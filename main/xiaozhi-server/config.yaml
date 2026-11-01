@@ -142,6 +142,8 @@ Intent:
     - register_user
     - save_memory
     - get_memories
+    - search_image
+    - search_giphy
     type: function_call
   intent_llm:
     functions:
