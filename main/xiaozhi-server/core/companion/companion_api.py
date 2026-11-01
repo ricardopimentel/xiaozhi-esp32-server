@@ -664,7 +664,7 @@ class CompanionHandler:
                 report, wdict = res
             else:
                 report, wdict = res, {}
-            return self._json({"success": True, "weather": wdict, "report": report})
+            return self._json({"success": True, "weather": wdict, "data": wdict, "report": report})
         except Exception as e:
             return self._json({"success": False, "error": str(e)}, status=500)
 
@@ -700,7 +700,7 @@ class CompanionHandler:
                     "event": "weather_display",
                     "weather": wdict
                 })
-            return self._json({"success": True, "weather": wdict})
+            return self._json({"success": True, "weather": wdict, "data": wdict})
         except Exception as e:
             return self._json({"success": False, "error": str(e)}, status=500)
 
