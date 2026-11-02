@@ -2651,6 +2651,11 @@ class CompanionGameEngine:
 
         selected_questions = q_easy[:5] + q_med[:5] + q_hard[:5] + [random.choice(q_mil)]
 
+        # Registra perguntas selecionadas no banco histórico para evitar repetição nas próximas partidas
+        if hasattr(self, "millionaire_bank"):
+            for sel_q in selected_questions:
+                self.millionaire_bank.mark_question_as_used(sel_q.get("question", ""))
+
         state = {
             "game_type": "millionaire",
             "status": "playing",
