@@ -39,14 +39,30 @@ class TTSProvider(TTSProviderBase):
 
         self.audio_file_type = config.get("format", "mp3")
 
+        # Mapeamento de presets de timbre sobre pt-BR-AntonioNeural
+        preset_rate = 0
+        preset_pitch = 0
+        if self.voice == "antonio-jovem":
+            self.voice = "pt-BR-AntonioNeural"
+            preset_pitch = 35
+            preset_rate = 12
+        elif self.voice == "antonio-grave":
+            self.voice = "pt-BR-AntonioNeural"
+            preset_pitch = -30
+            preset_rate = -8
+        elif self.voice == "antonio-sarcastico":
+            self.voice = "pt-BR-AntonioNeural"
+            preset_pitch = 15
+            preset_rate = 18
+
         volume = config.get("volume", "50")
         self.volume = int(volume) if volume else 50
 
         speech_rate = config.get("rate", "0")
-        self.speech_rate = int(speech_rate) if speech_rate else 0
+        self.speech_rate = (int(speech_rate) if speech_rate else 0) + preset_rate
 
         pitch_rate = config.get("pitch", "0")
-        self.pitch_rate = int(pitch_rate) if pitch_rate else 0
+        self.pitch_rate = (int(pitch_rate) if pitch_rate else 0) + preset_pitch
 
         # 应用百分比调整
         self._apply_percentage_params(config)
