@@ -1718,16 +1718,31 @@ class CompanionService:
             return
         dead = []
         is_state_update = message.get("event") == "state_update"
+        is_game_update = message.get("event") == "game_update"
         raw_general = json.dumps(message, ensure_ascii=False)
         for ws in list(self.ws_clients):
             try:
                 if ws.closed:
                     dead.append(ws)
                 else:
+                    uid = getattr(ws, "get", lambda k, d=None: None)("user_id") or "u_admin"
                     if is_state_update:
-                        uid = getattr(ws, "get", lambda k: None)("user_id") or "u_admin"
                         msg_copy = dict(message)
                         msg_copy["data"] = self.build_full_snapshot(user_id=uid)
+                        await ws.send_str(json.dumps(msg_copy, ensure_ascii=False))
+                    elif is_game_update and message.get("game_type") == "uno":
+                        # Customizar a visibilidade da mão para cada usuário conectado
+                        msg_copy = dict(message)
+                        from core.companion.companion_api import CompanionHandler
+                        engine = getattr(self, "game_engine", None)
+                        if not engine and getattr(self, "console_handler", None):
+                            ch = getattr(self.console_handler, "companion_handler", None)
+                            if ch:
+                                engine = getattr(ch, "game_engine", None)
+                        
+                        raw_session = engine.sessions.get("uno") if engine else None
+                        if raw_session:
+                            msg_copy["game"] = engine._public_state(raw_session, target_user_id=uid)
                         await ws.send_str(json.dumps(msg_copy, ensure_ascii=False))
                     else:
                         await ws.send_str(raw_general)

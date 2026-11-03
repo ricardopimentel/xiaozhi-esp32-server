@@ -64,6 +64,7 @@ class CompanionHandler:
             ("POST", "/api/app/login", self.handle_post_login),
             ("POST", "/api/app/auth/verify", self.handle_post_auth_verify),
             ("POST", "/api/app/logout", self.handle_post_logout),
+            ("GET", "/api/app/users/online", self.handle_get_online_users),
             ("POST", "/api/app/game/start", self.handle_post_game_start),
             ("POST", "/api/app/game/action", self.handle_post_game_action),
             ("POST", "/api/app/interact", self.handle_post_interact),
@@ -312,15 +313,46 @@ class CompanionHandler:
         await self.service.broadcast_ws({"event": "state_update", "data": snap})
         return self._json({"success": True, "data": snap})
 
+    async def handle_get_online_users(self, request: web.Request) -> web.Response:
+        current_user = self._get_request_user(request)
+        current_user_id = current_user.get("id", "u_admin")
+
+        # Obter IDs dos usuários conectados via WebSocket
+        online_user_ids = set()
+        for ws in list(self.service.ws_clients):
+            uid = getattr(ws, "get", lambda k, d=None: None)("user_id")
+            if uid:
+                online_user_ids.add(uid)
+
+        # Se houver usuários registrados no UserService, filtrar os que estão online
+        all_users = self.user_service.list_users()
+        online_list = []
+        for u in all_users:
+            # Não incluir o próprio usuário na lista de convidados
+            if u.get("id") != current_user_id:
+                is_online = (u.get("id") in online_user_ids)
+                online_list.append({
+                    "id": u.get("id"),
+                    "name": u.get("speaker_name") or u.get("name") or u.get("username"),
+                    "username": u.get("username"),
+                    "online": is_online
+                })
+
+        return self._json({"success": True, "users": online_list})
+
     async def handle_post_game_start(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
         user = self._get_request_user(request, body)
         user_id = user.get("id", "u_admin")
         spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+        game_type = str(body.get("game_type", "snakes_ladders"))
+        invited_user_id = body.get("invited_user_id")
+
         res = await self.game_engine.start_game(
-            str(body.get("game_type", "snakes_ladders")),
+            game_type,
             user_id=user_id,
             speaker_name=spk,
+            invited_user_id=invited_user_id
         )
         return self._json(res)
 
