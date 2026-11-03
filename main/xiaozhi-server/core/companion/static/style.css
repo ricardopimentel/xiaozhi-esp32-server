@@ -5646,3 +5646,75 @@ body.unauthenticated .bottom-nav,
   border: 1px solid rgba(255, 255, 255, 0.3);
   animation: pulse 1s infinite;
 }
+
+/* ============================================================================
+   UNO: CARTÕES MINIMALISTAS DA ORDEM DAS JOGADAS [ 👑 Você ] ➔ [ 👤 Lucas ] ➔ [ 🤖 Luquinhas ]
+   ============================================================================ */
+.uno-turn-sequence-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.uno-clean-flow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.uno-clean-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #94a3b8;
+  transition: all 0.25s ease;
+  white-space: nowrap;
+}
+
+.uno-clean-step.is-active-turn {
+  background: rgba(34, 211, 238, 0.18);
+  border-color: var(--cyan);
+  color: #f8fafc;
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
+  transform: scale(1.04);
+}
+
+.uno-step-icon {
+  font-size: 0.95rem;
+}
+
+.uno-step-name {
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.uno-step-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--cyan);
+  border-radius: 50%;
+  box-shadow: 0 0 8px var(--cyan);
+  animation: pulse 1s infinite;
+}
+
+.uno-step-arrow {
+  color: #64748b;
+  font-size: 0.85rem;
+  font-weight: 900;
+  user-select: none;
+}

@@ -564,7 +564,7 @@ window.renderUnoLobbyModalContent = function(users) {
         <div style="font-size:1.5rem;background:rgba(34,211,238,0.15);width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;">🤖</div>
         <div>
           <div style="font-weight:800;font-size:0.9rem;color:#f8fafc;">Duelo 1 vs 1</div>
-          <div style="font-size:0.75rem;color:#94a3b8;">Você contra o Robô Pimentz</div>
+          <div style="font-size:0.75rem;color:#94a3b8;">Você contra o Luquinhas</div>
         </div>
       </div>
       <button class="btn btn-cyan btn-sm" style="font-size:0.72rem;padding:6px 12px;font-weight:800;">Jogar ⚡</button>
@@ -743,7 +743,7 @@ window.onGameInviteReceived = function(invite) {
       <div class="game-invite-badge">CONVITE DE UNO!</div>
       <h3 style="margin-bottom:6px;font-size:1.2rem;font-weight:900;">Bora jogar UNO?</h3>
       <p style="color:#cbd5e1;font-size:0.88rem;margin-bottom:18px;line-height:1.45;">
-        <strong>${invite.host_name}</strong> convidou você para uma partida com o <strong>Robô Pimentz</strong>!
+        <strong>${invite.host_name}</strong> convidou você para uma partida com o <strong>Luquinhas</strong>!
       </p>
       <div style="display:flex;flex-direction:column;gap:8px;">
         <button class="btn btn-cyan" style="font-weight:800;padding:12px;font-size:0.95rem;" onclick="respondGameInvite('${invite.invite_id}', 'accept')">
@@ -1194,7 +1194,7 @@ function renderSnakesLadders(container, st, overridePos = null) {
             ${st.status === "finished" ? "" :
               (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
               (canRoll ? '<span class="badge-tap-roll">👆 Toque no dado</span>' :
-              '<span class="badge-robot-turn">🤖 Vez do Robô</span>'))}
+              '<span class="badge-robot-turn">🤖 Minha vez de jogar! (Luquinhas)</span>'))}
           </div>
         </div>
         <div class="sl-player-chip" style="text-align:right;">
@@ -1492,7 +1492,7 @@ function renderMonopoly(container, st, animState = null) {
         ${st.status === "finished" ? "" :
           (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
           (canRollMono ? '<span class="badge-tap-roll">👆 Toque nos dados para rolar</span>' :
-          (st.turn === "robot" ? '<span class="badge-robot-turn">🤖 Vez do Robô</span>' : '')))}
+          (st.turn === "robot" ? '<span class="badge-robot-turn">🤖 Minha vez de jogar! (Luquinhas)</span>' : '')))}
       </div>
 
       ${spotlightHtml}
@@ -2020,7 +2020,7 @@ function renderLife(container, st, animOverride = null) {
             ${st.status === "finished" ? "" :
               (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
               (canSpin ? '<span class="badge-tap-roll">👆 Toque na roleta para girar</span>' :
-              '<span class="badge-robot-turn">🤖 Vez do Robô</span>'))}
+              '<span class="badge-robot-turn">🤖 Minha vez de jogar! (Luquinhas)</span>'))}
           </div>
           <div class="life-event-card">
           <div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;font-weight:800;">Último Acontecimento</div>
@@ -2692,51 +2692,36 @@ function renderUno(container, st) {
   const activePlayerObj = (st.players || []).find(p => p.id === st.turn);
   const isOtherTurn = !isFinished && !isUserTurn && !isRobotTurn;
 
-  // Calculo da ordem de jogadas e alvo de penalidades (+4 / +2 / Pular)
+
+  // Ordem visual minimalista: [ 👑 Você ] ➔ [ 👤 Lucas ] ➔ [ 🤖 Luquinhas ]
   const unoPlayers = st.players || [];
   const numUnoPlayers = unoPlayers.length;
-  const currUnoIdx = (typeof st.turn_index === "number") ? st.turn_index : 0;
   const unoDir = st.direction || 1;
-  const nextUnoIdx = numUnoPlayers > 0 ? ((currUnoIdx + unoDir) % numUnoPlayers + numUnoPlayers) % numUnoPlayers : 0;
-  const nextUnoPlayerObj = unoPlayers[nextUnoIdx] || null;
 
   let turnSequenceHtml = "";
   if (numUnoPlayers >= 2) {
     const arrowSymbol = unoDir === 1 ? "➔" : "🠔";
-    const dirLabel = unoDir === 1 ? "Sentido Horário 🔄" : "Sentido Invertido 🔁";
 
-    const stepsHtml = unoPlayers.map((p, idx) => {
+    const stepsHtml = unoPlayers.map((p) => {
       const isCurrent = p.id === st.turn;
-      const isNext = p.id === (nextUnoPlayerObj && nextUnoPlayerObj.id);
       const isMe = p.id === myId || (p.type === "human" && p.id === "user");
       const icon = p.type === "robot" ? "🤖" : (isMe ? "👑" : "👤");
-      const displayName = isMe ? "Você" : p.name;
+      const displayName = isMe ? "Você" : (p.id === "robot" ? "Luquinhas" : p.name);
 
       return `
-        <div class="uno-seq-step ${isCurrent ? 'is-current' : (isNext ? 'is-target' : '')}">
-          <div style="font-size:1.15rem;">${icon}</div>
-          <div class="uno-seq-name" title="${displayName}">${displayName}</div>
-          ${isCurrent ? '<span class="uno-seq-pill is-now">JOGANDO AGORA</span>' : ''}
-          ${!isCurrent && isNext ? '<span class="uno-seq-pill is-next" title="Receberá o próximo +4 / +2 / Pular">🎯 ALVO +4</span>' : ''}
+        <div class="uno-clean-step ${isCurrent ? 'is-active-turn' : ''}">
+          <span class="uno-step-icon">${icon}</span>
+          <span class="uno-step-name">${displayName}</span>
+          ${isCurrent ? '<span class="uno-step-dot"></span>' : ''}
         </div>
       `;
-    }).join(`<div class="uno-seq-arrow">${arrowSymbol}</div>`);
+    }).join(`<div class="uno-step-arrow">${arrowSymbol}</div>`);
 
     turnSequenceHtml = `
-      <div class="uno-turn-sequence-track">
-        <div class="uno-sequence-header">
-          <span>🎯 Ordem das Jogadas</span>
-          <span>${dirLabel}</span>
-        </div>
-        <div class="uno-sequence-flow">
+      <div class="uno-turn-sequence-bar">
+        <div class="uno-clean-flow">
           ${stepsHtml}
         </div>
-        ${isUserTurn && nextUnoPlayerObj ? `
-          <div class="uno-target-callout">
-            <span>🎯 <strong>Se você jogar +4, +2 ou Pular agora:</strong> vai direto para</span>
-            <span class="uno-target-name">${nextUnoPlayerObj.id === myId ? 'Você' : nextUnoPlayerObj.name}</span>
-          </div>
-        ` : ''}
       </div>
     `;
   }
@@ -2795,7 +2780,7 @@ function renderUno(container, st) {
   } else if (isRobotTurn) {
     bannerHtml = `
       <div class="turn-banner" style="background:rgba(239,68,68,0.15);border-color:var(--red);color:#fca5a5;margin-bottom:10px;cursor:pointer;" onclick="triggerRobotTurnNow('uno')">
-        🤖 VEZ DO ROBÔ... (toque aqui se ele demorar)
+        🤖 MINHA VEZ DE JOGAR! (Luquinhas) (toque aqui se ele demorar)
       </div>
     `;
   } else {
@@ -2821,7 +2806,7 @@ function renderUno(container, st) {
       <div class="uno-robot-section" id="uno-robot-target">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:0.84rem;">
-            <span>🤖 Robô</span>
+            <span>🤖 Luquinhas</span>
             <span class="badge" style="background:rgba(2,6,23,0.6);border:1px solid #334155;color:#94a3b8;font-size:0.72rem;">${robotCount} cartas</span>
           </div>
           ${st.robot_uno_called && robotCount === 1 ? '<span class="badge-uno-called" style="animation:pulse 1s infinite;">🔥 GRITOU UNO!</span>' : ''}
@@ -2855,7 +2840,7 @@ function renderUno(container, st) {
         <div class="uno-opponent-card ${isRobotTurn ? 'is-active-turn' : ''}" id="uno-robot-target">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
-              <span>🤖 Robô</span>
+              <span>🤖 Luquinhas</span>
               <span class="badge" style="background:rgba(2,6,23,0.6);border:1px solid #334155;color:#94a3b8;font-size:0.68rem;padding:2px 5px;">${robotCount}</span>
             </div>
             ${st.robot_uno_called && robotCount === 1 ? '<span class="badge-uno-called" style="font-size:0.65rem;">🔥 UNO!</span>' : ''}
@@ -2894,7 +2879,7 @@ function renderUno(container, st) {
       <div class="uno-hand-item ${playable ? 'is-playable' : 'is-unplayable'}"
            onclick="playUnoCard('${card.id}', '${card.color}')"
            style="${isUserTurn ? 'cursor:pointer;' : 'opacity:0.55;filter:grayscale(0.35);'}">
-        ${isUserTurn && (card.type === 'wild4' || card.type === 'draw2' || card.type === 'skip') && nextUnoPlayerObj ? `<div class="uno-card-target-pill">🎯 Alvo: ${nextUnoPlayerObj.name}</div>` : ''}
+        
         ${svgUnoCard(card, playable, false)}
       </div>
     `;
@@ -2919,6 +2904,7 @@ function renderUno(container, st) {
     <div class="uno-arena-wrapper">
       <div id="uno-anim-layer" class="uno-anim-layer"></div>
       ${bannerHtml}
+      ${turnSequenceHtml}
 
       <!-- Top: Oponentes (Robô e Convidado em 3P) -->
       ${opponentsSectionHtml}
@@ -3127,6 +3113,88 @@ async function animateUnoTurn(container, prevState, nextState) {
     }
   } finally {
     IS_ANIMATING = false;
+  }
+}
+
+
+async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, isUser) {
+  const cardEl = document.createElement("div");
+  cardEl.className = "uno-flying-card";
+  const hasFace = Boolean(isUser && cardObj);
+  cardEl.innerHTML = hasFace ? svgUnoCard(cardObj, false, false) : svgUnoBackCard(false);
+  cardEl.style.left = `${fromPos.x - 33}px`;
+  cardEl.style.top = `${fromPos.y - 48}px`;
+  layer.appendChild(cardEl);
+
+  if (typeof GameSFX !== "undefined" && GameSFX.cardDraw) GameSFX.cardDraw();
+
+  const dxCenter = centerPos.x - fromPos.x;
+  const dyCenter = centerPos.y - fromPos.y;
+  const dxDest = toPos.x - fromPos.x;
+  const dyDest = toPos.y - fromPos.y;
+
+  // Sai do monte -> centro da tela para visualização -> desliza até a mão
+  if (cardEl.animate) {
+    const anim = cardEl.animate([
+      { transform: "translate(0, 0) scale(0.7) rotate(-10deg)", opacity: 0.7, offset: 0 },
+      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.35 : 1.1}) rotate(0deg)`, opacity: 1, offset: 0.35 },
+      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.35 : 1.1}) rotate(0deg)`, opacity: 1, offset: 0.65 },
+      { transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 3 : -3}deg)`, opacity: 0.15, offset: 1.0 }
+    ], {
+      duration: hasFace ? 850 : 550,
+      easing: "cubic-bezier(0.25, 1, 0.5, 1)"
+    });
+    setTimeout(() => {
+      if (typeof GameSFX !== "undefined" && GameSFX.cardSlide) GameSFX.cardSlide();
+    }, hasFace ? 550 : 350);
+    await anim.finished;
+  } else {
+    await new Promise(r => setTimeout(r, 400));
+  }
+  cardEl.remove();
+}
+
+function spawnUnoColorWave(layer, centerPos, color) {
+  const hex = UNO_COLOR_HEX[color] || "#22d3ee";
+  const wave = document.createElement("div");
+  wave.className = "uno-color-wave";
+  wave.style.left = `${centerPos.x}px`;
+  wave.style.top = `${centerPos.y}px`;
+  wave.style.borderColor = hex;
+  wave.style.boxShadow = `0 0 35px ${hex}`;
+  layer.appendChild(wave);
+  if (wave.animate) {
+    wave.animate([
+      { transform: "translate(-50%, -50%) scale(0.2)", opacity: 0.9 },
+      { transform: "translate(-50%, -50%) scale(2.8)", opacity: 0 }
+    ], {
+      duration: 650,
+      easing: "ease-out"
+    }).finished.then(() => wave.remove());
+  } else {
+    setTimeout(() => wave.remove(), 650);
+  }
+}
+
+function spawnUnoEffectStamp(layer, pos, text) {
+  const stamp = document.createElement("div");
+  stamp.className = "uno-effect-stamp";
+  stamp.textContent = text;
+  stamp.style.left = `${pos.x}px`;
+  stamp.style.top = `${pos.y}px`;
+  layer.appendChild(stamp);
+  if (stamp.animate) {
+    stamp.animate([
+      { transform: "translate(-50%, -50%) scale(0.3) rotate(-15deg)", opacity: 0 },
+      { transform: "translate(-50%, -50%) scale(1.2) rotate(4deg)", opacity: 1, offset: 0.3 },
+      { transform: "translate(-50%, -50%) scale(1) rotate(0deg)", opacity: 1, offset: 0.7 },
+      { transform: "translate(-50%, -50%) scale(1.1)", opacity: 0, offset: 1 }
+    ], {
+      duration: 800,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)"
+    }).finished.then(() => stamp.remove());
+  } else {
+    setTimeout(() => stamp.remove(), 800);
   }
 }
 
