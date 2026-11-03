@@ -216,10 +216,13 @@ class CompanionGameEngine:
                 except Exception:
                     guest_name = None
             state = self._init_uno(host_user_id=user_id, host_name=speaker_name, invited_user_id=invited_user_id, invited_name=guest_name)
-            if invited_user_id and guest_name:
-                speech = f"Partida de Uno de 3 jogadores iniciada! {speaker_name}, {guest_name} e eu! Sete cartas pra cada, que vença o melhor!"
+            starter_name = state["players"][state["turn_index"]]["name"]
+            if state["turn"] == "robot":
+                speech = f"Partida de Uno com {len(state['players'])} jogadores iniciada! No sorteio, eu começo jogando! Sete cartas pra cada, vamos lá!"
+            elif state["turn"] == user_id:
+                speech = f"Partida de Uno iniciada! No sorteio, {speaker_name} começa jogando! Sete cartas pra cada, que vença o melhor!"
             else:
-                speech = "Partida de Uno iniciada! Sete cartas pra cada, e não esquece de gritar UNO quando sobrar uma!"
+                speech = f"Partida de Uno iniciada! No sorteio, {starter_name} começa jogando! Sete cartas pra cada, boa sorte a todos!"
             await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 2500}, fallback_emotion="happy")
         elif game_type == "millionaire":
             state = self._init_millionaire()
@@ -232,8 +235,8 @@ class CompanionGameEngine:
         self.sessions[game_type] = state
         asyncio.create_task(self.service.speak_on_robot(speech))
         full = self.service.build_full_snapshot()
-        await self.service.broadcast_ws({"event": "game_update", "game_type": game_type, "game": self._public_state(state), "data": full})
-        return {"success": True, "game": self._public_state(state), "speech": speech, "data": full}
+        await self.service.broadcast_ws({"event": "game_update", "game_type": game_type, "game": self._public_state(state, target_user_id=user_id), "data": full})
+        return {"success": True, "game": self._public_state(state, target_user_id=user_id), "speech": speech, "data": full}
 
     async def handle_action(self, game_type: str, action: str, payload: Dict[str, Any], user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
         if user_id:
@@ -280,7 +283,7 @@ class CompanionGameEngine:
             asyncio.create_task(self.service.speak_on_robot(speech, delay_sec=delay))
 
         full = self.service.build_full_snapshot()
-        pub = self._public_state(state)
+        pub = self._public_state(state, target_user_id=user_id)
         unlocked = res.get("unlocked", [])
         await self.service.broadcast_ws({
             "event": "game_update",
@@ -1817,14 +1820,18 @@ class CompanionGameEngine:
             random.shuffle(deck)
             top = deck.pop()
 
+        # Sorteio do jogador inicial
+        starting_idx = random.randint(0, len(players) - 1)
+        starting_player = players[starting_idx]
+
         state = {
             "game_type": "uno",
             "status": "playing",
             "action_seq": 0,
             "players": players,
             "player_count": len(players),
-            "turn_index": 0,
-            "turn": players[0]["id"],
+            "turn_index": starting_idx,
+            "turn": starting_player["id"],
             "direction": 1,  # 1: Horário (0 -> 1 -> 2), -1: Anti-horário (0 -> 2 -> 1)
             "current_color": top["color"],
             "discard_pile": [top],
@@ -1843,7 +1850,7 @@ class CompanionGameEngine:
             "winner": None,
             "last_action": None,
             "last_event": None,
-            "log": [f"Partida de UNO iniciada com {len(players)} jogadores! Carta inicial: {self._format_uno_card(top)}."]
+            "log": [f"Partida de UNO iniciada com {len(players)} jogadores! 🎲 Sorteio: {starting_player['name']} começa jogando! Carta inicial: {self._format_uno_card(top)}."]
         }
         return state
 

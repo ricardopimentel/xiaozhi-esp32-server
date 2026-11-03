@@ -25,6 +25,7 @@ class CompanionHandler:
 
         self.service = get_companion_service(self.data_dir, console_handler=console_handler)
         self.game_engine = CompanionGameEngine(self.service)
+        self.service.game_engine = self.game_engine
         self.user_service = UserService.get_instance(self.data_dir)
         self._telemetry_task = None
         self.pending_invites = {}
@@ -191,7 +192,7 @@ class CompanionHandler:
 
         try:
             active_games = {
-                k: self.game_engine._public_state(v)
+                k: self.game_engine._public_state(v, target_user_id=user_id)
                 for k, v in self.game_engine.sessions.items()
             }
             await ws.send_str(json.dumps({
@@ -246,7 +247,7 @@ class CompanionHandler:
         user = self._get_request_user(request)
         user_id = user.get("id", "u_admin")
         active_games = {
-            k: self.game_engine._public_state(v)
+            k: self.game_engine._public_state(v, target_user_id=user_id)
             for k, v in self.game_engine.sessions.items()
         }
         snap = self.service.build_full_snapshot(user_id=user_id)
@@ -435,7 +436,8 @@ class CompanionHandler:
                 "invite": invite,
                 "game_type": invite["game_type"]
             })
-            return self._json({"success": True, "status": "accepted", "game": res.get("game")})
+            guest_game = self.game_engine._public_state(self.game_engine.sessions.get(invite["game_type"]), target_user_id=invite["guest_id"]) if invite["game_type"] in self.game_engine.sessions else res.get("game")
+            return self._json({"success": True, "status": "accepted", "game": guest_game})
 
         elif action == "decline":
             invite["status"] = "declined"
@@ -473,6 +475,8 @@ class CompanionHandler:
             speaker_name=spk,
             invited_user_id=invited_user_id
         )
+        if res.get("success") and game_type in self.game_engine.sessions:
+            res["game"] = self.game_engine._public_state(self.game_engine.sessions[game_type], target_user_id=user_id)
         return self._json(res)
 
     async def handle_post_game_action(self, request: web.Request) -> web.Response:
@@ -488,6 +492,8 @@ class CompanionHandler:
             user_id=user_id,
             speaker_name=spk,
         )
+        if res.get("success") and game_type in self.game_engine.sessions:
+            res["game"] = self.game_engine._public_state(self.game_engine.sessions[game_type], target_user_id=user_id)
         return self._json(res)
 
     async def handle_post_login(self, request: web.Request) -> web.Response:

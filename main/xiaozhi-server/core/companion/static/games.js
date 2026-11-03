@@ -771,6 +771,9 @@ window.respondGameInvite = async function(inviteId, action) {
     });
     if (action === "accept" && res.success) {
       showToast("🎮 Entrando na partida de UNO...");
+      if (res.game) {
+        window.APP_STATE.activeGames["uno"] = res.game;
+      }
       if (typeof switchTab === "function") switchTab("games");
       openGame("uno", true);
     }
