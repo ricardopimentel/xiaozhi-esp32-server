@@ -578,25 +578,25 @@ class CompanionService:
     async def _do_speak_on_robot(self, text: str) -> bool:
         if not text:
             return False
-        conn = self.get_active_robot_conn()
-        if not conn or not getattr(conn, "tts", None):
-            return False
-
-        # Aguarda qualquer fala anterior do robô terminar completamente antes de começar
-        timeout_wait = 12.0
-        start_wait = time.time()
-        while getattr(conn, "client_is_speaking", False) and (time.time() - start_wait < timeout_wait):
-            await asyncio.sleep(0.1)
-
-        # Pequena pausa natural de respiro entre frases consecutivas
-        await asyncio.sleep(0.3)
-
-        # Não interrompe se o usuário estiver falando no microfone naquele exato segundo
-        if getattr(conn, "client_listen_mode", "") == "manual" and getattr(conn, "client_have_voice", False):
-            return False
-
-        self._is_speaking_now = True
         try:
+            conn = self.get_active_robot_conn()
+            if not conn or not getattr(conn, "tts", None):
+                return False
+
+            # Aguarda qualquer fala anterior do robô terminar completamente antes de começar
+            timeout_wait = 12.0
+            start_wait = time.time()
+            while getattr(conn, "client_is_speaking", False) and (time.time() - start_wait < timeout_wait):
+                await asyncio.sleep(0.1)
+
+            # Pequena pausa natural de respiro entre frases consecutivas
+            await asyncio.sleep(0.3)
+
+            # Não interrompe se o usuário estiver falando no microfone naquele exato segundo
+            if getattr(conn, "client_listen_mode", "") == "manual" and getattr(conn, "client_have_voice", False):
+                return False
+
+            self._is_speaking_now = True
             from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 
             conn.server_standby = True

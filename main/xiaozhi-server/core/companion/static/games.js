@@ -2578,6 +2578,39 @@ function svgUnoBackCard(isSmall = false) {
 
 window.playUnoCard = function(cardId, cardColor) {
   if (BUSY_ACTION || IS_ANIMATING) return;
+  const st = window.APP_STATE.activeGames && window.APP_STATE.activeGames["uno"];
+  if (!st || st.status === "finished") return;
+
+  const myId = (typeof getMyUserId === "function") ? getMyUserId() : (window.CURRENT_USER && window.CURRENT_USER.id) || "u_admin";
+  const isMyTurn = (st.turn === "user" || st.turn === myId);
+
+  if (!isMyTurn) {
+    haptic(15);
+    const activePlayerObj = (st.players || []).find(p => p.id === st.turn);
+    const pName = activePlayerObj ? activePlayerObj.name : (st.turn === "robot" ? "Robô" : "outro jogador");
+    showToast(`⏳ Aguarde a sua vez! Vez de ${pName}.`);
+    return;
+  }
+
+  if (window.IS_ROBOT_SPEAKING) {
+    window.IS_ROBOT_SPEAKING = false;
+  }
+
+  const pendingDraws = parseInt(st.pending_draws || 0);
+  if (pendingDraws > 0) {
+    haptic(15);
+    showToast(`⚠️ Você precisa comprar ${pendingDraws} carta(s) do monte primeiro!`);
+    return;
+  }
+
+  const myHand = st.user_hand || [];
+  const card = myHand.find(c => c.id === cardId);
+  if (card && !isUnoPlayable(card, st.top_card, st.current_color)) {
+    haptic(15);
+    showToast("⚠️ Essa carta não combina com a cor ou número da mesa!");
+    return;
+  }
+
   if (cardColor === "wild") {
     openUnoColorPicker(cardId);
   } else {
@@ -2612,8 +2645,25 @@ window.selectUnoColor = function(cardId, color) {
 
 window.drawUnoCard = function() {
   if (BUSY_ACTION || IS_ANIMATING) return;
-  const st = window.APP_STATE.activeGames["uno"];
-  if (!st || st.status === "finished" || st.turn !== "user") return;
+  const st = window.APP_STATE.activeGames && window.APP_STATE.activeGames["uno"];
+  if (!st || st.status === "finished") return;
+
+  const myId = (typeof getMyUserId === "function") ? getMyUserId() : (window.CURRENT_USER && window.CURRENT_USER.id) || "u_admin";
+  const isMyTurn = (st.turn === "user" || st.turn === myId);
+
+  if (!isMyTurn) {
+    haptic(15);
+    const activePlayerObj = (st.players || []).find(p => p.id === st.turn);
+    const pName = activePlayerObj ? activePlayerObj.name : (st.turn === "robot" ? "Robô" : "outro jogador");
+    showToast(`⏳ Aguarde a sua vez! Vez de ${pName}.`);
+    return;
+  }
+
+  // Destrava lock de fala caso o usuário decida agir
+  if (window.IS_ROBOT_SPEAKING) {
+    window.IS_ROBOT_SPEAKING = false;
+  }
+
   if (typeof GameSFX !== "undefined" && GameSFX.deal) GameSFX.deal();
   sendGameAction("uno", "draw_card", {});
 };
@@ -2641,6 +2691,55 @@ function renderUno(container, st) {
   const isRobotTurn = !isFinished && st.turn === "robot";
   const activePlayerObj = (st.players || []).find(p => p.id === st.turn);
   const isOtherTurn = !isFinished && !isUserTurn && !isRobotTurn;
+
+  // Calculo da ordem de jogadas e alvo de penalidades (+4 / +2 / Pular)
+  const unoPlayers = st.players || [];
+  const numUnoPlayers = unoPlayers.length;
+  const currUnoIdx = (typeof st.turn_index === "number") ? st.turn_index : 0;
+  const unoDir = st.direction || 1;
+  const nextUnoIdx = numUnoPlayers > 0 ? ((currUnoIdx + unoDir) % numUnoPlayers + numUnoPlayers) % numUnoPlayers : 0;
+  const nextUnoPlayerObj = unoPlayers[nextUnoIdx] || null;
+
+  let turnSequenceHtml = "";
+  if (numUnoPlayers >= 2) {
+    const arrowSymbol = unoDir === 1 ? "➔" : "🠔";
+    const dirLabel = unoDir === 1 ? "Sentido Horário 🔄" : "Sentido Invertido 🔁";
+
+    const stepsHtml = unoPlayers.map((p, idx) => {
+      const isCurrent = p.id === st.turn;
+      const isNext = p.id === (nextUnoPlayerObj && nextUnoPlayerObj.id);
+      const isMe = p.id === myId || (p.type === "human" && p.id === "user");
+      const icon = p.type === "robot" ? "🤖" : (isMe ? "👑" : "👤");
+      const displayName = isMe ? "Você" : p.name;
+
+      return `
+        <div class="uno-seq-step ${isCurrent ? 'is-current' : (isNext ? 'is-target' : '')}">
+          <div style="font-size:1.15rem;">${icon}</div>
+          <div class="uno-seq-name" title="${displayName}">${displayName}</div>
+          ${isCurrent ? '<span class="uno-seq-pill is-now">JOGANDO AGORA</span>' : ''}
+          ${!isCurrent && isNext ? '<span class="uno-seq-pill is-next" title="Receberá o próximo +4 / +2 / Pular">🎯 ALVO +4</span>' : ''}
+        </div>
+      `;
+    }).join(`<div class="uno-seq-arrow">${arrowSymbol}</div>`);
+
+    turnSequenceHtml = `
+      <div class="uno-turn-sequence-track">
+        <div class="uno-sequence-header">
+          <span>🎯 Ordem das Jogadas</span>
+          <span>${dirLabel}</span>
+        </div>
+        <div class="uno-sequence-flow">
+          ${stepsHtml}
+        </div>
+        ${isUserTurn && nextUnoPlayerObj ? `
+          <div class="uno-target-callout">
+            <span>🎯 <strong>Se você jogar +4, +2 ou Pular agora:</strong> vai direto para</span>
+            <span class="uno-target-name">${nextUnoPlayerObj.id === myId ? 'Você' : nextUnoPlayerObj.name}</span>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
 
   const activeColorHex = UNO_COLOR_HEX[st.current_color] || "#22d3ee";
   const activeColorName = UNO_COLOR_NAMES[st.current_color] || st.current_color;
@@ -2793,8 +2892,9 @@ function renderUno(container, st) {
     const canClick = playable && isUserTurn && !window.IS_ROBOT_SPEAKING && !isForcedDrawTargetMe;
     userCardsHtml += `
       <div class="uno-hand-item ${playable ? 'is-playable' : 'is-unplayable'}"
-           ${canClick ? `onclick="playUnoCard('${card.id}', '${card.color}')"` : ''}
-           style="${canClick ? 'cursor:pointer;' : 'opacity:0.55;filter:grayscale(0.35);'}">
+           onclick="playUnoCard('${card.id}', '${card.color}')"
+           style="${isUserTurn ? 'cursor:pointer;' : 'opacity:0.55;filter:grayscale(0.35);'}">
+        ${isUserTurn && (card.type === 'wild4' || card.type === 'draw2' || card.type === 'skip') && nextUnoPlayerObj ? `<div class="uno-card-target-pill">🎯 Alvo: ${nextUnoPlayerObj.name}</div>` : ''}
         ${svgUnoCard(card, playable, false)}
       </div>
     `;
@@ -2828,7 +2928,7 @@ function renderUno(container, st) {
         <!-- Monte de Compras -->
         <div class="uno-pile-box uno-draw-pile ${canClickMonte ? 'pile-clickable' : ''} ${isForcedDrawTargetMe ? 'pile-forced-draw' : ''}"
              id="uno-draw-pile-target"
-             onclick="${canClickMonte ? 'drawUnoCard()' : ''}">
+             onclick="drawUnoCard()">
           <div class="uno-pile-stack">
             <div class="uno-stack-under under-2"></div>
             <div class="uno-stack-under under-1"></div>

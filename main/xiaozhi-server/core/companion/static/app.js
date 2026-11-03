@@ -857,8 +857,20 @@ function connectAppWebSocket() {
         }
       } else if (msg.event === "robot_speaking") {
         window.IS_ROBOT_SPEAKING = Boolean(msg.speaking);
+        if (window._SPEAKING_WATCHDOG) {
+          clearTimeout(window._SPEAKING_WATCHDOG);
+          window._SPEAKING_WATCHDOG = null;
+        }
         if (window.IS_ROBOT_SPEAKING) {
           triggerCompanionFace("speaking", 3500);
+          window._SPEAKING_WATCHDOG = setTimeout(() => {
+            if (window.IS_ROBOT_SPEAKING) {
+              window.IS_ROBOT_SPEAKING = false;
+              if (typeof window.onRobotSpeakingChanged === "function") {
+                window.onRobotSpeakingChanged(false);
+              }
+            }
+          }, 6000);
         }
         if (typeof window.onRobotSpeakingChanged === "function") {
           window.onRobotSpeakingChanged(window.IS_ROBOT_SPEAKING);
