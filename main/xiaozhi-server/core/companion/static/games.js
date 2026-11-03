@@ -482,13 +482,17 @@ function closeGameArena() {
   document.getElementById("games-hub-view").style.display = "block";
 }
 
+window.ACTIVE_SENT_INVITE = null;
+window.PENDING_INCOMING_INVITE = null;
+window.INVITE_COUNTDOWN_TIMER = null;
+
 async function promptUnoGameMode() {
   const body = document.getElementById("arena-body");
   body.innerHTML = `
     <div style="text-align:center;padding:28px 16px;">
       <div style="font-size:2rem;margin-bottom:8px;">🃏</div>
       <h3 style="margin-bottom:6px;font-size:1.15rem;font-weight:800;">UNO Multiplayer</h3>
-      <p style="color:#94a3b8;font-size:0.82rem;margin-bottom:16px;">Verificando jogadores disponíveis...</p>
+      <p style="color:#94a3b8;font-size:0.82rem;margin-bottom:16px;">Verificando quem está online...</p>
       <div style="display:flex;justify-content:center;padding:12px;">
         <span class="spinner" style="display:inline-block;width:24px;height:24px;border:3px solid rgba(255,255,255,0.2);border-top-color:var(--cyan);border-radius:50%;animation:spin 0.8s linear infinite;"></span>
       </div>
@@ -505,48 +509,66 @@ async function promptUnoGameMode() {
     console.warn("Falha ao buscar usuários online:", err);
   }
 
-  if (!users || users.length === 0) {
-    await startFreshGame("uno");
-    return;
-  }
-
   let optionsHtml = `
-    <div class="uno-mode-option" onclick="startFreshGame('uno')" style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:rgba(15,23,42,0.8);border:1px solid rgba(51,65,85,0.7);border-radius:14px;cursor:pointer;margin-bottom:10px;text-align:left;transition:all 0.2s;">
+    <!-- Opção 1: Duelo 1 vs 1 -->
+    <div class="uno-mode-option" onclick="startFreshGame('uno')" style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:rgba(15,23,42,0.85);border:1px solid rgba(51,65,85,0.7);border-radius:14px;cursor:pointer;margin-bottom:12px;text-align:left;transition:all 0.2s;">
       <div style="display:flex;align-items:center;gap:12px;">
         <div style="font-size:1.6rem;background:rgba(34,211,238,0.15);width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;">🤖</div>
         <div>
           <div style="font-weight:800;font-size:0.92rem;color:#f8fafc;">Duelo 1 vs 1</div>
-          <div style="font-size:0.76rem;color:#94a3b8;">Você contra o Robô Pimentz</div>
+          <div style="font-size:0.76rem;color:#94a3b8;">Você contra o Robô Pimentz (Início imediato)</div>
         </div>
       </div>
-      <span class="badge" style="background:rgba(34,211,238,0.2);color:var(--cyan);border:1px solid rgba(34,211,238,0.4);font-size:0.72rem;padding:4px 8px;">Clássico</span>
+      <span class="badge" style="background:rgba(34,211,238,0.2);color:var(--cyan);border:1px solid rgba(34,211,238,0.4);font-size:0.72rem;padding:4px 8px;">Jogar Já ⚡</span>
     </div>
   `;
 
-  users.forEach(u => {
-    const isOnline = Boolean(u.online);
-    const uName = u.speaker_name || u.name || u.username;
+  if (users && users.length > 0) {
     optionsHtml += `
-      <div class="uno-mode-option" onclick="startFreshGame('uno', '${u.user_id}')" style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;background:rgba(15,23,42,0.8);border:1px solid ${isOnline ? 'rgba(16,185,129,0.5)' : 'rgba(51,65,85,0.7)'};border-radius:14px;cursor:pointer;margin-bottom:10px;text-align:left;transition:all 0.2s;">
-        <div style="display:flex;align-items:center;gap:12px;">
-          <div style="font-size:1.6rem;background:${isOnline ? 'rgba(16,185,129,0.15)' : 'rgba(51,65,85,0.2)'};width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;">👥</div>
-          <div>
-            <div style="font-weight:800;font-size:0.92rem;color:#f8fafc;">Trio 3 Jogadores (com ${uName})</div>
-            <div style="font-size:0.76rem;color:#94a3b8;">Você, ${uName} e o Robô</div>
-          </div>
-        </div>
-        <span class="badge" style="background:${isOnline ? 'rgba(16,185,129,0.2)' : 'rgba(100,116,139,0.2)'};color:${isOnline ? '#34d399' : '#94a3b8'};border:1px solid ${isOnline ? 'rgba(16,185,129,0.4)' : 'rgba(100,116,139,0.4)'};font-size:0.72rem;padding:4px 8px;">
-          ${isOnline ? '🟢 Online' : '⚪ Convidar'}
-        </span>
+      <div style="margin:16px 0 8px 0;display:flex;justify-content:space-between;align-items:center;">
+        <div style="font-size:0.76rem;font-weight:800;color:#94a3b8;letter-spacing:0.04em;">JOGADORES PARA PARTIDA DE 3 COM O ROBÔ</div>
+        <button class="btn btn-ghost btn-sm" style="font-size:0.7rem;padding:2px 6px;" onclick="promptUnoGameMode()">🔄 Atualizar</button>
       </div>
     `;
-  });
+
+    users.forEach(u => {
+      const isOnline = Boolean(u.online);
+      const uName = u.name || u.speaker_name || u.username;
+      optionsHtml += `
+        <div id="uno-user-row-${u.id}" class="uno-mode-option" style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;background:rgba(15,23,42,0.75);border:1px solid ${isOnline ? 'rgba(16,185,129,0.5)' : 'rgba(51,65,85,0.4)'};border-radius:14px;margin-bottom:8px;text-align:left;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="font-size:1.4rem;background:${isOnline ? 'rgba(16,185,129,0.15)' : 'rgba(51,65,85,0.2)'};width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;">
+              ${isOnline ? '👤' : '💤'}
+            </div>
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span style="font-weight:800;font-size:0.88rem;color:#f8fafc;">${uName}</span>
+                <span class="badge uno-user-online-badge ${isOnline ? 'badge-online' : 'badge-offline'}">
+                  ${isOnline ? '🟢 Online' : '⚪ Offline'}
+                </span>
+              </div>
+              <div style="font-size:0.74rem;color:#94a3b8;">
+                ${isOnline ? 'Pronto para receber convite no app' : 'Offline no momento'}
+              </div>
+            </div>
+          </div>
+          <div>
+            <button class="btn btn-sm ${isOnline ? 'btn-green uno-user-invite-btn' : 'btn-ghost uno-user-invite-btn'}"
+                    style="font-size:0.75rem;padding:6px 12px;font-weight:800;"
+                    ${isOnline ? `onclick="sendUnoInvite('${u.id}', '${uName}')"` : 'disabled'}>
+              ${isOnline ? 'Convidar 📨' : 'Offline'}
+            </button>
+          </div>
+        </div>
+      `;
+    });
+  }
 
   body.innerHTML = `
     <div style="padding:16px 12px;max-width:440px;margin:0 auto;text-align:center;">
       <div style="font-size:2rem;margin-bottom:6px;">🃏</div>
-      <h3 style="margin-bottom:4px;font-size:1.1rem;font-weight:900;">Escolha o Modo do UNO</h3>
-      <p style="color:#94a3b8;font-size:0.8rem;margin-bottom:18px;">Selecione como quer disputar esta partida:</p>
+      <h3 style="margin-bottom:4px;font-size:1.15rem;font-weight:900;">Escolha o Modo do UNO</h3>
+      <p style="color:#94a3b8;font-size:0.8rem;margin-bottom:16px;">Jogue 1 vs 1 ou convide alguém que está online para um trio com o robô:</p>
       <div class="uno-mode-list">
         ${optionsHtml}
       </div>
@@ -554,6 +576,187 @@ async function promptUnoGameMode() {
     </div>
   `;
 }
+
+window.sendUnoInvite = async function(guestId, guestName) {
+  if (BUSY_ACTION) return;
+  haptic(25);
+  const body = document.getElementById("arena-body");
+  body.innerHTML = `
+    <div class="card" style="text-align:center;padding:32px 18px;max-width:400px;margin:20px auto;border-color:var(--cyan);box-shadow:0 0 24px rgba(34,211,238,0.2);">
+      <div class="spinner" style="width:36px;height:36px;border:3px solid rgba(255,255,255,0.15);border-top-color:var(--cyan);border-radius:50%;margin:0 auto 16px auto;animation:spin 0.8s linear infinite;"></div>
+      <h3 style="font-weight:900;margin-bottom:6px;">Convite Enviado!</h3>
+      <p style="color:#cbd5e1;font-size:0.88rem;margin-bottom:12px;">
+        Aguardando <strong>${guestName}</strong> aceitar no aparelho dele...
+      </p>
+      <div id="uno-invite-timer" style="font-size:0.82rem;color:var(--cyan);font-weight:700;margin-bottom:20px;">
+        ⏱️ Aguardando resposta (30s)
+      </div>
+      <button class="btn btn-ghost btn-sm" onclick="cancelUnoInvite()">Cancelar Convite ✕</button>
+    </div>
+  `;
+
+  try {
+    const res = await apiPost("/api/app/game/invite/send", {
+      game_type: "uno",
+      invited_user_id: guestId
+    });
+
+    if (!res.success) {
+      showToast("❌ " + (res.error || "Erro ao enviar convite."));
+      promptUnoGameMode();
+      return;
+    }
+
+    window.ACTIVE_SENT_INVITE = res.invite.invite_id;
+    let remaining = 30;
+    clearInterval(window.INVITE_COUNTDOWN_TIMER);
+    window.INVITE_COUNTDOWN_TIMER = setInterval(() => {
+      remaining--;
+      const el = document.getElementById("uno-invite-timer");
+      if (el) el.textContent = `⏱️ Aguardando resposta (${remaining}s)`;
+      if (remaining <= 0) {
+        clearInterval(window.INVITE_COUNTDOWN_TIMER);
+        window.cancelUnoInvite(true);
+      }
+    }, 1000);
+
+  } catch (err) {
+    showToast("Erro ao conectar com o servidor.");
+    promptUnoGameMode();
+  }
+};
+
+window.cancelUnoInvite = async function(isTimeout = false) {
+  clearInterval(window.INVITE_COUNTDOWN_TIMER);
+  const inviteId = window.ACTIVE_SENT_INVITE;
+  window.ACTIVE_SENT_INVITE = null;
+
+  if (inviteId) {
+    try {
+      await apiPost("/api/app/game/invite/cancel", { invite_id: inviteId });
+    } catch (_) {}
+  }
+
+  if (isTimeout) {
+    showToast("⏰ O tempo limite expirou. O convidado não respondeu.");
+  } else {
+    showToast("Convite cancelado.");
+  }
+  promptUnoGameMode();
+};
+
+window.onGameInviteReceived = function(invite) {
+  const myId = getMyUserId();
+  if (invite.guest_id !== myId) return;
+
+  window.PENDING_INCOMING_INVITE = invite.invite_id;
+  haptic(60);
+  if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
+
+  let overlay = document.getElementById("game-invite-overlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "game-invite-overlay";
+    overlay.className = "game-invite-overlay";
+    document.body.appendChild(overlay);
+  }
+
+  overlay.innerHTML = `
+    <div class="game-invite-modal">
+      <div class="game-invite-top-icon">🃏</div>
+      <div class="game-invite-badge">CONVITE DE UNO!</div>
+      <h3 style="margin-bottom:6px;font-size:1.2rem;font-weight:900;">Bora jogar UNO?</h3>
+      <p style="color:#cbd5e1;font-size:0.88rem;margin-bottom:18px;line-height:1.45;">
+        <strong>${invite.host_name}</strong> convidou você para uma partida com o <strong>Robô Pimentz</strong>!
+      </p>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="btn btn-cyan" style="font-weight:800;padding:12px;font-size:0.95rem;" onclick="respondGameInvite('${invite.invite_id}', 'accept')">
+          Aceitar e Entrar no Jogo 🎮
+        </button>
+        <button class="btn btn-ghost btn-sm" onclick="respondGameInvite('${invite.invite_id}', 'decline')">
+          Agora não, valeu ✕
+        </button>
+      </div>
+    </div>
+  `;
+  overlay.style.display = "flex";
+};
+
+window.respondGameInvite = async function(inviteId, action) {
+  const overlay = document.getElementById("game-invite-overlay");
+  if (overlay) overlay.style.display = "none";
+  window.PENDING_INCOMING_INVITE = null;
+
+  haptic(25);
+  try {
+    const res = await apiPost("/api/app/game/invite/respond", {
+      invite_id: inviteId,
+      action: action
+    });
+    if (action === "accept" && res.success) {
+      showToast("🎮 Entrando na partida de UNO...");
+      if (typeof switchTab === "function") switchTab("games");
+      openGame("uno");
+    }
+  } catch (err) {
+    console.warn("Erro ao responder convite:", err);
+  }
+};
+
+window.onGameInviteAccepted = function(invite, gameType) {
+  if (window.ACTIVE_SENT_INVITE === invite.invite_id) {
+    clearInterval(window.INVITE_COUNTDOWN_TIMER);
+    window.ACTIVE_SENT_INVITE = null;
+    showToast(`🎉 ${invite.guest_name} aceitou o convite! Iniciando partida...`);
+    openGame(gameType);
+  }
+};
+
+window.onGameInviteDeclined = function(invite) {
+  if (window.ACTIVE_SENT_INVITE === invite.invite_id) {
+    clearInterval(window.INVITE_COUNTDOWN_TIMER);
+    window.ACTIVE_SENT_INVITE = null;
+    const body = document.getElementById("arena-body");
+    if (body) {
+      body.innerHTML = `
+        <div class="card" style="text-align:center;padding:28px 16px;max-width:380px;margin:20px auto;">
+          <div style="font-size:2.2rem;margin-bottom:8px;">❌</div>
+          <h4 style="font-weight:900;margin-bottom:6px;">Convite Recusado</h4>
+          <p style="color:#cbd5e1;font-size:0.88rem;margin-bottom:16px;">
+            <strong>${invite.guest_name}</strong> não pôde jogar neste momento.
+          </p>
+          <button class="btn btn-cyan btn-sm" onclick="promptUnoGameMode()">Escolher Outro Modo</button>
+        </div>
+      `;
+    }
+  }
+};
+
+window.onGameInviteCanceled = function(invite) {
+  if (window.PENDING_INCOMING_INVITE === invite.invite_id) {
+    const overlay = document.getElementById("game-invite-overlay");
+    if (overlay) overlay.style.display = "none";
+    window.PENDING_INCOMING_INVITE = null;
+    showToast("ℹ️ O convite de jogo foi cancelado pelo anfitrião.");
+  }
+};
+
+window.onUserPresenceChanged = function(userId, isOnline) {
+  const row = document.getElementById(`uno-user-row-${userId}`);
+  if (row) {
+    const badge = row.querySelector(".uno-user-online-badge");
+    const btn = row.querySelector(".uno-user-invite-btn");
+    if (badge) {
+      badge.className = `badge uno-user-online-badge ${isOnline ? 'badge-online' : 'badge-offline'}`;
+      badge.innerHTML = isOnline ? "🟢 Online" : "⚪ Offline";
+    }
+    if (btn) {
+      btn.disabled = !isOnline;
+      btn.className = `btn btn-sm ${isOnline ? 'btn-green uno-user-invite-btn' : 'btn-ghost uno-user-invite-btn'}`;
+      btn.textContent = isOnline ? "Convidar 📨" : "Offline";
+    }
+  }
+};
 
 async function restartCurrentGame() {
   if (!CURRENT_GAME || BUSY_ACTION) return;

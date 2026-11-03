@@ -5386,3 +5386,60 @@ body.unauthenticated .bottom-nav,
     transform: translateY(0) scale(1);
   }
 }
+
+
+/* Notificação Flutuante de Convite para Jogo */
+.game-invite-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.85);
+  backdrop-filter: blur(8px);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: fadeIn 0.25s ease;
+}
+
+.game-invite-modal {
+  background: linear-gradient(145deg, #0f172a 0%, #1e293b 100%);
+  border: 1px solid var(--cyan);
+  border-radius: 20px;
+  box-shadow: 0 0 35px rgba(34, 211, 238, 0.35);
+  max-width: 380px;
+  width: 100%;
+  text-align: center;
+  padding: 26px 20px;
+}
+
+.game-invite-top-icon {
+  font-size: 2.8rem;
+  margin-bottom: 6px;
+  animation: pulse 1.5s infinite;
+}
+
+.game-invite-badge {
+  display: inline-block;
+  background: rgba(34, 211, 238, 0.18);
+  color: var(--cyan);
+  border: 1px solid rgba(34, 211, 238, 0.4);
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 20px;
+  margin-bottom: 12px;
+  letter-spacing: 0.05em;
+}
+
+.badge-online {
+  background: rgba(16, 185, 129, 0.2) !important;
+  color: #34d399 !important;
+  border: 1px solid rgba(16, 185, 129, 0.4) !important;
+}
+
+.badge-offline {
+  background: rgba(100, 116, 139, 0.2) !important;
+  color: #94a3b8 !important;
+  border: 1px solid rgba(100, 116, 139, 0.3) !important;
+}

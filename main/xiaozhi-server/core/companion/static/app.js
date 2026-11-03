@@ -869,6 +869,26 @@ function connectAppWebSocket() {
         if (typeof window.onServerGameUpdate === "function") {
           window.onServerGameUpdate(msg.game_type, msg.game);
         }
+      } else if (msg.event === "game_invite_received") {
+        if (typeof window.onGameInviteReceived === "function") {
+          window.onGameInviteReceived(msg.invite);
+        }
+      } else if (msg.event === "game_invite_accepted") {
+        if (typeof window.onGameInviteAccepted === "function") {
+          window.onGameInviteAccepted(msg.invite, msg.game_type);
+        }
+      } else if (msg.event === "game_invite_declined") {
+        if (typeof window.onGameInviteDeclined === "function") {
+          window.onGameInviteDeclined(msg.invite);
+        }
+      } else if (msg.event === "game_invite_canceled") {
+        if (typeof window.onGameInviteCanceled === "function") {
+          window.onGameInviteCanceled(msg.invite);
+        }
+      } else if (msg.event === "user_presence") {
+        if (typeof window.onUserPresenceChanged === "function") {
+          window.onUserPresenceChanged(msg.user_id, msg.online);
+        }
       } else if (msg.event === "timer_started") {
         if (window.APP_STATE.snapshot) {
           window.APP_STATE.snapshot.active_timer = msg.active_timer;

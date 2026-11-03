@@ -1,6 +1,7 @@
 import os
 import json
 import time
+import uuid
 import asyncio
 from aiohttp import web, WSMsgType
 from config.logger import setup_logging
@@ -26,6 +27,7 @@ class CompanionHandler:
         self.game_engine = CompanionGameEngine(self.service)
         self.user_service = UserService.get_instance(self.data_dir)
         self._telemetry_task = None
+        self.pending_invites = {}
 
     def _cors_headers(self) -> dict:
         return {
@@ -65,6 +67,9 @@ class CompanionHandler:
             ("POST", "/api/app/auth/verify", self.handle_post_auth_verify),
             ("POST", "/api/app/logout", self.handle_post_logout),
             ("GET", "/api/app/users/online", self.handle_get_online_users),
+            ("POST", "/api/app/game/invite/send", self.handle_post_game_invite_send),
+            ("POST", "/api/app/game/invite/respond", self.handle_post_game_invite_respond),
+            ("POST", "/api/app/game/invite/cancel", self.handle_post_game_invite_cancel),
             ("POST", "/api/app/game/start", self.handle_post_game_start),
             ("POST", "/api/app/game/action", self.handle_post_game_action),
             ("POST", "/api/app/interact", self.handle_post_interact),
@@ -177,6 +182,13 @@ class CompanionHandler:
         self.service.ws_clients.add(ws)
         self.start_telemetry_loop()
 
+        # Notifica presença online do usuário
+        asyncio.create_task(self.service.broadcast_ws({
+            "event": "user_presence",
+            "user_id": user_id,
+            "online": True
+        }))
+
         try:
             active_games = {
                 k: self.game_engine._public_state(v)
@@ -204,6 +216,13 @@ class CompanionHandler:
                     break
         finally:
             self.service.ws_clients.discard(ws)
+            has_other_ws = any(getattr(w, "get", lambda k, d=None: None)("user_id") == user_id for w in self.service.ws_clients)
+            if not has_other_ws:
+                asyncio.create_task(self.service.broadcast_ws({
+                    "event": "user_presence",
+                    "user_id": user_id,
+                    "online": False
+                }))
         return ws
 
     def _get_request_user(self, request: web.Request, body: dict = None) -> dict:
@@ -339,6 +358,106 @@ class CompanionHandler:
                 })
 
         return self._json({"success": True, "users": online_list})
+
+    async def handle_post_game_invite_send(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        host_id = user.get("id", "u_admin")
+        host_name = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
+
+        guest_id = body.get("invited_user_id")
+        game_type = str(body.get("game_type", "uno"))
+
+        if not guest_id:
+            return self._json({"success": False, "error": "ID do jogador convidado não fornecido."})
+
+        guest_user = self.user_service.get_user_by_id(guest_id)
+        if not guest_user:
+            return self._json({"success": False, "error": "Jogador convidado não encontrado."})
+
+        guest_name = guest_user.get("speaker_name") or guest_user.get("name") or guest_user.get("username")
+
+        is_online = any(getattr(ws, "get", lambda k, d=None: None)("user_id") == guest_id for ws in self.service.ws_clients)
+        if not is_online:
+            return self._json({"success": False, "error": f"{guest_name} está offline no momento."})
+
+        invite_id = f"inv_{uuid.uuid4().hex[:8]}"
+        now = time.time()
+        invite = {
+            "invite_id": invite_id,
+            "game_type": game_type,
+            "host_id": host_id,
+            "host_name": host_name,
+            "guest_id": guest_id,
+            "guest_name": guest_name,
+            "created_at": now,
+            "expires_at": now + 35,
+            "status": "pending"
+        }
+        self.pending_invites[invite_id] = invite
+
+        await self.service.broadcast_ws({
+            "event": "game_invite_received",
+            "invite": invite
+        })
+
+        return self._json({"success": True, "invite": invite})
+
+    async def handle_post_game_invite_respond(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+
+        invite_id = body.get("invite_id")
+        action = body.get("action")
+
+        invite = self.pending_invites.get(invite_id)
+        if not invite:
+            return self._json({"success": False, "error": "Convite expirado ou não encontrado."})
+
+        if invite.get("status") != "pending":
+            return self._json({"success": False, "error": f"Convite já foi {invite.get('status')}."})
+
+        if time.time() > invite.get("expires_at", 0):
+            invite["status"] = "expired"
+            return self._json({"success": False, "error": "Convite expirou."})
+
+        if action == "accept":
+            invite["status"] = "accepted"
+            res = await self.game_engine.start_game(
+                invite["game_type"],
+                user_id=invite["host_id"],
+                speaker_name=invite["host_name"],
+                invited_user_id=invite["guest_id"]
+            )
+            await self.service.broadcast_ws({
+                "event": "game_invite_accepted",
+                "invite": invite,
+                "game_type": invite["game_type"]
+            })
+            return self._json({"success": True, "status": "accepted", "game": res.get("game")})
+
+        elif action == "decline":
+            invite["status"] = "declined"
+            await self.service.broadcast_ws({
+                "event": "game_invite_declined",
+                "invite": invite
+            })
+            return self._json({"success": True, "status": "declined"})
+
+        return self._json({"success": False, "error": "Ação inválida."})
+
+    async def handle_post_game_invite_cancel(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        invite_id = body.get("invite_id")
+        invite = self.pending_invites.get(invite_id)
+        if invite and invite.get("status") == "pending":
+            invite["status"] = "canceled"
+            await self.service.broadcast_ws({
+                "event": "game_invite_canceled",
+                "invite": invite
+            })
+        return self._json({"success": True})
 
     async def handle_post_game_start(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
