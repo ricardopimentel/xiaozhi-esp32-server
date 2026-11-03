@@ -5650,6 +5650,10 @@ body.unauthenticated .bottom-nav,
 /* ============================================================================
    UNO: CARTÕES MINIMALISTAS DA ORDEM DAS JOGADAS [ 👑 Você ] ➔ [ 👤 Lucas ] ➔ [ 🤖 Luquinhas ]
    ============================================================================ */
+#game-arena-view {
+  padding-bottom: 95px;
+}
+
 .uno-turn-sequence-bar {
   display: flex;
   align-items: center;
@@ -5657,33 +5661,48 @@ body.unauthenticated .bottom-nav,
   background: rgba(15, 23, 42, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 12px;
-  padding: 6px 10px;
+  padding: 6px 8px;
   margin-bottom: 8px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  overflow: hidden !important;
 }
 
 .uno-clean-flow {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: nowrap;
-  overflow-x: auto;
+  max-width: 100%;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+.uno-clean-flow::-webkit-scrollbar,
+.uno-turn-sequence-bar::-webkit-scrollbar,
+.uno-turn-sequence-bar *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 .uno-clean-step {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
+  gap: 5px;
+  padding: 5px 8px;
   background: rgba(30, 41, 59, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 9px;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: #94a3b8;
   transition: all 0.25s ease;
   white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.2;
 }
 
 .uno-clean-step.is-active-turn {
@@ -5691,30 +5710,35 @@ body.unauthenticated .bottom-nav,
   border-color: var(--cyan);
   color: #f8fafc;
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.35);
-  transform: scale(1.04);
+  transform: scale(1.03);
 }
 
 .uno-step-icon {
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  line-height: 1;
 }
 
 .uno-step-name {
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 800;
+  line-height: 1;
 }
 
 .uno-step-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   background: var(--cyan);
   border-radius: 50%;
   box-shadow: 0 0 8px var(--cyan);
   animation: pulse 1s infinite;
+  flex-shrink: 0;
 }
 
 .uno-step-arrow {
   color: #64748b;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 900;
   user-select: none;
+  flex-shrink: 0;
+  line-height: 1;
 }

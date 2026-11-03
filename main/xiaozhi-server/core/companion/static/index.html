@@ -9,7 +9,7 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=46">
+  <link rel="stylesheet" href="/app/static/style.css?v=47">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
   <script src="/app/static/icons.js?v=44"></script>
   <script>
@@ -660,7 +660,10 @@
           </div>
         </div>
 
-        <div class="speech-bubble" style="margin-top:0;margin-bottom:10px;justify-content:space-between;align-items:center;">
+        <div id="arena-body"></div>
+
+        <!-- Card com as falas do robô posicionado abaixo da área do jogo e da mão do jogador -->
+        <div class="speech-bubble" id="arena-speech-card" style="margin-top:12px;margin-bottom:16px;justify-content:space-between;align-items:center;">
           <div style="display:flex;align-items:center;gap:7px;">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-cyan"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
             <span id="arena-speech" style="font-size:0.78rem;">Preparado para jogar!</span>
@@ -670,8 +673,6 @@
             75%
           </span>
         </div>
-
-        <div id="arena-body"></div>
       </div>
     </section>
 
@@ -1086,6 +1087,6 @@
   <script src="/app/static/icons.js?v=44"></script>
   <script src="/app/static/faces_preview.js?v=44"></script>
   <script src="/app/static/app.js?v=44"></script>
-  <script src="/app/static/games.js?v=46"></script>
+  <script src="/app/static/games.js?v=47"></script>
 </body>
 </html>

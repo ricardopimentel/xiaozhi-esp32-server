@@ -1742,15 +1742,15 @@ class CompanionGameEngine:
         if ctype == "number":
             return f"{color_name} {card.get('value')}"
         if ctype == "skip":
-            return f"{color_name} Bloqueio"
+            return f"Bloqueio {color_name}"
         if ctype == "reverse":
-            return f"{color_name} Inverter"
+            return f"Inverter {color_name}"
         if ctype == "draw2":
-            return f"{color_name} Mais Dois (+2)"
+            return f"Mais Dois {color_name}"
         if ctype == "wild":
             return "Curinga"
         if ctype == "wild4":
-            return "Curinga Mais Quatro (+4)"
+            return "Curinga Mais Quatro"
         return "Carta Especial"
 
     def _is_uno_playable(self, card: Dict[str, Any], top_card: Dict[str, Any], current_color: str) -> bool:
@@ -2089,8 +2089,8 @@ class CompanionGameEngine:
             if card["type"] == "skip":
                 if num_players == 2:
                     # 1v1: Pula o outro jogador e joga de novo
-                    speech = speech_penalty + f"Bloqueio {card_fmt}! Você me pulou e joga de novo!"
-                    log = f"{p_name} jogou Bloqueio e joga de novo."
+                    speech = speech_penalty + f"{card_fmt}! Você me pulou e joga de novo!"
+                    log = f"{p_name} jogou {card_fmt} e joga de novo."
                     # Turno permanece em acting_user_id
                 else:
                     # 3 jogadores: Pula o próximo e passa para o seguinte
@@ -2098,21 +2098,21 @@ class CompanionGameEngine:
                     next_p = self._uno_next_player(state, steps=1)  # Mais 1 passo = 2 passos no total
                     skipped_str = "fui pulado" if skipped_p["id"] == "robot" else f"{skipped_p['name']} foi pulado(a)"
                     next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
-                    speech = speech_penalty + f"Bloqueio {card_fmt}! {skipped_str}! {next_str}"
-                    log = f"{p_name} jogou Bloqueio! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
+                    speech = speech_penalty + f"{card_fmt}! {skipped_str}! {next_str}"
+                    log = f"{p_name} jogou {card_fmt}! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
                     evt["skipped_player"] = skipped_p["id"]
                     evt["next_player"] = next_p["id"]
 
             elif card["type"] == "reverse":
                 state["direction"] = -state.get("direction", 1)
                 if num_players == 2:
-                    speech = speech_penalty + f"Inverteu a direção no mano a mano! {p_name} joga de novo!"
-                    log = f"{p_name} jogou Inverter e joga de novo."
+                    speech = speech_penalty + f"Inverteu a direção no mano a mano! {card_fmt}! {p_name} joga de novo!"
+                    log = f"{p_name} jogou {card_fmt} e joga de novo."
                 else:
                     next_p = self._uno_next_player(state, steps=1)
                     dir_str = "sentido horário" if state["direction"] == 1 else "sentido anti-horário"
                     next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
-                    speech = speech_penalty + f"Inverter {card_fmt}! O jogo agora gira no {dir_str}! {next_str}"
+                    speech = speech_penalty + f"{card_fmt}! O jogo agora gira no {dir_str}! {next_str}"
                     log = f"{p_name} inverteu o sentido do jogo! Vez de {next_p['name']}."
                     evt["next_player"] = next_p["id"]
                     evt["direction"] = state["direction"]
@@ -2127,10 +2127,10 @@ class CompanionGameEngine:
                 evt["target"] = target_p["id"]
                 evt["next_player"] = target_p["id"]
                 if target_p["id"] == "robot":
-                    speech = speech_penalty + f"Ai ai ai! Tomei um Mais Dois {card_fmt}! Tenho que comprar 2 cartas..."
+                    speech = speech_penalty + f"Ai ai ai! Tomei um {card_fmt}! Tenho que comprar 2 cartas..."
                 else:
-                    speech = speech_penalty + f"Mais Dois {card_fmt} para {target_p['name']}! Compre 2 cartas do monte!"
-                log = f"{p_name} mandou +2 para {target_p['name']}!"
+                    speech = speech_penalty + f"{card_fmt} para {target_p['name']}! Compre 2 cartas do monte!"
+                log = f"{p_name} mandou {card_fmt} para {target_p['name']}!"
 
             elif card["type"] == "wild4":
                 target_p = self._uno_next_player(state, steps=1)
@@ -2324,25 +2324,25 @@ class CompanionGameEngine:
 
             if card_to_play["type"] == "skip":
                 if num_players == 2:
-                    speech = uno_shout + f"Joguei Bloqueio {card_fmt}! Pulei você e jogo de novo!"
-                    log = f"Luquinhas jogou Bloqueio e joga de novo."
+                    speech = uno_shout + f"Joguei um {card_fmt}! Pulei você e jogo de novo!"
+                    log = f"Luquinhas jogou {card_fmt} e joga de novo."
                 else:
                     skipped_p = self._uno_next_player(state, steps=1)
                     next_p = self._uno_next_player(state, steps=1)
-                    speech = uno_shout + f"Bloqueio {card_fmt}! {skipped_p['name']} foi pulado(a)! Vez de {next_p['name']}!"
-                    log = f"Luquinhas jogou Bloqueio! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
+                    speech = uno_shout + f"{card_fmt}! {skipped_p['name']} foi pulado(a)! Vez de {next_p['name']}!"
+                    log = f"Luquinhas jogou {card_fmt}! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
                     evt["skipped_player"] = skipped_p["id"]
                     evt["next_player"] = next_p["id"]
 
             elif card_to_play["type"] == "reverse":
                 state["direction"] = -state.get("direction", 1)
                 if num_players == 2:
-                    speech = uno_shout + f"Inverter {card_fmt}! No mano a mano, eu jogo novamente!"
-                    log = f"Robô jogou Inverter e joga de novo."
+                    speech = uno_shout + f"Joguei um {card_fmt}! No mano a mano, eu jogo novamente!"
+                    log = f"Luquinhas jogou {card_fmt} e joga de novo."
                 else:
                     next_p = self._uno_next_player(state, steps=1)
                     dir_str = "sentido horário" if state["direction"] == 1 else "sentido anti-horário"
-                    speech = uno_shout + f"Inverter {card_fmt}! O jogo agora roda no {dir_str}! Sua vez, {next_p['name']}!"
+                    speech = uno_shout + f"{card_fmt}! O jogo agora roda no {dir_str}! Sua vez, {next_p['name']}!"
                     log = f"Luquinhas inverteu o sentido do jogo! Vez de {next_p['name']}."
                     evt["next_player"] = next_p["id"]
                     evt["direction"] = state["direction"]
@@ -2356,8 +2356,8 @@ class CompanionGameEngine:
                 evt["pending_draws"] = 2
                 evt["target"] = target_p["id"]
                 evt["next_player"] = target_p["id"]
-                speech = uno_shout + f"Toma um Mais Dois {card_fmt}, {target_p['name']}! Toque no monte e compre 2 cartas!"
-                log = f"Luquinhas mandou +2 para {target_p['name']}!"
+                speech = uno_shout + f"Toma um {card_fmt}, {target_p['name']}! Toque no monte e compre 2 cartas!"
+                log = f"Luquinhas mandou {card_fmt} para {target_p['name']}!"
 
             elif card_to_play["type"] == "wild4":
                 target_p = self._uno_next_player(state, steps=1)

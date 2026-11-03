@@ -3100,7 +3100,10 @@ async function animateUnoTurn(container, prevState, nextState) {
     else if (evt.action === "draw") {
       const isTargetUser = evt.target === "user" || evt.player === "user" || evt.target === myId || evt.player === myId;
       const toPos = getPlayerCenter(evt.target || evt.player);
-      const cardObj = (evt.drawn_cards && evt.drawn_cards[0]) || evt.card || null;
+      let cardObj = (evt.drawn_cards && evt.drawn_cards[0]) || evt.card || null;
+      if (isTargetUser && !cardObj && nextState && nextState.user_hand && nextState.user_hand.length > 0) {
+        cardObj = nextState.user_hand[nextState.user_hand.length - 1];
+      }
       await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser);
     }
 
@@ -3124,6 +3127,12 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
   cardEl.innerHTML = hasFace ? svgUnoCard(cardObj, false, false) : svgUnoBackCard(false);
   cardEl.style.left = `${fromPos.x - 33}px`;
   cardEl.style.top = `${fromPos.y - 48}px`;
+  cardEl.style.zIndex = "90";
+  
+  if (hasFace && cardObj.color) {
+    const colHex = UNO_COLOR_HEX[cardObj.color] || "#22d3ee";
+    cardEl.style.filter = `drop-shadow(0 8px 24px ${colHex}88) drop-shadow(0 14px 28px rgba(0,0,0,0.8))`;
+  }
   layer.appendChild(cardEl);
 
   if (typeof GameSFX !== "undefined" && GameSFX.cardDraw) GameSFX.cardDraw();
@@ -3133,23 +3142,47 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
   const dxDest = toPos.x - fromPos.x;
   const dyDest = toPos.y - fromPos.y;
 
-  // Sai do monte -> centro da tela para visualização -> desliza até a mão
   if (cardEl.animate) {
-    const anim = cardEl.animate([
-      { transform: "translate(0, 0) scale(0.7) rotate(-10deg)", opacity: 0.7, offset: 0 },
-      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.35 : 1.1}) rotate(0deg)`, opacity: 1, offset: 0.35 },
-      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.35 : 1.1}) rotate(0deg)`, opacity: 1, offset: 0.65 },
-      { transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 3 : -3}deg)`, opacity: 0.15, offset: 1.0 }
+    // FASE 1: Sai do monte suavemente até o centro da tela, aumentando de escala
+    const flyToCenter = cardEl.animate([
+      { transform: "translate(0, 0) scale(0.7) rotate(-12deg)", opacity: 0.6 },
+      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 }
     ], {
-      duration: hasFace ? 850 : 550,
-      easing: "cubic-bezier(0.25, 1, 0.5, 1)"
+      duration: 450,
+      easing: "cubic-bezier(0.18, 0.9, 0.3, 1.15)",
+      fill: "forwards"
     });
-    setTimeout(() => {
-      if (typeof GameSFX !== "undefined" && GameSFX.cardSlide) GameSFX.cardSlide();
-    }, hasFace ? 550 : 350);
-    await anim.finished;
+    await flyToCenter.finished;
+
+    // FASE 2: Fica em destaque e visível no centro da tela para o jogador ver qual carta comprou
+    if (hasFace) {
+      if (typeof GameSFX !== "undefined" && GameSFX.cardSnap) GameSFX.cardSnap();
+      const hoverCenter = cardEl.animate([
+        { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(1.6) rotate(0deg)` },
+        { transform: `translate(${dxCenter}px, ${dyCenter - 8}px) scale(1.65) rotate(1deg)` },
+        { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(1.6) rotate(0deg)` }
+      ], {
+        duration: 850,
+        easing: "ease-in-out"
+      });
+      await hoverCenter.finished;
+    } else {
+      await new Promise(r => setTimeout(r, 450));
+    }
+
+    // FASE 3: Desliza fluidamente do centro até a mão do jogador
+    if (typeof GameSFX !== "undefined" && GameSFX.cardSlide) GameSFX.cardSlide();
+    const flyToDest = cardEl.animate([
+      { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 },
+      { transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 3 : -3}deg)`, opacity: 0.15 }
+    ], {
+      duration: 480,
+      easing: "cubic-bezier(0.25, 1, 0.5, 1)",
+      fill: "forwards"
+    });
+    await flyToDest.finished;
   } else {
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 600));
   }
   cardEl.remove();
 }
