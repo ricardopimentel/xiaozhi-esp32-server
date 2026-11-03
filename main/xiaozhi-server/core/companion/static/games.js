@@ -2693,6 +2693,11 @@ function renderUno(container, st) {
   const isOtherTurn = !isFinished && !isUserTurn && !isRobotTurn;
 
 
+  const finishedPlayers = st.finished_players || [];
+  const podium = st.podium || [];
+  const isMyFinished = finishedPlayers.includes(myId);
+  const firstPlaceWinner = podium.find(p => p.place === 1);
+
   // Ordem visual minimalista: [ 👑 Você ] ➔ [ 👤 Lucas ] ➔ [ 🤖 Luquinhas ]
   const unoPlayers = st.players || [];
   const numUnoPlayers = unoPlayers.length;
@@ -2702,7 +2707,11 @@ function renderUno(container, st) {
   if (numUnoPlayers >= 2) {
     const arrowSymbol = unoDir === 1 ? "➔" : "🠔";
 
-    const stepsHtml = unoPlayers.map((p) => {
+    // Jogadores ativos continuam trocando turnos
+    const activeUnoPlayers = unoPlayers.filter(p => !finishedPlayers.includes(p.id));
+    const finishedUnoPlayers = unoPlayers.filter(p => finishedPlayers.includes(p.id));
+
+    const activeStepsHtml = activeUnoPlayers.map((p) => {
       const isCurrent = p.id === st.turn;
       const isMe = p.id === myId || (p.type === "human" && p.id === "user");
       const icon = p.type === "robot" ? "🤖" : (isMe ? "👑" : "👤");
@@ -2717,10 +2726,24 @@ function renderUno(container, st) {
       `;
     }).join(`<div class="uno-step-arrow">${arrowSymbol}</div>`);
 
+    const finishedStepsHtml = finishedUnoPlayers.map((p) => {
+      const isMe = p.id === myId || (p.type === "human" && p.id === "user");
+      const displayName = isMe ? "Você" : p.name;
+      const pEntry = podium.find(pod => pod.id === p.id);
+      const placeLabel = pEntry ? `${pEntry.place}º` : "1º";
+      return `
+        <div class="uno-clean-step is-step-gold" title="Já garantiu o ${placeLabel} Lugar">
+          <span class="uno-step-icon">🥇</span>
+          <span class="uno-step-name">${displayName} (${placeLabel})</span>
+        </div>
+      `;
+    }).join("");
+
     turnSequenceHtml = `
       <div class="uno-turn-sequence-bar">
         <div class="uno-clean-flow">
-          ${stepsHtml}
+          ${finishedStepsHtml ? `${finishedStepsHtml} <div class="uno-step-divider"></div>` : ''}
+          ${activeStepsHtml}
         </div>
       </div>
     `;
@@ -2731,23 +2754,64 @@ function renderUno(container, st) {
 
   let bannerHtml = "";
   if (isFinished) {
-    const userWon = st.winner === "user" || st.winner === myId;
-    const robotWon = st.winner === "robot";
-    const winnerObj = (st.players || []).find(p => p.id === st.winner);
-    const winTitle = userWon
-      ? "🎉 VOCÊ VENCEU O JOGO DE UNO!"
-      : (robotWon ? "🤖 O ROBÔ VENCEU O JOGO!" : `🎉 ${winnerObj ? winnerObj.name.toUpperCase() : "OUTRO JOGADOR"} VENCEU O JOGO!`);
-    const winSub = userWon
-      ? "Parabéns! Você zerou suas cartas primeiro! +50 Botcoins"
-      : (robotWon ? "O robô zerou a mão primeiro! Tente outra vez." : `${winnerObj ? winnerObj.name : "Adversário"} zerou as cartas primeiro!`);
+    const p1 = podium[0] || { name: (st.winner_name || "Vencedor"), prize: "+50 BotCoins 🪙", type: "human" };
+    const p2 = podium[1] || { name: "2º Lugar", prize: "+25 BotCoins 🪙", type: "human" };
+    const p3 = podium[2] || null;
 
     bannerHtml = `
-      <div class="turn-banner" style="background:${userWon ? 'linear-gradient(135deg,rgba(16,185,129,0.3),rgba(6,78,59,0.5))' : 'linear-gradient(135deg,rgba(239,68,68,0.3),rgba(127,29,29,0.5))'};border-color:${userWon ? 'var(--green)' : 'var(--red)'};margin-bottom:10px;">
-        <div style="font-size:1.05rem;font-weight:900;">${winTitle}</div>
-        <div style="font-size:0.8rem;color:#cbd5e1;margin-top:2px;">${winSub}</div>
-        <button class="btn btn-cyan btn-sm" style="margin-top:8px;" onclick="restartCurrentGame()">Jogar Novamente 🔄</button>
+      <div class="uno-podium-card-banner">
+        <div class="uno-podium-title">🏆 PÓDIO DA PARTIDA DE UNO</div>
+        <div class="uno-podium-grid">
+          <!-- 1º Lugar -->
+          <div class="uno-podium-rank rank-gold">
+            <div class="rank-crown">🥇 1º LUGAR</div>
+            <div class="rank-name">${p1.name}</div>
+            <div class="rank-prize">${p1.prize || "+50 BotCoins 🪙"}</div>
+          </div>
+          <!-- 2º Lugar -->
+          <div class="uno-podium-rank rank-silver">
+            <div class="rank-crown">🥈 2º LUGAR</div>
+            <div class="rank-name">${p2.name}</div>
+            <div class="rank-prize">${p2.prize || "+25 BotCoins 🪙"}</div>
+          </div>
+          ${p3 ? `
+          <!-- 3º Lugar -->
+          <div class="uno-podium-rank rank-bronze">
+            <div class="rank-crown">🥉 3º LUGAR</div>
+            <div class="rank-name">${p3.name}</div>
+            <div class="rank-prize">${p3.prize || "3º Lugar 🥉"}</div>
+          </div>` : ''}
+        </div>
+        <button class="btn btn-cyan btn-sm" style="margin-top:12px;font-weight:800;padding:8px 18px;" onclick="restartCurrentGame()">Jogar Novamente 🔄</button>
       </div>
     `;
+  } else if (firstPlaceWinner) {
+    if (isMyFinished) {
+      bannerHtml = `
+        <div class="turn-banner" style="background:linear-gradient(135deg,rgba(16,185,129,0.25),rgba(6,78,59,0.4));border-color:var(--green);color:#6ee7b7;margin-bottom:10px;">
+          🥇 <strong>VOCÊ GARANTIU O 1º LUGAR (+50 BotCoins)!</strong> 🎉<br>
+          <span style="font-size:0.75rem;color:#cbd5e1;">Aguarde os outros jogadores disputarem o 2º Lugar...</span>
+        </div>
+      `;
+    } else {
+      const activeBanner = isUserTurn ? `
+        <div class="turn-banner" style="background:rgba(34,211,238,0.18);border-color:var(--cyan);color:var(--cyan);margin-bottom:10px;">
+          ⭐ SUA VEZ — Disputa pelo 2º Lugar (+25 Botcoins)!
+        </div>` : (isRobotTurn ? `
+        <div class="turn-banner" style="background:rgba(239,68,68,0.15);border-color:var(--red);color:#fca5a5;margin-bottom:10px;cursor:pointer;" onclick="triggerRobotTurnNow('uno')">
+          🤖 MINHA VEZ DE JOGAR! (Luquinhas)
+        </div>` : `
+        <div class="turn-banner" style="background:rgba(148,163,184,0.15);border-color:#64748b;color:#cbd5e1;margin-bottom:10px;">
+          ⏳ VEZ DE ${activePlayerObj ? activePlayerObj.name.toUpperCase() : "OUTRO JOGADOR"}... (Disputa do 2º Lugar)
+        </div>`);
+
+      bannerHtml = `
+        <div class="turn-banner" style="background:rgba(234,179,8,0.15);border-color:#eab308;color:#fef08a;margin-bottom:6px;font-size:0.8rem;">
+          🥇 <strong>${firstPlaceWinner.name}</strong> garantiu o 1º Lugar! Disputa ativa pelo <strong>2º Lugar</strong> (+25 Botcoins)!
+        </div>
+        ${activeBanner}
+      `;
+    }
   } else if (isForcedDraw) {
     const rsn = st.pending_draw_reason === "wild4" ? "Curinga +4" : (st.pending_draw_reason === "draw2" ? "Mais Dois (+2)" : "Penalidade UNO (+2)");
     if (isForcedDrawTargetMe) {
@@ -2837,6 +2901,18 @@ function renderUno(container, st) {
       </div>
       <div class="uno-opponents-grid">
         <!-- Oponente 1: Robô -->
+        ${finishedPlayers.includes("robot") ? `
+        <div class="uno-opponent-card is-opponent-finished" id="uno-robot-target" style="border-color:#eab308;background:rgba(234,179,8,0.12);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
+              <span>🤖 Luquinhas</span>
+              <span class="badge" style="background:#eab308;color:#000;font-weight:900;font-size:0.65rem;padding:2px 6px;">🥇 1º LUGAR</span>
+            </div>
+          </div>
+          <div style="font-size:0.72rem;color:#fef08a;font-weight:700;margin-top:6px;text-align:center;">
+            🏆 Zerou as cartas primeiro!
+          </div>
+        </div>` : `
         <div class="uno-opponent-card ${isRobotTurn ? 'is-active-turn' : ''}" id="uno-robot-target">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
@@ -2848,9 +2924,21 @@ function renderUno(container, st) {
           <div class="uno-opponent-cards-container">
             ${robotCardsHtml}
           </div>
-        </div>
+        </div>`}
 
         <!-- Oponente 2: Jogador Humano Convidado -->
+        ${guestPlayer && finishedPlayers.includes(guestPlayer.id) ? `
+        <div class="uno-opponent-card is-opponent-finished" id="uno-guest-target" style="border-color:#eab308;background:rgba(234,179,8,0.12);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
+              <span>👤 ${guestPlayer.name}</span>
+              <span class="badge" style="background:#eab308;color:#000;font-weight:900;font-size:0.65rem;padding:2px 6px;">🥇 1º LUGAR</span>
+            </div>
+          </div>
+          <div style="font-size:0.72rem;color:#fef08a;font-weight:700;margin-top:6px;text-align:center;">
+            🏆 Zerou as cartas primeiro!
+          </div>
+        </div>` : `
         <div class="uno-opponent-card ${isGuestTurn ? 'is-active-turn' : ''}" id="uno-guest-target">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
             <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
@@ -2862,7 +2950,7 @@ function renderUno(container, st) {
           <div class="uno-opponent-cards-container">
             ${guestCardsHtml}
           </div>
-        </div>
+        </div>`}
       </div>
     `;
   }
@@ -2947,6 +3035,13 @@ function renderUno(container, st) {
       </div>
 
       <!-- Bottom: Mão do Usuário -->
+      ${isMyFinished ? `
+      <div class="uno-user-section is-user-finished" id="uno-user-target" style="border:1.5px solid var(--green);background:linear-gradient(135deg,rgba(16,185,129,0.18),rgba(6,78,59,0.3));text-align:center;padding:16px 12px;border-radius:14px;">
+        <div style="font-size:1.8rem;margin-bottom:4px;">🥇</div>
+        <div style="font-weight:900;font-size:1.05rem;color:#6ee7b7;">Você garantiu o 1º Lugar!</div>
+        <div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">Parabéns! Você zerou todas as suas cartas e garantiu <strong>+50 Botcoins</strong>! 🪙</div>
+        <div style="font-size:0.75rem;color:#94a3b8;margin-top:8px;">Assistindo ao duelo dos outros jogadores pelo 2º Lugar... 👀</div>
+      </div>` : `
       <div class="uno-user-section" id="uno-user-target">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <div style="font-weight:700;font-size:0.84rem;color:#f8fafc;">
@@ -2957,7 +3052,7 @@ function renderUno(container, st) {
         <div class="uno-hand-container">
           ${userCardsHtml}
         </div>
-      </div>
+      </div>`}
 
       <!-- Log de Jogadas -->
       <div class="uno-log-box">

@@ -1847,6 +1847,8 @@ class CompanionGameEngine:
             "pending_draws": 0,
             "pending_draw_reason": None,
             "pending_draw_target": None,
+            "finished_players": [],
+            "podium": [],
             "winner": None,
             "last_action": None,
             "last_event": None,
@@ -1855,15 +1857,33 @@ class CompanionGameEngine:
         return state
 
     def _uno_next_player(self, state: Dict[str, Any], steps: int = 1) -> Dict[str, Any]:
-        """Calcula o próximo jogador baseado na direção e no número de passos (ex: skip pula 2 passos)."""
+        """Calcula o próximo jogador baseado na direção e no número de passos (ex: skip pula 2 passos).
+        Pula automaticamente jogadores que já zeraram a mão e garantiram o pódio."""
         players = state["players"]
         num = len(players)
+        finished = state.get("finished_players", [])
+        active_players = [p for p in players if p["id"] not in finished]
+
+        if not active_players:
+            return players[0]
+        if len(active_players) == 1:
+            state["turn_index"] = players.index(active_players[0])
+            state["turn"] = active_players[0]["id"]
+            return active_players[0]
+
         curr_idx = state.get("turn_index", 0)
         direction = state.get("direction", 1)
-        next_idx = (curr_idx + steps * direction) % num
-        state["turn_index"] = next_idx
-        state["turn"] = players[next_idx]["id"]
-        return players[next_idx]
+
+        idx = curr_idx
+        steps_left = steps
+        while steps_left > 0:
+            idx = (idx + direction) % num
+            if players[idx]["id"] not in finished:
+                steps_left -= 1
+
+        state["turn_index"] = idx
+        state["turn"] = players[idx]["id"]
+        return players[idx]
 
     async def _act_uno(self, state: Dict[str, Any], action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         if state.get("status") == "finished":
@@ -1875,6 +1895,8 @@ class CompanionGameEngine:
 
         # Identificar o jogador que disparou a ação
         acting_user_id = getattr(self, "_current_user_id", None) or "u_admin"
+        if acting_user_id in state.get("finished_players", []) and action not in ("get_state", "call_uno"):
+            return {"success": False, "error": "Você já zerou suas cartas e garantiu seu lugar no pódio!"}
 
         # AÇÃO 1: GRITAR UNO (call_uno)
         if action == "call_uno":
@@ -2038,23 +2060,117 @@ class CompanionGameEngine:
             p_obj = next((p for p in players if p["id"] == acting_user_id), None)
             p_name = p_obj["name"] if p_obj else "Você"
 
-            # CONDIÇÃO DE VITÓRIA!
+            # CONDIÇÃO DE ZERAR AS CARTAS (1º LUGAR OU 2º LUGAR)
             if len(hand) == 0:
-                state["status"] = "finished"
-                state["winner"] = acting_user_id
-                state["winner_name"] = p_name
-                unlocked = await self._reward_play(
-                    fun_gain=15, bond_gain=3, botcoins_gain=50,
-                    game_finished=True, user_won=True, user_id=acting_user_id
-                )
-                await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
-                speech = f"Parabéns! {p_name} zerou todas as cartas e venceu a partida de UNO!"
-                evt = {"seq": seq, "player": acting_user_id, "player_name": p_name, "action": "play", "card": card, "color": new_color, "effect": card["type"], "finished": True, "winner": acting_user_id}
-                state["last_action"] = evt
-                state["last_event"] = evt
-                state["log"].insert(0, f"🎉 {p_name} zerou a mão e venceu o jogo!")
-                state["log"] = state["log"][:15]
-                return {"success": True, "speech": speech, "unlocked": unlocked}
+                finished = state.setdefault("finished_players", [])
+                podium = state.setdefault("podium", [])
+                active_players = [p for p in players if p["id"] not in finished]
+
+                if len(active_players) > 2:
+                    # 1º LUGAR EM PARTIDA DE 3 JOGADORES!
+                    finished.append(acting_user_id)
+                    podium.append({
+                        "place": 1,
+                        "id": acting_user_id,
+                        "name": p_name,
+                        "prize": "+50 BotCoins 🪙",
+                        "type": "human"
+                    })
+                    unlocked = await self._reward_play(
+                        fun_gain=15, bond_gain=3, botcoins_gain=50,
+                        game_finished=False, user_won=True, user_id=acting_user_id
+                    )
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
+
+                    next_p = self._uno_next_player(state, steps=1)
+                    next_str = "Agora é minha vez!" if next_p["id"] == "robot" else f"Sua vez, {next_p['name']}!"
+                    speech = f"Sensacional! {p_name} zerou a mão e garantiu o 1º Lugar com 50 Botcoins! A disputa continua valendo o 2º Lugar! {next_str}"
+                    evt = {
+                        "seq": seq,
+                        "player": acting_user_id,
+                        "player_name": p_name,
+                        "action": "play",
+                        "card": card,
+                        "color": new_color,
+                        "effect": card["type"],
+                        "first_place_finished": True,
+                        "place": 1,
+                        "podium": list(podium),
+                        "next_player": next_p["id"]
+                    }
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, f"🥇 {p_name} zerou as cartas e garantiu o 1º Lugar (+50 Botcoins)! Disputa ativa pelo 2º Lugar.")
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
+
+                else:
+                    # FIM DE PARTIDA (2º Lugar em 3P, ou 1v1 normal)!
+                    finished.append(acting_user_id)
+                    is_second_place = (len(podium) == 1)
+                    place_num = 2 if is_second_place else 1
+                    coins_reward = 25 if is_second_place else 50
+
+                    podium.append({
+                        "place": place_num,
+                        "id": acting_user_id,
+                        "name": p_name,
+                        "prize": f"+{coins_reward} BotCoins 🪙",
+                        "type": "human"
+                    })
+
+                    # O adversário restante que ficou com cartas no final
+                    remaining_p = next((p for p in players if p["id"] not in finished), None)
+                    if remaining_p:
+                        finished.append(remaining_p["id"])
+                        last_place_num = 3 if is_second_place else 2
+                        podium.append({
+                            "place": last_place_num,
+                            "id": remaining_p["id"],
+                            "name": remaining_p["name"],
+                            "prize": f"{last_place_num}º Lugar 🥉",
+                            "type": remaining_p.get("type", "human")
+                        })
+
+                    state["status"] = "finished"
+                    state["winner"] = podium[0]["id"]
+                    state["winner_name"] = podium[0]["name"]
+
+                    unlocked = await self._reward_play(
+                        fun_gain=12 if is_second_place else 15,
+                        bond_gain=2 if is_second_place else 3,
+                        botcoins_gain=coins_reward,
+                        game_finished=True,
+                        user_won=True,
+                        user_id=acting_user_id
+                    )
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
+
+                    if is_second_place:
+                        speech = f"Fim de jogo! {p_name} zerou as cartas e garantiu o 2º Lugar com 25 Botcoins! Parabéns a todos pelo pódio!"
+                        log = f"🥈 {p_name} garantiu o 2º Lugar (+25 Botcoins)! Partida encerrada."
+                    else:
+                        speech = f"Parabéns! {p_name} zerou todas as cartas e venceu a partida de UNO com 50 Botcoins!"
+                        log = f"🎉 {p_name} zerou a mão e venceu o jogo!"
+
+                    evt = {
+                        "seq": seq,
+                        "player": acting_user_id,
+                        "player_name": p_name,
+                        "action": "play",
+                        "card": card,
+                        "color": new_color,
+                        "effect": card["type"],
+                        "finished": True,
+                        "place": place_num,
+                        "podium": list(podium),
+                        "winner": podium[0]["id"]
+                    }
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, log)
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
 
             speech_penalty = ""
             if len(hand) == 1:
@@ -2083,8 +2199,10 @@ class CompanionGameEngine:
                 "pending_draws": state.get("pending_draws", 0)
             }
 
-            # Efeitos das cartas para 3 jogadores ou 2 jogadores
-            num_players = len(players)
+            # Efeitos das cartas baseado na quantidade de jogadores AINDA ATIVOS
+            finished = state.get("finished_players", [])
+            active_players = [p for p in players if p["id"] not in finished]
+            num_players = len(active_players)
 
             if card["type"] == "skip":
                 if num_players == 2:
@@ -2272,31 +2390,102 @@ class CompanionGameEngine:
             else:
                 state["current_color"] = card_to_play["color"]
 
-            # VITÓRIA DO ROBÔ!
+            # CONDIÇÃO DO ROBÔ ZERAR AS CARTAS (1º OU 2º LUGAR)
             if len(r_hand) == 0:
-                state["status"] = "finished"
-                state["winner"] = "robot"
-                state["winner_name"] = "Luquinhas"
-                unlocked = await self._reward_play(fun_gain=10, bond_gain=2, botcoins_gain=10, game_finished=True, user_won=False)
-                await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
-                speech = "BATI! GANHEI NO UNO! Quem é o mestre cibernético dos baralhos agora? Aceitem que dói menos!"
-                log = "🤖 Luquinhas zerou a mão e venceu a partida!"
-                evt = {
-                    "seq": seq,
-                    "player": "robot",
-                    "player_name": "Luquinhas",
-                    "action": "play",
-                    "card": card_to_play,
-                    "color": state["current_color"],
-                    "effect": card_to_play["type"],
-                    "finished": True,
-                    "winner": "robot"
-                }
-                state["last_action"] = evt
-                state["last_event"] = evt
-                state["log"].insert(0, log)
-                state["log"] = state["log"][:15]
-                return {"success": True, "speech": speech, "unlocked": unlocked}
+                finished = state.setdefault("finished_players", [])
+                podium = state.setdefault("podium", [])
+                active_players = [p for p in players if p["id"] not in finished]
+
+                if len(active_players) > 2:
+                    # 1º LUGAR DO ROBÔ EM PARTIDA DE 3 JOGADORES!
+                    finished.append("robot")
+                    podium.append({
+                        "place": 1,
+                        "id": "robot",
+                        "name": "Luquinhas",
+                        "prize": "Campeão 🏆",
+                        "type": "robot"
+                    })
+                    unlocked = await self._reward_play(fun_gain=10, bond_gain=2, botcoins_gain=0, game_finished=False, user_won=False)
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
+
+                    next_p = self._uno_next_player(state, steps=1)
+                    speech = f"Bati! O 1º Lugar é do Luquinhas! Zerei minhas cartas primeiro! Agora vocês dois continuem na disputa pelo 2º Lugar! Sua vez, {next_p['name']}!"
+                    evt = {
+                        "seq": seq,
+                        "player": "robot",
+                        "player_name": "Luquinhas",
+                        "action": "play",
+                        "card": card_to_play,
+                        "color": state["current_color"],
+                        "effect": card_to_play["type"],
+                        "first_place_finished": True,
+                        "place": 1,
+                        "podium": list(podium),
+                        "next_player": next_p["id"]
+                    }
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, f"🥇 Luquinhas garantiu o 1º Lugar! Disputa ativa pelo 2º Lugar entre os jogadores.")
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
+
+                else:
+                    # ROBÔ ZEROU EM 2º LUGAR (OU 1V1)!
+                    finished.append("robot")
+                    is_second_place = (len(podium) == 1)
+                    place_num = 2 if is_second_place else 1
+                    podium.append({
+                        "place": place_num,
+                        "id": "robot",
+                        "name": "Luquinhas",
+                        "prize": "Medalha de Prata 🥈" if is_second_place else "Campeão 🏆",
+                        "type": "robot"
+                    })
+
+                    remaining_p = next((p for p in players if p["id"] not in finished), None)
+                    if remaining_p:
+                        finished.append(remaining_p["id"])
+                        last_place_num = 3 if is_second_place else 2
+                        podium.append({
+                            "place": last_place_num,
+                            "id": remaining_p["id"],
+                            "name": remaining_p["name"],
+                            "prize": f"{last_place_num}º Lugar 🥉",
+                            "type": remaining_p.get("type", "human")
+                        })
+
+                    state["status"] = "finished"
+                    state["winner"] = podium[0]["id"]
+                    state["winner_name"] = podium[0]["name"]
+                    unlocked = await self._reward_play(fun_gain=8, bond_gain=1, botcoins_gain=0, game_finished=True, user_won=False)
+                    await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
+
+                    if is_second_place:
+                        speech = "Zerei! O 2º Lugar é meu! Luquinhas levou a prata! Parabéns pelo pódio pessoal!"
+                        log = "🥈 Luquinhas ficou em 2º Lugar! Partida encerrada."
+                    else:
+                        speech = "BATI! GANHEI NO UNO! Quem é o mestre cibernético dos baralhos agora? Luquinhas campeão!"
+                        log = "🤖 Luquinhas zerou a mão e venceu a partida!"
+
+                    evt = {
+                        "seq": seq,
+                        "player": "robot",
+                        "player_name": "Luquinhas",
+                        "action": "play",
+                        "card": card_to_play,
+                        "color": state["current_color"],
+                        "effect": card_to_play["type"],
+                        "finished": True,
+                        "place": place_num,
+                        "podium": list(podium),
+                        "winner": podium[0]["id"]
+                    }
+                    state["last_action"] = evt
+                    state["last_event"] = evt
+                    state["log"].insert(0, log)
+                    state["log"] = state["log"][:15]
+                    return {"success": True, "speech": speech, "unlocked": unlocked}
 
             uno_shout = ""
             uno_shouted = False
@@ -2320,7 +2509,9 @@ class CompanionGameEngine:
                 "uno_shouted": uno_shouted
             }
 
-            num_players = len(players)
+            finished = state.get("finished_players", [])
+            active_players = [p for p in players if p["id"] not in finished]
+            num_players = len(active_players)
 
             if card_to_play["type"] == "skip":
                 if num_players == 2:

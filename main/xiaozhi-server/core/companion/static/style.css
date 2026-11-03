@@ -5742,3 +5742,103 @@ body.unauthenticated .bottom-nav,
   flex-shrink: 0;
   line-height: 1;
 }
+
+/* ============================================================================
+   UNO: PÓDIO E CONTINUAÇÃO DO 2º LUGAR
+   ============================================================================ */
+.uno-podium-card-banner {
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.95));
+  border: 2px solid #eab308;
+  border-radius: 16px;
+  padding: 16px 12px;
+  text-align: center;
+  margin-bottom: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 20px rgba(234, 179, 8, 0.25);
+  animation: fadeUp 0.3s ease-out;
+}
+
+.uno-podium-title {
+  font-size: 1.12rem;
+  font-weight: 900;
+  color: #f8fafc;
+  margin-bottom: 14px;
+  letter-spacing: 0.04em;
+}
+
+.uno-podium-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.uno-podium-rank {
+  padding: 10px 6px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.uno-podium-rank.rank-gold {
+  background: linear-gradient(180deg, rgba(234, 179, 8, 0.22), rgba(161, 98, 7, 0.35));
+  border-color: #eab308;
+  box-shadow: 0 0 16px rgba(234, 179, 8, 0.3);
+}
+
+.uno-podium-rank.rank-silver {
+  background: linear-gradient(180deg, rgba(148, 163, 184, 0.22), rgba(71, 85, 105, 0.35));
+  border-color: #94a3b8;
+  box-shadow: 0 0 12px rgba(148, 163, 184, 0.25);
+}
+
+.uno-podium-rank.rank-bronze {
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.18), rgba(120, 53, 15, 0.3));
+  border-color: #d97706;
+}
+
+.rank-crown {
+  font-size: 0.76rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+}
+
+.rank-gold .rank-crown { color: #fde047; }
+.rank-silver .rank-crown { color: #f1f5f9; }
+.rank-bronze .rank-crown { color: #fed7aa; }
+
+.rank-name {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #f8fafc;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-prize {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.rank-gold .rank-prize { color: #fef08a; font-weight: 800; }
+.rank-silver .rank-prize { color: #cbd5e1; font-weight: 800; }
+
+.uno-clean-step.is-step-gold {
+  background: rgba(234, 179, 8, 0.2);
+  border-color: #eab308;
+  color: #fef08a;
+  box-shadow: 0 0 10px rgba(234, 179, 8, 0.25);
+}
+
+.uno-step-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.15);
+  margin: 0 4px;
+  flex-shrink: 0;
+}
