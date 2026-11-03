@@ -220,7 +220,15 @@ class ConsoleHandler:
         if not os.path.exists(index_file):
             return web.Response(text="Console HTML nao encontrado em static/index.html", status=404)
         with open(index_file, "r", encoding="utf-8") as f:
-            return web.Response(text=f.read(), content_type="text/html")
+            return web.Response(
+                text=f.read(),
+                content_type="text/html",
+                headers={
+                    "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                    "Expires": "0"
+                }
+            )
 
     async def handle_get_status(self, request: web.Request) -> web.Response:
         server_conf = self.config.get("server", {})
