@@ -292,6 +292,12 @@ class CompanionGameEngine:
             "unlocked": unlocked,
             "data": full,
         })
+
+        # Se a vez for do robô e o jogo ainda estiver ativo, agenda fallback no backend caso os clientes demorem
+        if state.get("turn") == "robot" and state.get("status") != "finished":
+            expected_seq = state.get("action_seq", 0)
+            asyncio.create_task(self._auto_robot_turn_fallback(game_type, expected_seq))
+
         return {
             "success": True,
             "game": pub,
@@ -299,6 +305,19 @@ class CompanionGameEngine:
             "unlocked": unlocked,
             "data": full,
         }
+
+    async def _auto_robot_turn_fallback(self, game_type: str, expected_seq: int):
+        """Fallback autônomo no backend: garante que a vez do robô nunca congele caso os clientes demorem."""
+        await asyncio.sleep(4.5)
+        state = self.sessions.get(game_type)
+        if not state or state.get("status") == "finished":
+            return
+        if state.get("turn") == "robot" and state.get("action_seq", 0) == expected_seq:
+            try:
+                logger.info(f"[GameEngine] Disparando robot_turn autônomo de fallback para {game_type} (seq={expected_seq})")
+                await self.handle_action(game_type, "robot_turn", {}, user_id="robot", speaker_name="Luquinhas")
+            except Exception as e:
+                logger.error(f"[GameEngine] Erro no _auto_robot_turn_fallback: {e}")
 
     def _public_state(self, state: Dict[str, Any], target_user_id: str = None) -> Dict[str, Any]:
         if state.get("game_type") == "millionaire":
@@ -1896,7 +1915,7 @@ class CompanionGameEngine:
 
         # Identificar o jogador que disparou a ação
         acting_user_id = getattr(self, "_current_user_id", None) or "u_admin"
-        if acting_user_id in state.get("finished_players", []) and action not in ("get_state", "call_uno"):
+        if acting_user_id in state.get("finished_players", []) and action not in ("get_state", "call_uno", "robot_turn"):
             return {"success": False, "error": "Você já zerou suas cartas e garantiu seu lugar no pódio!"}
 
         # AÇÃO 1: GRITAR UNO (call_uno)

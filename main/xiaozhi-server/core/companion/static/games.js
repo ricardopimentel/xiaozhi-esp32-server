@@ -974,11 +974,13 @@ function scheduleRobotTurnIfNeeded(gameType, state) {
 
   if (!isRobotTurn) return;
 
-  // Se for UNO de 3 jogadores, apenas o primeiro jogador humano (ou host) agenda a jogada do robô
+  // Se for UNO de 3 jogadores, apenas o primeiro jogador humano ATIVO (não finalizado) agenda a jogada do robô
   if (gameType === "uno" && state.players && state.players.length === 3) {
-    const hostId = state.players[0].id;
+    const finished = state.finished_players || [];
+    const activeHuman = state.players.find(p => p.type === "human" && !finished.includes(p.id));
+    const driverId = activeHuman ? activeHuman.id : state.players[0].id;
     const myId = getMyUserId();
-    if (hostId !== myId) return;
+    if (driverId !== myId) return;
   }
 
   // Se o robô ainda estiver falando ou ocupado com animação, NÃO descarta: tenta novamente em 400ms!
