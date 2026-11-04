@@ -2797,9 +2797,11 @@ function renderUno(container, st) {
   } else if (firstPlaceWinner) {
     if (isMyFinished) {
       bannerHtml = `
-        <div class="turn-banner" style="background:linear-gradient(135deg,rgba(16,185,129,0.25),rgba(6,78,59,0.4));border-color:var(--green);color:#6ee7b7;margin-bottom:10px;">
-          🥇 <strong>VOCÊ GARANTIU O 1º LUGAR (+50 BotCoins)!</strong> 🎉<br>
-          <span style="font-size:0.75rem;color:#cbd5e1;">Aguarde os outros jogadores disputarem o 2º Lugar...</span>
+        <div class="turn-banner" style="border:1.5px solid rgba(16,185,129,0.5);border-top:1.5px solid #a7f3d0;background:linear-gradient(135deg,rgba(16,185,129,0.18) 0%,rgba(16,185,129,0.05) 60%,rgba(15,23,42,0.2) 100%);color:#a7f3d0;margin-bottom:8px;padding:10px 14px;border-radius:20px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);box-shadow:inset 0 1px 1px rgba(255,255,255,0.35);text-align:center;">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;">
+            <span style="font-weight:800;font-size:0.84rem;">🥇 VOCÊ GARANTIU O 1º LUGAR (+50 BotCoins 🪙)!</span>
+            <span style="font-size:0.75rem;color:#cbd5e1;">Aguarde os outros jogadores disputarem o 2º Lugar... 👀</span>
+          </div>
         </div>
       `;
     } else {
@@ -2815,8 +2817,8 @@ function renderUno(container, st) {
         </div>`);
 
       bannerHtml = `
-        <div class="turn-banner" style="background:rgba(234,179,8,0.15);border-color:#eab308;color:#fef08a;margin-bottom:6px;font-size:0.8rem;">
-          🥇 <strong>${firstPlaceWinner.name}</strong> garantiu o 1º Lugar! Disputa ativa pelo <strong>2º Lugar</strong> (+25 Botcoins)!
+        <div class="turn-banner" style="background:linear-gradient(135deg,rgba(234,179,8,0.18) 0%,rgba(234,179,8,0.05) 60%,rgba(15,23,42,0.2) 100%);border:1px solid rgba(234,179,8,0.5);border-top:1px solid #fef08a;color:#fef08a;margin-bottom:8px;font-size:0.82rem;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);box-shadow:inset 0 1px 1px rgba(255,255,255,0.35);text-align:center;">
+          <span style="display:inline-block;text-align:center;line-height:1.35;width:100%;">🥇 <strong>${firstPlaceWinner.name}</strong> garantiu o 1º Lugar! Disputa ativa pelo <strong>2º Lugar</strong> (+25 BotCoins 🪙)!</span>
         </div>
         ${activeBanner}
       `;
@@ -2912,14 +2914,14 @@ function renderUno(container, st) {
         <!-- Oponente 1: Robô -->
         ${finishedPlayers.includes("robot") ? (() => {
           const rRank = podium.find(p => p.id === "robot");
-          const rPlace = rRank ? rRank.place : 1;
+          const rPlace = rRank ? rRank.place : (firstPlaceWinner && firstPlaceWinner.id === "robot" ? 1 : (firstPlaceWinner ? 2 : 1));
           const rMedal = rPlace === 1 ? "🥇" : (rPlace === 2 ? "🥈" : "🥉");
           const rBorder = rPlace === 1 ? "#eab308" : (rPlace === 2 ? "#94a3b8" : "#d97706");
           const rBg = rPlace === 1 ? "rgba(234,179,8,0.12)" : "rgba(148,163,184,0.12)";
           const rBadgeBg = rPlace === 1 ? "#eab308" : (rPlace === 2 ? "#94a3b8" : "#d97706");
           const rSub = rPlace === 1 ? "🏆 Zerou as cartas primeiro!" : (rPlace === 2 ? "🥈 Garantiu o 2º lugar!" : "Sobraram cartas na mão");
           return `
-          <div class="uno-opponent-card is-opponent-finished" id="uno-robot-target" style="border-color:${rBorder};background:${rBg};">
+          <div class="uno-opponent-card is-opponent-finished" id="uno-robot-target" style="border-color:${rBorder};background:${rBg};border-radius:24px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
               <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
                 <span>🤖 Luquinhas</span>
@@ -2947,14 +2949,14 @@ function renderUno(container, st) {
         <!-- Oponente 2: Jogador Humano Convidado -->
         ${guestPlayer && finishedPlayers.includes(guestPlayer.id) ? (() => {
           const gRank = podium.find(p => p.id === guestPlayer.id);
-          const gPlace = gRank ? gRank.place : 1;
+          const gPlace = gRank ? gRank.place : (firstPlaceWinner && firstPlaceWinner.id === guestPlayer.id ? 1 : (firstPlaceWinner ? 2 : 1));
           const gMedal = gPlace === 1 ? "🥇" : (gPlace === 2 ? "🥈" : "🥉");
           const gBorder = gPlace === 1 ? "#eab308" : (gPlace === 2 ? "#94a3b8" : "#d97706");
           const gBg = gPlace === 1 ? "rgba(234,179,8,0.12)" : "rgba(148,163,184,0.12)";
           const gBadgeBg = gPlace === 1 ? "#eab308" : (gPlace === 2 ? "#94a3b8" : "#d97706");
           const gSub = gPlace === 1 ? "🏆 Zerou as cartas primeiro!" : (gPlace === 2 ? "🥈 Garantiu o 2º lugar (+25 🪙)!" : "Sobraram cartas na mão");
           return `
-          <div class="uno-opponent-card is-opponent-finished" id="uno-guest-target" style="border-color:${gBorder};background:${gBg};">
+          <div class="uno-opponent-card is-opponent-finished" id="uno-guest-target" style="border-color:${gBorder};background:${gBg};border-radius:24px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
               <div style="display:flex;align-items:center;gap:4px;font-weight:800;font-size:0.78rem;">
                 <span>👤 ${guestPlayer.name}</span>
@@ -3087,13 +3089,27 @@ function renderUno(container, st) {
             <div style="font-size:0.82rem;color:#cbd5e1;margin-top:4px;">Sobraram cartas na sua mão desta vez. Mais sorte na próxima rodada!</div>
           </div>`;
         }
-      })() : (isMyFinished ? `
-      <div class="uno-user-section is-user-finished" id="uno-user-target" style="border:1.5px solid #eab308;background:linear-gradient(135deg,rgba(234,179,8,0.2),rgba(161,98,7,0.3));text-align:center;padding:16px 12px;border-radius:14px;">
-        <div style="font-size:1.8rem;margin-bottom:4px;">🥇</div>
-        <div style="font-weight:900;font-size:1.05rem;color:#fef08a;">Você garantiu o 1º Lugar!</div>
-        <div style="font-size:0.8rem;color:#cbd5e1;margin-top:4px;">Parabéns! Você zerou todas as suas cartas e garantiu <strong>+50 Botcoins</strong>! 🪙</div>
-        <div style="font-size:0.75rem;color:#94a3b8;margin-top:8px;">Assistindo ao duelo dos outros jogadores pelo 2º Lugar... 👀</div>
-      </div>` : `
+      })() : (isMyFinished ? (() => {
+        const myRank = podium.find(p => p.id === myId);
+        const myPlace = myRank ? myRank.place : (firstPlaceWinner && firstPlaceWinner.id === myId ? 1 : 2);
+        if (myPlace === 1) {
+          return `
+          <div class="uno-user-section is-user-finished" id="uno-user-target" style="border:1.5px solid rgba(234,179,8,0.6);border-top:1.5px solid #fef08a;background:linear-gradient(135deg,rgba(234,179,8,0.2) 0%,rgba(255,255,255,0.04) 50%,rgba(15,23,42,0.22) 100%);text-align:center;padding:18px 14px;border-radius:24px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);box-shadow:inset 0 1.5px 1px rgba(255,255,255,0.4),0 12px 32px rgba(0,0,0,0.35);">
+            <div style="font-size:2rem;margin-bottom:4px;">🥇</div>
+            <div style="font-weight:900;font-size:1.1rem;color:#fef08a;">Você garantiu o 1º Lugar!</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;margin-top:4px;">Parabéns! Você zerou todas as suas cartas e garantiu <strong>+50 Botcoins</strong>! 🪙</div>
+            <div style="font-size:0.75rem;color:#94a3b8;margin-top:8px;">Assistindo ao duelo dos outros jogadores pelo 2º Lugar... 👀</div>
+          </div>`;
+        } else {
+          return `
+          <div class="uno-user-section is-user-finished" id="uno-user-target" style="border:1.5px solid rgba(148,163,184,0.6);border-top:1.5px solid #cbd5e1;background:linear-gradient(135deg,rgba(148,163,184,0.18) 0%,rgba(255,255,255,0.04) 50%,rgba(15,23,42,0.22) 100%);text-align:center;padding:18px 14px;border-radius:24px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);box-shadow:inset 0 1.5px 1px rgba(255,255,255,0.4),0 12px 32px rgba(0,0,0,0.35);">
+            <div style="font-size:2rem;margin-bottom:4px;">🥈</div>
+            <div style="font-weight:900;font-size:1.1rem;color:#cbd5e1;">Você garantiu o 2º Lugar!</div>
+            <div style="font-size:0.82rem;color:#cbd5e1;margin-top:4px;">Parabéns! Você zerou suas cartas e garantiu <strong>+25 Botcoins</strong>! 🪙</div>
+            <div style="font-size:0.75rem;color:#94a3b8;margin-top:8px;">Aguardando o fechamento do pódio... 🏁</div>
+          </div>`;
+        }
+      })() : `
       <div class="uno-user-section" id="uno-user-target">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <div style="font-weight:700;font-size:0.84rem;color:#f8fafc;">
