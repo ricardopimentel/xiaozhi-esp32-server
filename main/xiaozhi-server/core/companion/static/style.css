@@ -5674,8 +5674,7 @@ body.unauthenticated .bottom-nav,
   gap: 6px;
   flex-wrap: nowrap;
   max-width: 100%;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
+  overflow: hidden !important;
   scrollbar-width: none !important;
   -ms-overflow-style: none !important;
 }

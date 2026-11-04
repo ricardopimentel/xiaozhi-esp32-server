@@ -334,6 +334,7 @@ class CompanionGameEngine:
                 pub.pop("robot_hand", None)
                 pub["robot_hand_count"] = len(state.get("robot_hand", []))
 
+            pub["user_uno_called"] = bool(state.get("uno_called", {}).get(req_uid, False))
             pub["deck_count"] = len(state.get("deck", []))
             return pub
         if state.get("game_type") == "treasure" and state.get("status") != "finished":
@@ -1914,8 +1915,15 @@ class CompanionGameEngine:
 
         # AÇÃO 2: COMPRAR CARTA (draw_card)
         if action == "draw_card":
-            if curr_turn_id != acting_user_id:
-                return {"success": False, "error": "Não é sua vez."}
+            forced = int(state.get("pending_draws", 0))
+            draw_target = state.get("pending_draw_target")
+
+            if forced > 0 and draw_target:
+                if acting_user_id != draw_target:
+                    return {"success": False, "error": "Não é sua vez de comprar as cartas pendentes."}
+            else:
+                if curr_turn_id != acting_user_id:
+                    return {"success": False, "error": "Não é sua vez."}
 
             self._recycle_uno_deck(state)
             if not state["deck"]:
@@ -1931,14 +1939,14 @@ class CompanionGameEngine:
             p_obj = next((p for p in players if p["id"] == acting_user_id), None)
             p_name = p_obj["name"] if p_obj else "Você"
 
-            forced = int(state.get("pending_draws", 0))
-            if forced > 0:
+            if forced > 0 and (not draw_target or draw_target == acting_user_id):
                 forced -= 1
                 state["pending_draws"] = forced
                 card_fmt = self._format_uno_card(drawn)
                 if forced > 0:
                     speech = ""
                     log = f"{p_name} comprou {card_fmt}. Restam {forced} carta(s) pendentes."
+                    state["turn"] = acting_user_id
                     evt = {
                         "seq": seq,
                         "player": acting_user_id,
@@ -1953,10 +1961,22 @@ class CompanionGameEngine:
                 else:
                     state["pending_draw_reason"] = None
                     state["pending_draw_target"] = None
-                    next_p = self._uno_next_player(state, steps=1)
-                    next_str = "Agora é a minha vez de jogar!" if next_p["id"] == "robot" else f"Agora a vez é de {next_p['name']}!"
-                    speech = f"{p_name} comprou todas as cartas forçadas! {next_str}"
-                    log = f"{p_name} concluiu as compras obrigatórias. Vez de {next_p['name']}."
+                    if state.get("post_penalty_effect"):
+                        post_eff = state.pop("post_penalty_effect")
+                        next_p = post_eff["target_p"]
+                        state["pending_draws"] = post_eff["draws"]
+                        state["pending_draw_reason"] = post_eff["reason"]
+                        state["pending_draw_target"] = post_eff["target"]
+                        state["turn"] = post_eff["target"]
+                        speech = f"{p_name} concluiu as cartas de penalidade! Agora é a vez de {next_p['name']} comprar {post_eff['draws']} cartas!"
+                        log = f"{p_name} concluiu a penalidade. Vez de {next_p['name']} comprar {post_eff['draws']} cartas."
+                    else:
+                        next_p = self._uno_next_player(state, steps=1)
+                        state["turn"] = next_p["id"]
+                        next_str = "Agora é a minha vez de jogar!" if next_p["id"] == "robot" else f"Agora a vez é de {next_p['name']}!"
+                        speech = f"{p_name} comprou todas as cartas forçadas! {next_str}"
+                        log = f"{p_name} concluiu as compras obrigatórias. Vez de {next_p['name']}."
+
                     evt = {
                         "seq": seq,
                         "player": acting_user_id,
@@ -1965,8 +1985,8 @@ class CompanionGameEngine:
                         "card": drawn,
                         "drawn_cards": [drawn],
                         "target": acting_user_id,
-                        "pending_draws": 0,
-                        "finished_forced_draw": True,
+                        "pending_draws": state.get("pending_draws", 0),
+                        "finished_forced_draw": (state.get("pending_draws", 0) == 0),
                         "forced": True,
                         "next_player": next_p["id"]
                     }
@@ -1987,6 +2007,7 @@ class CompanionGameEngine:
                     }
                 else:
                     next_p = self._uno_next_player(state, steps=1)
+                    state["turn"] = next_p["id"]
                     next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
                     speech = f"{p_name} comprou do monte e não serviu! {next_str}"
                     log = f"{p_name} comprou uma carta que não serve e passou a vez para {next_p['name']}."
@@ -2019,6 +2040,7 @@ class CompanionGameEngine:
             p_obj = next((p for p in players if p["id"] == acting_user_id), None)
             p_name = p_obj["name"] if p_obj else "Você"
             next_p = self._uno_next_player(state, steps=1)
+            state["turn"] = next_p["id"]
             next_str = "Agora é a minha vez de jogar!" if next_p["id"] == "robot" else f"Agora é com {next_p['name']}!"
             speech = f"{p_name} passou a vez! {next_str}"
             state["log"].insert(0, f"{p_name} passou a vez para {next_p['name']}.")
@@ -2034,6 +2056,9 @@ class CompanionGameEngine:
                 return {"success": False, "error": "Não é sua vez."}
             if int(state.get("pending_draws", 0)) > 0:
                 return {"success": False, "error": f"Você precisa comprar mais {state['pending_draws']} carta(s) do monte primeiro!"}
+
+            if payload.get("called_uno"):
+                state.setdefault("uno_called", {})[acting_user_id] = True
 
             hand = state["hands"][acting_user_id]
             card_id = payload.get("card_id")
@@ -2083,6 +2108,7 @@ class CompanionGameEngine:
                     await self.service.send_to_robot({"action": "expression", "idle_type": 10, "emotion": "happy", "duration_ms": 3000}, fallback_emotion="happy")
 
                     next_p = self._uno_next_player(state, steps=1)
+                    state["turn"] = next_p["id"]
                     next_str = "Agora é minha vez!" if next_p["id"] == "robot" else f"Sua vez, {next_p['name']}!"
                     speech = f"Sensacional! {p_name} zerou a mão e garantiu o 1º Lugar com 50 Botcoins! A disputa continua valendo o 2º Lugar! {next_str}"
                     evt = {
@@ -2173,11 +2199,15 @@ class CompanionGameEngine:
                     return {"success": True, "speech": speech, "unlocked": unlocked}
 
             speech_penalty = ""
+            has_penalty = False
             if len(hand) == 1:
-                if not state.get("uno_called", {}).get(acting_user_id):
+                has_called = bool(state.get("uno_called", {}).get(acting_user_id))
+                if not has_called:
+                    has_penalty = True
                     state["pending_draws"] = 2
                     state["pending_draw_reason"] = "penalty"
                     state["pending_draw_target"] = acting_user_id
+                    state["turn"] = acting_user_id
                     speech_penalty = f"Peguei você no pulo, {p_name}! Esqueceu de gritar UNO, compre duas cartas de penalidade! "
                     state["log"].insert(0, f"⚠️ {p_name} esqueceu de gritar UNO! Penalidade: +2 cartas.")
                 else:
@@ -2206,26 +2236,31 @@ class CompanionGameEngine:
 
             if card["type"] == "skip":
                 if num_players == 2:
-                    # 1v1: Pula o outro jogador e joga de novo
                     speech = speech_penalty + f"{card_fmt}! Você me pulou e joga de novo!"
                     log = f"{p_name} jogou {card_fmt} e joga de novo."
-                    # Turno permanece em acting_user_id
+                    if not has_penalty:
+                        state["turn"] = acting_user_id
                 else:
-                    # 3 jogadores: Pula o próximo e passa para o seguinte
                     skipped_p = self._uno_next_player(state, steps=1)
-                    next_p = self._uno_next_player(state, steps=1)  # Mais 1 passo = 2 passos no total
+                    next_p = self._uno_next_player(state, steps=1)
                     skipped_str = "fui pulado" if skipped_p["id"] == "robot" else f"{skipped_p['name']} foi pulado(a)"
                     next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
                     speech = speech_penalty + f"{card_fmt}! {skipped_str}! {next_str}"
                     log = f"{p_name} jogou {card_fmt}! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
                     evt["skipped_player"] = skipped_p["id"]
                     evt["next_player"] = next_p["id"]
+                    if has_penalty:
+                        state["turn"] = acting_user_id
+                    else:
+                        state["turn"] = next_p["id"]
 
             elif card["type"] == "reverse":
                 state["direction"] = -state.get("direction", 1)
                 if num_players == 2:
                     speech = speech_penalty + f"Inverteu a direção no mano a mano! {card_fmt}! {p_name} joga de novo!"
                     log = f"{p_name} jogou {card_fmt} e joga de novo."
+                    if not has_penalty:
+                        state["turn"] = acting_user_id
                 else:
                     next_p = self._uno_next_player(state, steps=1)
                     dir_str = "sentido horário" if state["direction"] == 1 else "sentido anti-horário"
@@ -2234,12 +2269,13 @@ class CompanionGameEngine:
                     log = f"{p_name} inverteu o sentido do jogo! Vez de {next_p['name']}."
                     evt["next_player"] = next_p["id"]
                     evt["direction"] = state["direction"]
+                    if has_penalty:
+                        state["turn"] = acting_user_id
+                    else:
+                        state["turn"] = next_p["id"]
 
             elif card["type"] == "draw2":
                 target_p = self._uno_next_player(state, steps=1)
-                state["pending_draws"] = 2
-                state["pending_draw_reason"] = "draw2"
-                state["pending_draw_target"] = target_p["id"]
                 state.setdefault("uno_called", {})[target_p["id"]] = False
                 evt["pending_draws"] = 2
                 evt["target"] = target_p["id"]
@@ -2250,11 +2286,23 @@ class CompanionGameEngine:
                     speech = speech_penalty + f"{card_fmt} para {target_p['name']}! Compre 2 cartas do monte!"
                 log = f"{p_name} mandou {card_fmt} para {target_p['name']}!"
 
+                if has_penalty:
+                    state["turn"] = acting_user_id
+                    state["post_penalty_effect"] = {
+                        "type": "draw2",
+                        "target_p": target_p,
+                        "target": target_p["id"],
+                        "draws": 2,
+                        "reason": "draw2"
+                    }
+                else:
+                    state["pending_draws"] = 2
+                    state["pending_draw_reason"] = "draw2"
+                    state["pending_draw_target"] = target_p["id"]
+                    state["turn"] = target_p["id"]
+
             elif card["type"] == "wild4":
                 target_p = self._uno_next_player(state, steps=1)
-                state["pending_draws"] = 4
-                state["pending_draw_reason"] = "wild4"
-                state["pending_draw_target"] = target_p["id"]
                 state.setdefault("uno_called", {})[target_p["id"]] = False
                 evt["pending_draws"] = 4
                 evt["target"] = target_p["id"]
@@ -2265,12 +2313,31 @@ class CompanionGameEngine:
                     speech = speech_penalty + f"Curinga Mais Quatro para {target_p['name']}! Compre 4 cartas e a nova cor é {color_name}!"
                 log = f"{p_name} jogou Curinga +4! {target_p['name']} compra 4 cartas. Nova cor: {color_name}."
 
+                if has_penalty:
+                    state["turn"] = acting_user_id
+                    state["post_penalty_effect"] = {
+                        "type": "wild4",
+                        "target_p": target_p,
+                        "target": target_p["id"],
+                        "draws": 4,
+                        "reason": "wild4"
+                    }
+                else:
+                    state["pending_draws"] = 4
+                    state["pending_draw_reason"] = "wild4"
+                    state["pending_draw_target"] = target_p["id"]
+                    state["turn"] = target_p["id"]
+
             elif card["type"] == "wild":
                 next_p = self._uno_next_player(state, steps=1)
                 next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
                 speech = speech_penalty + f"Curinga na mesa! {p_name} escolheu a cor {color_name}! {next_str}"
                 log = f"{p_name} jogou Curinga! Nova cor: {color_name}. Vez de {next_p['name']}."
                 evt["next_player"] = next_p["id"]
+                if has_penalty:
+                    state["turn"] = acting_user_id
+                else:
+                    state["turn"] = next_p["id"]
 
             else:
                 next_p = self._uno_next_player(state, steps=1)
@@ -2278,6 +2345,10 @@ class CompanionGameEngine:
                 speech = speech_penalty + f"{p_name} jogou um {card_fmt}. {next_str}"
                 log = f"{p_name} jogou {card_fmt}. Vez de {next_p['name']}."
                 evt["next_player"] = next_p["id"]
+                if has_penalty:
+                    state["turn"] = acting_user_id
+                else:
+                    state["turn"] = next_p["id"]
 
             state["last_action"] = evt
             state["last_event"] = evt
