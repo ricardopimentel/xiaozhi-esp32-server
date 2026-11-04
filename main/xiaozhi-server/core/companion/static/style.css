@@ -8,7 +8,7 @@
   --border-strong: rgba(255, 255, 255, 0.38);
   --glass-shine: inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.50), inset 0 0 24px 0 rgba(255, 255, 255, 0.04), inset 0 -1px 1px 0 rgba(0, 0, 0, 0.28);
   --glass-shadow: 0 16px 42px -6px rgba(0, 0, 0, 0.48), 0 4px 16px -2px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  --glass-blur: blur(28px) saturate(210%) brightness(108%) contrast(104%);
+  --glass-blur: blur(4px) saturate(210%) brightness(108%) contrast(100%);
   --cyan: #22d3ee;
   --cyan-glow: rgba(34, 211, 238, 0.45);
   --purple: #a855f7;
