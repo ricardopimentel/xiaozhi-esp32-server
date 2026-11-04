@@ -210,16 +210,16 @@ async def fetch_weather_open_meteo(location: str, default_location: str = "ParaÃ
         import unicodedata
         def _clean_city_label(raw_name: str, paraiso_flag: bool) -> str:
             if paraiso_flag or not raw_name:
-                return "Paraiso"
+                return "Paraiso do Tocantins"
             nfkd = unicodedata.normalize('NFKD', raw_name)
             ascii_str = ''.join([c for c in nfkd if not unicodedata.combining(c)])
             ascii_str = re.sub(r'^(em|de|na|no|cidade de|municipio de)\s+', '', ascii_str, flags=re.IGNORECASE).strip()
             ascii_str = re.split(r'[,-]', ascii_str)[0].strip()
             if not ascii_str:
-                return "Paraiso"
+                return "Paraiso do Tocantins"
             ascii_str = ascii_str.title()
-            if len(ascii_str) > 12:
-                ascii_str = ascii_str[:12].strip()
+            if len(ascii_str) > 24:
+                ascii_str = ascii_str[:24].strip()
             return ascii_str
 
         city_short = _clean_city_label(location, is_paraiso)
