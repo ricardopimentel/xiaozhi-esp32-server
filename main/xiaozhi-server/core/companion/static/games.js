@@ -76,7 +76,7 @@ function triggerRobotTurnNow(gameType) {
   if (!st || st.status === "finished") return;
   if (st.turn === "robot") {
     showToast("🤖 Fazendo jogada do robô...");
-    sendGameAction(gameType, "robot_turn", {});
+    sendGameAction(gameType, "robot_turn", { expected_seq: st.action_seq || 0 });
   }
 }
 
@@ -101,6 +101,7 @@ function onGameItemClicked(gameType) {
   }
 }
 let LAST_ANIMATED_SEQ = {};
+let QUEUED_MAX_SEQ = {};
 let WHEEL_ROTATION_DEG = 0;
 let GAME_SOUND_ENABLED = true;
 let _audioCtx = null;
@@ -497,9 +498,14 @@ async function openGame(gameType, directResume = false) {
   document.getElementById("game-arena-view").style.display = "block";
   document.getElementById("arena-title").textContent = GAME_TITLES[gameType] || "Jogo";
 
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody) arenaBody.innerHTML = "";
+
   const existing = window.APP_STATE.activeGames[gameType];
   if (existing && existing.status !== "finished") {
-    LAST_ANIMATED_SEQ[gameType] = existing.action_seq || 0;
+    const seq = existing.action_seq || 0;
+    LAST_ANIMATED_SEQ[gameType] = seq;
+    QUEUED_MAX_SEQ[gameType] = seq;
     renderGameArena(gameType, existing);
     scheduleRobotTurnIfNeeded(gameType, existing);
   } else {
@@ -512,7 +518,10 @@ function closeGameArena() {
     clearTimeout(ROBOT_TURN_TIMER);
     ROBOT_TURN_TIMER = null;
   }
+  GAME_ANIM_QUEUE.length = 0;
   CURRENT_GAME = null;
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody) arenaBody.innerHTML = "";
   document.getElementById("game-arena-view").style.display = "none";
   document.getElementById("games-hub-view").style.display = "block";
 }
@@ -899,29 +908,78 @@ async function startFreshGame(gameType, invitedUserId = null) {
   const res = await apiPost("/api/app/game/start", payload);
   if (res.success && res.game) {
     window.APP_STATE.activeGames[gameType] = res.game;
-    LAST_ANIMATED_SEQ[gameType] = res.game.action_seq || 0;
+    const initSeq = res.game.action_seq || 0;
+    LAST_ANIMATED_SEQ[gameType] = initSeq;
+    QUEUED_MAX_SEQ[gameType] = initSeq;
+    GAME_ANIM_QUEUE.length = 0;
     if (res.speech) {
-      setRobotSpeaking(true, Math.max(2400, res.speech.length * 85));
+      setRobotSpeaking(true, Math.min(4800, Math.max(2200, res.speech.length * 65 + 1000)));
     }
     renderGameArena(gameType, res.game);
+    scheduleRobotTurnIfNeeded(gameType, res.game);
   }
 }
 
 const GAME_ANIM_QUEUE = [];
-let IS_PROCESSING_ANIM_QUEUE = false;
+let ANIM_QUEUE_PROMISE = null;
 
-async function processGameAnimQueue() {
-  if (IS_PROCESSING_ANIM_QUEUE) return;
-  IS_PROCESSING_ANIM_QUEUE = true;
-  while (GAME_ANIM_QUEUE.length > 0) {
-    const task = GAME_ANIM_QUEUE.shift();
-    try {
-      await task();
-    } catch (err) {
-      console.error("[GameEngine] Erro ao executar anim da fila:", err);
-    }
+function enqueueGameTransition(gameType, prevState, nextState) {
+  if (!nextState) return Promise.resolve();
+  const newSeq = nextState.action_seq || 0;
+
+  if (CURRENT_GAME !== gameType) {
+    LAST_ANIMATED_SEQ[gameType] = Math.max(LAST_ANIMATED_SEQ[gameType] || 0, newSeq);
+    QUEUED_MAX_SEQ[gameType] = Math.max(QUEUED_MAX_SEQ[gameType] || 0, newSeq);
+    return Promise.resolve();
   }
-  IS_PROCESSING_ANIM_QUEUE = false;
+
+  // Evita duplicar ou cortar animações quando o pacote WS e a resposta HTTP da mesma jogada chegam juntos
+  if (newSeq <= (QUEUED_MAX_SEQ[gameType] || 0)) {
+    return ANIM_QUEUE_PROMISE || Promise.resolve();
+  }
+
+  QUEUED_MAX_SEQ[gameType] = newSeq;
+
+  GAME_ANIM_QUEUE.push(async () => {
+    if (CURRENT_GAME !== gameType) return;
+    IS_ANIMATING = true;
+    try {
+      LAST_ANIMATED_SEQ[gameType] = newSeq;
+      await playTurnAnimation(gameType, prevState, nextState);
+      if (CURRENT_GAME === gameType) {
+        renderGameArena(gameType, nextState);
+      }
+    } catch (err) {
+      console.error("[GameEngine] Erro ao executar animação do turno:", err);
+      if (CURRENT_GAME === gameType) {
+        renderGameArena(gameType, nextState);
+      }
+    } finally {
+      IS_ANIMATING = false;
+    }
+  });
+
+  if (!ANIM_QUEUE_PROMISE) {
+    ANIM_QUEUE_PROMISE = (async () => {
+      try {
+        while (GAME_ANIM_QUEUE.length > 0) {
+          const task = GAME_ANIM_QUEUE.shift();
+          await task();
+          // Pausa visual entre duas jogadas encadeadas (ex: Bloqueio seguido da 2ª carta do robô)
+          if (GAME_ANIM_QUEUE.length > 0) {
+            await sleep(340);
+          }
+        }
+      } finally {
+        ANIM_QUEUE_PROMISE = null;
+        if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+          scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+        }
+      }
+    })();
+  }
+
+  return ANIM_QUEUE_PROMISE;
 }
 
 async function sendGameAction(gameType, action, payload = {}) {
@@ -932,9 +990,11 @@ async function sendGameAction(gameType, action, payload = {}) {
       return;
     }
   }
-  BUSY_ACTION = true;
-  IS_ANIMATING = true;
-  if (ROBOT_TURN_TIMER) {
+  const isParallelCallUno = (action === "call_uno" && (BUSY_ACTION || IS_ANIMATING));
+  if (!isParallelCallUno) {
+    BUSY_ACTION = true;
+  }
+  if (ROBOT_TURN_TIMER && !isParallelCallUno) {
     clearTimeout(ROBOT_TURN_TIMER);
     ROBOT_TURN_TIMER = null;
   }
@@ -944,62 +1004,49 @@ async function sendGameAction(gameType, action, payload = {}) {
     ? JSON.parse(JSON.stringify(window.APP_STATE.activeGames[gameType]))
     : null;
 
-  let latestGame = null;
   try {
     const res = await apiPost("/api/app/game/action", {
       game_type: gameType,
       action,
       payload,
     });
-    if (res.success && res.game) {
-      latestGame = res.game;
-      window.APP_STATE.activeGames[gameType] = res.game;
+    if (res && res.success && res.game) {
+      const curActive = window.APP_STATE.activeGames[gameType];
+      if (!curActive || (res.game.action_seq || 0) >= (curActive.action_seq || 0)) {
+        window.APP_STATE.activeGames[gameType] = res.game;
+      }
       if (res.speech) {
-        setRobotSpeaking(true, Math.max(5000, res.speech.length * 140 + 3500));
+        setRobotSpeaking(true, Math.min(5500, Math.max(2200, res.speech.length * 65 + 1200)));
       }
-      const newSeq = res.game.action_seq || 0;
-      if (CURRENT_GAME === gameType && newSeq > (LAST_ANIMATED_SEQ[gameType] || 0)) {
-        LAST_ANIMATED_SEQ[gameType] = newSeq;
-        await playTurnAnimation(gameType, prevState, res.game);
-      }
-      if (CURRENT_GAME === gameType) {
-        renderGameArena(gameType, res.game);
-      }
+      await enqueueGameTransition(gameType, prevState, res.game);
     }
     return res;
   } finally {
-    IS_ANIMATING = false;
-    BUSY_ACTION = false;
-    if (CURRENT_GAME && latestGame) {
-      scheduleRobotTurnIfNeeded(CURRENT_GAME, latestGame);
+    if (!isParallelCallUno) {
+      BUSY_ACTION = false;
     }
-    processGameAnimQueue();
+    if (CURRENT_GAME && !IS_ANIMATING && !ANIM_QUEUE_PROMISE && window.APP_STATE.activeGames[CURRENT_GAME]) {
+      scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+    }
   }
 }
 
 window.onServerGameUpdate = async (gameType, gameState, prevState = null) => {
-  if (CURRENT_GAME !== gameType) return;
-  const newSeq = (gameState && gameState.action_seq) || 0;
-  if (newSeq <= (LAST_ANIMATED_SEQ[gameType] || 0)) {
-    if (!IS_ANIMATING && !BUSY_ACTION) {
+  if (!gameState) return;
+  if (CURRENT_GAME !== gameType) {
+    const s = gameState.action_seq || 0;
+    LAST_ANIMATED_SEQ[gameType] = Math.max(LAST_ANIMATED_SEQ[gameType] || 0, s);
+    QUEUED_MAX_SEQ[gameType] = Math.max(QUEUED_MAX_SEQ[gameType] || 0, s);
+    return;
+  }
+  const newSeq = gameState.action_seq || 0;
+  if (newSeq <= (QUEUED_MAX_SEQ[gameType] || 0)) {
+    if (!IS_ANIMATING && !BUSY_ACTION && !ANIM_QUEUE_PROMISE) {
       renderGameArena(gameType, gameState);
     }
     return;
   }
-
-  GAME_ANIM_QUEUE.push(async () => {
-    IS_ANIMATING = true;
-    try {
-      LAST_ANIMATED_SEQ[gameType] = newSeq;
-      await playTurnAnimation(gameType, prevState, gameState);
-    } finally {
-      IS_ANIMATING = false;
-    }
-    if (CURRENT_GAME === gameType) {
-      renderGameArena(gameType, gameState);
-    }
-  });
-  processGameAnimQueue();
+  await enqueueGameTransition(gameType, prevState, gameState);
 };
 
 window.onPhoneShake = () => {
@@ -1053,12 +1100,13 @@ function scheduleRobotTurnIfNeeded(gameType, state) {
     return;
   }
 
-  // Liberado: aguarda 650ms de pausa natural e joga
+  // Liberado: aguarda 650ms de pausa natural e joga enviando o expected_seq atual
   ROBOT_TURN_TIMER = setTimeout(() => {
-    if (CURRENT_GAME === gameType && !BUSY_ACTION && !IS_ANIMATING && !window.IS_ROBOT_SPEAKING) {
-      sendGameAction(gameType, "robot_turn", {});
+    const curSt = window.APP_STATE.activeGames[gameType] || state;
+    if (CURRENT_GAME === gameType && !BUSY_ACTION && !IS_ANIMATING && !ANIM_QUEUE_PROMISE && !window.IS_ROBOT_SPEAKING) {
+      sendGameAction(gameType, "robot_turn", { expected_seq: (curSt && curSt.action_seq) || 0 });
     } else if (CURRENT_GAME === gameType) {
-      scheduleRobotTurnIfNeeded(gameType, window.APP_STATE.activeGames[gameType] || state);
+      scheduleRobotTurnIfNeeded(gameType, curSt);
     }
   }, 650);
 }
@@ -1070,9 +1118,11 @@ function getCellCenter(stageEl, cellEl) {
   if (!stageEl || !cellEl) return { x: 0, y: 0 };
   const sr = stageEl.getBoundingClientRect();
   const cr = cellEl.getBoundingClientRect();
+  const bLeft = stageEl.clientLeft || 0;
+  const bTop = stageEl.clientTop || 0;
   return {
-    x: cr.left - sr.left + cr.width / 2,
-    y: cr.top - sr.top + cr.height / 2,
+    x: cr.left - sr.left - bLeft + cr.width / 2,
+    y: cr.top - sr.top - bTop + cr.height / 2,
   };
 }
 
@@ -1094,6 +1144,9 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = f
   const rEl = document.getElementById(rId);
   if (!stage) return;
 
+  const sr = stage.getBoundingClientRect();
+  if (!sr.width || !sr.height) return;
+
   const same = uPos === rPos;
   const uCell = stage.querySelector(`[${cellAttr}="${uPos}"]`);
   const rCell = stage.querySelector(`[${cellAttr}="${rPos}"]`);
@@ -1106,10 +1159,11 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = f
     if (isFirstTime) {
       uEl.classList.add("pawn-instant");
     }
+    uEl.style.left = "0px";
+    uEl.style.top = "0px";
     uEl.style.setProperty("--px", `${targetX}px`);
     uEl.style.setProperty("--py", `${targetY}px`);
-    uEl.style.left = `${targetX}px`;
-    uEl.style.top = `${targetY}px`;
+    uEl.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -62%)`;
     if (isFirstTime) {
       void uEl.offsetWidth;
       uEl.classList.remove("pawn-instant");
@@ -1124,10 +1178,11 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = f
     if (isFirstTime) {
       rEl.classList.add("pawn-instant");
     }
+    rEl.style.left = "0px";
+    rEl.style.top = "0px";
     rEl.style.setProperty("--px", `${targetX}px`);
     rEl.style.setProperty("--py", `${targetY}px`);
-    rEl.style.left = `${targetX}px`;
-    rEl.style.top = `${targetY}px`;
+    rEl.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -62%)`;
     if (isFirstTime) {
       void rEl.offsetWidth;
       rEl.classList.remove("pawn-instant");
@@ -1139,7 +1194,19 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = f
 window.addEventListener("resize", () => {
   if (!CURRENT_GAME || IS_ANIMATING) return;
   const st = window.APP_STATE.activeGames[CURRENT_GAME];
-  if (st) renderGameArena(CURRENT_GAME, st);
+  if (!st) return;
+  renderGameArena(CURRENT_GAME, st);
+  if (CURRENT_GAME === "snakes_ladders") {
+    const ladders = (st.board_meta && st.board_meta.ladders) || {};
+    const slides = (st.board_meta && st.board_meta.slides) || {};
+    drawSnakesAndLaddersLines(ladders, slides);
+    positionBoardPawns("sl-stage", "data-sl-cell", st.user_pos, st.robot_pos, "sl-pawn-user", "sl-pawn-robot", true);
+  } else if (CURRENT_GAME === "monopoly") {
+    positionBoardPawns("mono-stage", "data-mono-cell", st.user_pos, st.robot_pos, "mono-pawn-user", "mono-pawn-robot", true);
+  } else if (CURRENT_GAME === "life" && st.user && st.robot) {
+    drawLifeRoadHighwaySVG();
+    positionLifeCars(st.user.pos, st.robot.pos, st.user, st.robot, true);
+  }
 });
 
 // ============================================================================
@@ -1269,10 +1336,10 @@ function renderSnakesLadders(container, st, overridePos = null) {
   }
 
   const existingStage = container.querySelector("#sl-stage");
-  if (existingStage && !overridePos) {
+  if (existingStage) {
     const tbEl = container.querySelector(".turn-banner");
     if (tbEl) tbEl.outerHTML = turnBanner;
-    
+
     const topBar = container.querySelector(".sl-top-bar");
     if (topBar) {
       const chips = topBar.querySelectorAll(".sl-player-chip");
@@ -1294,13 +1361,16 @@ function renderSnakesLadders(container, st, overridePos = null) {
         `;
       }
     }
-    
+
+    const slGrid = existingStage.querySelector("#sl-grid");
+    if (slGrid) slGrid.innerHTML = cellsHtml;
+
     let actBox = container.querySelector("#sl-action-ctrls");
     if (actBox) actBox.innerHTML = actionHtml;
-    
+
     const logBox = container.querySelector(".game-log");
     if (logBox) logBox.innerHTML = (st.log || []).map((l) => `<div>${l}</div>`).join("");
-    
+
     positionBoardPawns("sl-stage", "data-sl-cell", uPos, rPos, "sl-pawn-user", "sl-pawn-robot");
     return;
   }
@@ -1678,7 +1748,7 @@ function renderMonopoly(container, st, animState = null) {
   }
 
   const existingStage = container.querySelector("#mono-stage");
-  if (existingStage && !animState) {
+  if (existingStage) {
     const tbEl = container.querySelector(".turn-banner");
     if (tbEl) tbEl.outerHTML = turnBanner;
 
@@ -1687,7 +1757,7 @@ function renderMonopoly(container, st, animState = null) {
       wallets.innerHTML = `
         <div class="mono-wallet-card user-w">
           <div class="mono-wallet-top">
-            <span style="color:#67e8f9;">🧑 Você</span>${st.user_jail > 0 ? `<span class="mono-jail-badge">⛓️ PRESO (${st.user_jail} rod.)</span>` : ""}
+            <span style="color:#67e8f9;">🧑 Você</span>${st.user_jail > 0 && !animState ? `<span class="mono-jail-badge">⛓️ PRESO (${st.user_jail} rod.)</span>` : ""}
             <span style="font-size:0.64rem;color:#94a3b8;">${userDeeds.length} imóveis</span>
           </div>
           <div class="mono-cash-val">R$ ${uCash}</div>
@@ -1698,7 +1768,7 @@ function renderMonopoly(container, st, animState = null) {
 
         <div class="mono-wallet-card robot-w">
           <div class="mono-wallet-top">
-            <span style="color:#d8b4fe;">🤖 Robô</span>${st.robot_jail > 0 ? `<span class="mono-jail-badge">⛓️ PRESO (${st.robot_jail} rod.)</span>` : ""}
+            <span style="color:#d8b4fe;">🤖 Robô</span>${st.robot_jail > 0 && !animState ? `<span class="mono-jail-badge">⛓️ PRESO (${st.robot_jail} rod.)</span>` : ""}
             <span style="font-size:0.64rem;color:#94a3b8;">${robotDeeds.length} imóveis</span>
           </div>
           <div class="mono-cash-val">R$ ${rCash}</div>
@@ -1709,10 +1779,15 @@ function renderMonopoly(container, st, animState = null) {
       `;
     }
 
-    const boardCenter = existingStage.querySelector(".mono-center");
-    if (boardCenter) {
-      boardCenter.outerHTML = centerHtml;
+    const monoBoard = existingStage.querySelector(".mono-board");
+    if (monoBoard) {
+      monoBoard.innerHTML = `${perimeterHtml}${centerHtml}`;
     }
+
+    const uPawn = existingStage.querySelector("#mono-pawn-user");
+    const rPawn = existingStage.querySelector("#mono-pawn-robot");
+    if (uPawn) uPawn.innerHTML = svgPawn("user", !animState && st.user_jail > 0);
+    if (rPawn) rPawn.innerHTML = svgPawn("robot", !animState && st.robot_jail > 0);
 
     let actBox = container.querySelector("#mono-action-ctrls");
     if (actBox) actBox.innerHTML = controls;
@@ -1991,6 +2066,9 @@ function positionLifeCars(uPos, rPos, uInfo, rInfo, instant = false) {
   const rCar = document.getElementById("life-car-robot");
   if (!stage) return;
 
+  const sr = stage.getBoundingClientRect();
+  if (!sr.width || !sr.height) return;
+
   const same = uPos === rPos;
   const uCell = stage.querySelector(`[data-life-stop="${uPos}"]`);
   const rCell = stage.querySelector(`[data-life-stop="${rPos}"]`);
@@ -2005,10 +2083,11 @@ function positionLifeCars(uPos, rPos, uInfo, rInfo, instant = false) {
     if (isFirstTime) {
       uCar.classList.add("pawn-instant");
     }
+    uCar.style.left = "0px";
+    uCar.style.top = "0px";
     uCar.style.setProperty("--px", `${targetX}px`);
     uCar.style.setProperty("--py", `${targetY}px`);
-    uCar.style.left = `${targetX}px`;
-    uCar.style.top = `${targetY}px`;
+    uCar.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -55%)`;
     if (isFirstTime) {
       void uCar.offsetWidth;
       uCar.classList.remove("pawn-instant");
@@ -2025,10 +2104,11 @@ function positionLifeCars(uPos, rPos, uInfo, rInfo, instant = false) {
     if (isFirstTime) {
       rCar.classList.add("pawn-instant");
     }
+    rCar.style.left = "0px";
+    rCar.style.top = "0px";
     rCar.style.setProperty("--px", `${targetX}px`);
     rCar.style.setProperty("--py", `${targetY}px`);
-    rCar.style.left = `${targetX}px`;
-    rCar.style.top = `${targetY}px`;
+    rCar.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -55%)`;
     if (isFirstTime) {
       void rCar.offsetWidth;
       rCar.classList.remove("pawn-instant");
@@ -2167,7 +2247,9 @@ function renderLife(container, st, animOverride = null) {
   const canSpin = (st.turn === "user" && st.phase === "spin" && !window.IS_ROBOT_SPEAKING && !animOverride && st.status !== "finished");
 
   const existingStage = container.querySelector("#life-road-stage");
-  if (existingStage && !animOverride && st.phase !== "choose_path") {
+  if (existingStage && st.phase !== "choose_path") {
+    const roadGrid = existingStage.querySelector(".life-road-grid");
+    if (roadGrid) roadGrid.innerHTML = roadStopsHtml;
     const tbEl = container.querySelector(".turn-banner");
     if (tbEl) tbEl.outerHTML = turnBanner;
 
@@ -3263,6 +3345,7 @@ function renderUno(container, st) {
     const canClick = playable && isUserTurn && !window.IS_ROBOT_SPEAKING && !isForcedDrawTargetMe;
     userCardsHtml += `
       <div class="uno-hand-item ${playable ? 'is-playable' : 'is-unplayable'}"
+           data-card-id="${card.id}"
            onclick="playUnoCard('${card.id}', '${card.color}')"
            style="${isUserTurn ? 'cursor:pointer;' : 'opacity:0.55;filter:grayscale(0.35);'}">
         
@@ -3286,9 +3369,7 @@ function renderUno(container, st) {
 
   const canClickMonte = isUserTurn && !window.IS_ROBOT_SPEAKING;
 
-  container.innerHTML = `
-    <div class="uno-arena-wrapper">
-      <div id="uno-anim-layer" class="uno-anim-layer"></div>
+  const innerArenaHtml = `
       ${bannerHtml}
       ${turnSequenceHtml}
 
@@ -3395,8 +3476,20 @@ function renderUno(container, st) {
       <div class="uno-log-box">
         ${logEntries}
       </div>
-    </div>
   `;
+
+  const existingWrapper = container.querySelector(".uno-arena-wrapper");
+  const existingContent = existingWrapper && existingWrapper.querySelector(".uno-arena-content");
+  if (existingWrapper && existingContent) {
+    existingContent.innerHTML = innerArenaHtml;
+  } else {
+    container.innerHTML = `
+      <div class="uno-arena-wrapper">
+        <div id="uno-anim-layer" class="uno-anim-layer"></div>
+        <div class="uno-arena-content">${innerArenaHtml}</div>
+      </div>
+    `;
+  }
 }
 
 async function animateUnoTurn(container, prevState, nextState) {
@@ -3404,8 +3497,12 @@ async function animateUnoTurn(container, prevState, nextState) {
   const evt = nextState.last_event || nextState.last_action;
   if (!evt) return;
 
-  IS_ANIMATING = true;
   try {
+    if (!container.querySelector(".uno-arena-wrapper")) {
+      renderUno(container, prevState || nextState);
+      await sleep(30);
+    }
+
     const layer = container.querySelector("#uno-anim-layer");
     const drawPileEl = container.querySelector("#uno-draw-pile-target");
     const discardPileEl = container.querySelector("#uno-discard-pile-target");
@@ -3445,60 +3542,136 @@ async function animateUnoTurn(container, prevState, nextState) {
 
     // 1. AÇÃO: JOGAR CARTA (play)
     if (evt.action === "play" && evt.card) {
-      const fromCenter = getPlayerCenter(evt.player);
       const isMe = evt.player === "user" || evt.player === myId;
+
+      // Se o robô comprou 1 carta do monte antes e ela serviu, mostra a compra primeiro!
+      if (evt.drew_before_play) {
+        const drawerPos = getPlayerCenter(evt.player);
+        await animateCardFromDeck(layer, drawCenter, drawerPos, tableCenter, null, false, true);
+        await sleep(180);
+      }
+
+      let fromCenter = getPlayerCenter(evt.player);
+      if (isMe && evt.card.id) {
+        const myCardEl = container.querySelector(`.uno-hand-item[data-card-id="${evt.card.id}"]`);
+        if (myCardEl) {
+          fromCenter = getCenter(myCardEl);
+          myCardEl.style.transition = "opacity 0.16s ease, transform 0.16s ease";
+          myCardEl.style.opacity = "0";
+          myCardEl.style.transform = "translateY(-14px) scale(0.75)";
+          myCardEl.style.pointerEvents = "none";
+        }
+      } else {
+        const oppBox = evt.player === "robot" ? robotTargetEl : guestTargetEl;
+        const oppBacks = oppBox ? oppBox.querySelectorAll(".uno-robot-card") : null;
+        if (oppBacks && oppBacks.length > 0) {
+          const lastBack = oppBacks[oppBacks.length - 1];
+          fromCenter = getCenter(lastBack);
+          lastBack.style.transition = "opacity 0.16s ease, transform 0.16s ease";
+          lastBack.style.opacity = "0";
+          lastBack.style.transform = "scale(0.6)";
+        }
+      }
 
       const flyCard = document.createElement("div");
       flyCard.className = "uno-flying-card";
       flyCard.innerHTML = svgUnoCard(evt.card, false, false);
       flyCard.style.left = `${fromCenter.x - 33}px`;
       flyCard.style.top = `${fromCenter.y - 48}px`;
+      flyCard.style.zIndex = "95";
       layer.appendChild(flyCard);
 
       if (typeof GameSFX !== "undefined" && GameSFX.cardSwoosh) GameSFX.cardSwoosh();
 
+      const dx = discardCenter.x - fromCenter.x;
+      const dy = discardCenter.y - fromCenter.y;
+      const landRot = Math.floor(Math.random() * 14) - 7;
+
       if (flyCard.animate) {
-        const flyAnim = flyCard.animate([
-          {
-            transform: `translate(0, 0) scale(${isMe ? 1.05 : 0.85}) rotate(${isMe ? -8 : 12}deg)`,
-            opacity: 1
-          },
-          {
-            transform: `translate(${discardCenter.x - fromCenter.x}px, ${discardCenter.y - fromCenter.y}px) scale(1) rotate(${Math.floor(Math.random() * 16) - 8}deg)`,
-            opacity: 1
-          }
-        ], {
-          duration: 380,
+        const keyframes = isMe
+          ? [
+              { transform: "translate(0, 0) scale(1.06) rotate(-6deg)", opacity: 1 },
+              { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - 18}px) scale(1.18) rotate(2deg)`, opacity: 1, offset: 0.48 },
+              { transform: `translate(${dx}px, ${dy}px) scale(1) rotate(${landRot}deg)`, opacity: 1 }
+            ]
+          : [
+              { transform: "translate(0, 0) scale(0.76) rotate(14deg)", opacity: 0.92 },
+              { transform: `translate(${dx * 0.45}px, ${dy * 0.45 - 10}px) scale(1.28) rotate(0deg)`, opacity: 1, offset: 0.46 },
+              { transform: `translate(${dx}px, ${dy}px) scale(1) rotate(${landRot}deg)`, opacity: 1 }
+            ];
+        const flyAnim = flyCard.animate(keyframes, {
+          duration: isMe ? 430 : 560,
           easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "forwards"
         });
         await flyAnim.finished;
+      } else {
+        await sleep(420);
       }
+
+      // Atualiza imediatamente a carta do topo da mesa ANTES de remover o card voador (evita piscar a carta antiga!)
+      const topCardWrap = discardPileEl.querySelector(".uno-top-card-wrapper");
+      if (topCardWrap) {
+        topCardWrap.innerHTML = svgUnoCard(evt.card, false, false);
+      }
+      const newCol = evt.color || nextState.current_color;
+      const newHex = UNO_COLOR_HEX[newCol] || "#22d3ee";
+      const newColName = UNO_COLOR_NAMES[newCol] || newCol || "";
+      discardPileEl.style.filter = `drop-shadow(0 0 14px ${newHex}88)`;
+      const activeBadge = container.querySelector(".uno-active-color-badge");
+      if (activeBadge && newColName) {
+        activeBadge.style.borderColor = newHex;
+        activeBadge.style.boxShadow = `0 0 16px ${newHex}55`;
+        activeBadge.innerHTML = `
+          <div class="uno-color-dot" style="background:${newHex};box-shadow:0 0 8px ${newHex};"></div>
+          <span style="color:#f8fafc;font-weight:800;font-size:0.76rem;">${newColName.toUpperCase()}</span>
+        `;
+      }
+
       flyCard.remove();
 
       if (typeof GameSFX !== "undefined" && GameSFX.cardSnap) GameSFX.cardSnap();
       discardPileEl.classList.add("uno-card-bounce");
       setTimeout(() => discardPileEl.classList.remove("uno-card-bounce"), 500);
 
-      let waitExtra = 220;
+      let waitExtra = 320;
       if (evt.card.color === "wild") {
         if (typeof GameSFX !== "undefined" && GameSFX.wildBoom) GameSFX.wildBoom();
-        spawnUnoColorWave(layer, discardCenter, evt.color || "wild");
-        waitExtra = 650;
+        spawnUnoColorWave(layer, discardCenter, newCol || "wild");
+        if (evt.effect === "wild4") {
+          const wTarget = evt.target || (isMe ? "robot" : "user");
+          spawnUnoEffectStamp(layer, getPlayerCenter(wTarget), "💥 CURINGA +4!");
+          waitExtra = 820;
+        } else {
+          spawnUnoEffectStamp(layer, tableCenter, `🌈 ${newColName.toUpperCase()}!`);
+          waitExtra = 700;
+        }
       } else if (evt.effect === "skip") {
         if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
-        const skipTargetPos = getPlayerCenter(evt.target);
-        spawnUnoEffectStamp(layer, skipTargetPos, "🚫 BLOQUEADO!");
-        waitExtra = 750;
+        const skipTargetId = evt.target || evt.skipped_player || (isMe ? "robot" : "user");
+        spawnUnoEffectStamp(layer, getPlayerCenter(skipTargetId), "🚫 BLOQUEADO!");
+        waitExtra = 760;
       } else if (evt.effect === "reverse") {
         if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
-        spawnUnoEffectStamp(layer, tableCenter, "⇄ INVERTIDO!");
-        waitExtra = 750;
+        spawnUnoEffectStamp(layer, tableCenter, evt.plays_again ? "⇄ INVERTEU! JOGA DE NOVO!" : "⇄ SENTIDO INVERTIDO!");
+        waitExtra = 780;
+      } else if (evt.effect === "draw2") {
+        if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
+        const d2Target = evt.target || (isMe ? "robot" : "user");
+        spawnUnoEffectStamp(layer, getPlayerCenter(d2Target), "💥 +2 CARTAS!");
+        waitExtra = 740;
       }
 
-      await new Promise(r => setTimeout(r, waitExtra));
+      await sleep(waitExtra);
 
-      // Se a jogada gerou compra forçada (+2 ou +4)
+      // Se foi Bloqueio no 1v1 e o mesmo jogador joga novamente, exibe aviso visual claro antes da próxima carta!
+      if (evt.effect === "skip" && evt.plays_again) {
+        const againLabel = evt.player === "robot" ? "⚡ ROBÔ JOGA DE NOVO!" : "⚡ JOGUE DE NOVO!";
+        spawnUnoEffectStamp(layer, getPlayerCenter(evt.player), againLabel);
+        await sleep(520);
+      }
+
+      // Se a jogada gerou compra imediata embutida no evento
       if (evt.target && (evt.drawn_count > 0 || (evt.drawn_cards && evt.drawn_cards.length > 0))) {
         const isTargetUser = evt.target === "user" || evt.target === myId;
         const cardsList = evt.drawn_cards || Array(evt.drawn_count).fill(null);
@@ -3506,19 +3679,19 @@ async function animateUnoTurn(container, prevState, nextState) {
 
         for (let i = 0; i < cardsList.length; i++) {
           const cardObj = cardsList[i];
-          await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser);
-          await new Promise(r => setTimeout(r, 120));
+          await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser, cardsList.length > 1);
+          if (i < cardsList.length - 1) await sleep(110);
         }
       }
 
-      // Se houve penalidade por esquecer de gritar UNO (+2)
+      // Se houve penalidade imediata por esquecer de gritar UNO
       if (evt.penalty_drawn && evt.penalty_drawn.length > 0) {
         if (typeof GameSFX !== "undefined" && GameSFX.penaltyAlert) GameSFX.penaltyAlert();
         spawnUnoEffectStamp(layer, userCenter, "⚠️ PENALIDADE UNO (+2)!");
-        await new Promise(r => setTimeout(r, 350));
+        await sleep(350);
         for (let cardObj of evt.penalty_drawn) {
-          await animateCardFromDeck(layer, drawCenter, userCenter, tableCenter, cardObj, true);
-          await new Promise(r => setTimeout(r, 120));
+          await animateCardFromDeck(layer, drawCenter, userCenter, tableCenter, cardObj, true, true);
+          await sleep(110);
         }
       }
 
@@ -3528,19 +3701,27 @@ async function animateUnoTurn(container, prevState, nextState) {
         const shoutPos = getPlayerCenter(evt.player);
         const shouterName = evt.player === "robot" ? "ROBÔ" : (isMe ? "VOCÊ" : "ADVERSÁRIO");
         spawnUnoEffectStamp(layer, shoutPos, `🔥 ${shouterName} GRITOU UNO!`);
-        await new Promise(r => setTimeout(r, 400));
+        await sleep(420);
       }
     }
 
     // 2. AÇÃO: COMPRA DO MONTE (draw)
     else if (evt.action === "draw") {
-      const isTargetUser = evt.target === "user" || evt.player === "user" || evt.target === myId || evt.player === myId;
-      const toPos = getPlayerCenter(evt.target || evt.player);
-      let cardObj = (evt.drawn_cards && evt.drawn_cards[0]) || evt.card || null;
-      if (isTargetUser && !cardObj && nextState && nextState.user_hand && nextState.user_hand.length > 0) {
-        cardObj = nextState.user_hand[nextState.user_hand.length - 1];
+      const targetId = evt.target || evt.player;
+      const isTargetUser = targetId === "user" || targetId === myId;
+      const toPos = getPlayerCenter(targetId);
+      const totalCards = Math.max(1, evt.drawn_count || (evt.drawn_cards && evt.drawn_cards.length) || 1);
+
+      for (let i = 0; i < totalCards; i++) {
+        let cardObj = (evt.drawn_cards && evt.drawn_cards[i]) || (i === 0 ? evt.card : null) || null;
+        if (isTargetUser && !cardObj && i === totalCards - 1 && nextState && nextState.user_hand && nextState.user_hand.length > 0) {
+          cardObj = nextState.user_hand[nextState.user_hand.length - 1];
+        }
+        await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser, totalCards > 1);
+        if (i < totalCards - 1) {
+          await sleep(110);
+        }
       }
-      await animateCardFromDeck(layer, drawCenter, toPos, tableCenter, cardObj, isTargetUser);
     }
 
     // 3. AÇÃO: GRITAR UNO (call_uno)
@@ -3548,7 +3729,7 @@ async function animateUnoTurn(container, prevState, nextState) {
       if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
       const callPos = getPlayerCenter(evt.player || "user");
       spawnUnoEffectStamp(layer, callPos, "🔔 UNO!");
-      await new Promise(r => setTimeout(r, 450));
+      await sleep(450);
     }
   } catch (err) {
     console.error("[animateUnoTurn] Erro:", err);
@@ -3556,7 +3737,7 @@ async function animateUnoTurn(container, prevState, nextState) {
 }
 
 
-async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, isUser) {
+async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, isUser, fastMode = false) {
   const cardEl = document.createElement("div");
   cardEl.className = "uno-flying-card";
   const hasFace = Boolean(isUser && cardObj);
@@ -3584,7 +3765,7 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
       { transform: "translate(0, 0) scale(0.7) rotate(-12deg)", opacity: 0.6 },
       { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 }
     ], {
-      duration: 450,
+      duration: fastMode ? 280 : 420,
       easing: "cubic-bezier(0.18, 0.9, 0.3, 1.15)",
       fill: "forwards"
     });
@@ -3598,12 +3779,12 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
         { transform: `translate(${dxCenter}px, ${dyCenter - 8}px) scale(1.65) rotate(1deg)` },
         { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(1.6) rotate(0deg)` }
       ], {
-        duration: 850,
+        duration: fastMode ? 480 : 760,
         easing: "ease-in-out"
       });
       await hoverCenter.finished;
     } else {
-      await new Promise(r => setTimeout(r, 450));
+      await new Promise(r => setTimeout(r, fastMode ? 180 : 340));
     }
 
     // FASE 3: Desliza fluidamente do centro até a mão do jogador
@@ -3612,7 +3793,7 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
       { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 },
       { transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 3 : -3}deg)`, opacity: 0.15 }
     ], {
-      duration: 480,
+      duration: fastMode ? 300 : 440,
       easing: "cubic-bezier(0.25, 1, 0.5, 1)",
       fill: "forwards"
     });

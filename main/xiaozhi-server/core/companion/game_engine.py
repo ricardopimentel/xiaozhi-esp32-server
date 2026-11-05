@@ -111,7 +111,12 @@ LIFE_BOARD = [
 class CompanionGameEngine:
     def __init__(self, companion_service):
         self.service = companion_service
+        try:
+            self.service.game_engine = self
+        except Exception:
+            pass
         self.sessions: Dict[str, Dict[str, Any]] = {}
+        self._locks: Dict[str, asyncio.Lock] = {}
         self.millionaire_bank = MillionaireBank(getattr(self.service, "data_dir", "data"))
 
     async def _reward_play(
@@ -239,15 +244,22 @@ class CompanionGameEngine:
         return {"success": True, "game": self._public_state(state, target_user_id=user_id), "speech": speech, "data": full}
 
     async def handle_action(self, game_type: str, action: str, payload: Dict[str, Any], user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
-        if user_id:
+        payload = payload or {}
+        if user_id and user_id != "robot":
             self._current_user_id = user_id
-        if speaker_name:
+        if speaker_name and user_id != "robot":
             self._current_speaker_name = speaker_name
         if game_type not in self.sessions:
             await self.start_game(game_type, user_id=user_id, speaker_name=speaker_name)
         state = self.sessions[game_type]
 
+        expected_seq = payload.get("expected_seq") if isinstance(payload, dict) else None
+
         if action == "robot_turn":
+            if state.get("status") == "finished" or state.get("turn") != "robot":
+                return {"success": False, "ignored": True, "error": "Não é a vez do robô."}
+            if expected_seq is not None and state.get("action_seq", 0) != int(expected_seq):
+                return {"success": False, "ignored": True, "error": "Turno do robô já processado."}
             # Aguarda qualquer fala anterior concluir no alto-falante antes de iniciar a jogada do robô
             wait_time = 0.0
             while self.service.is_speaking() and wait_time < 16.0:
@@ -255,67 +267,88 @@ class CompanionGameEngine:
                 wait_time += 0.2
             await asyncio.sleep(0.6)
 
-        if game_type == "snakes_ladders":
-            res = await self._act_snakes_ladders(state, action, payload)
-        elif game_type == "monopoly":
-            res = await self._act_monopoly(state, action, payload)
-        elif game_type == "life":
-            res = await self._act_life(state, action, payload)
-        elif game_type == "jokenpo":
-            res = await self._act_jokenpo(state, action, payload)
-        elif game_type == "treasure":
-            res = await self._act_treasure(state, action, payload)
-        elif game_type == "oracle":
-            res = await self._act_oracle(state, action, payload)
-        elif game_type == "uno":
-            res = await self._act_uno(state, action, payload)
-        elif game_type == "millionaire":
-            res = await self._act_millionaire(state, action, payload)
-        else:
-            return {"success": False, "error": "Jogo inválido."}
+        lock = self._locks.setdefault(game_type, asyncio.Lock())
+        async with lock:
+            state = self.sessions.get(game_type)
+            if not state:
+                return {"success": False, "error": "Partida não encontrada."}
 
-        if not res.get("success", True):
-            return res
+            if action == "robot_turn":
+                if state.get("status") == "finished" or state.get("turn") != "robot":
+                    return {"success": False, "ignored": True, "error": "Não é a vez do robô."}
+                if expected_seq is not None and state.get("action_seq", 0) != int(expected_seq):
+                    return {"success": False, "ignored": True, "error": "Turno do robô já processado."}
 
-        speech = res.get("speech", "")
-        delay = float(res.get("speech_delay", 0.0))
-        if speech:
-            asyncio.create_task(self.service.speak_on_robot(speech, delay_sec=delay))
+            if user_id and user_id != "robot":
+                self._current_user_id = user_id
 
-        full = self.service.build_full_snapshot()
-        pub = self._public_state(state, target_user_id=user_id)
-        unlocked = res.get("unlocked", [])
-        await self.service.broadcast_ws({
-            "event": "game_update",
-            "game_type": game_type,
-            "game": pub,
-            "unlocked": unlocked,
-            "data": full,
-        })
+            if game_type == "snakes_ladders":
+                res = await self._act_snakes_ladders(state, action, payload)
+            elif game_type == "monopoly":
+                res = await self._act_monopoly(state, action, payload)
+            elif game_type == "life":
+                res = await self._act_life(state, action, payload)
+            elif game_type == "jokenpo":
+                res = await self._act_jokenpo(state, action, payload)
+            elif game_type == "treasure":
+                res = await self._act_treasure(state, action, payload)
+            elif game_type == "oracle":
+                res = await self._act_oracle(state, action, payload)
+            elif game_type == "uno":
+                res = await self._act_uno(state, action, payload)
+            elif game_type == "millionaire":
+                res = await self._act_millionaire(state, action, payload)
+            else:
+                return {"success": False, "error": "Jogo inválido."}
 
-        # Se a vez for do robô e o jogo ainda estiver ativo, agenda fallback no backend caso os clientes demorem
-        if state.get("turn") == "robot" and state.get("status") != "finished":
-            expected_seq = state.get("action_seq", 0)
-            asyncio.create_task(self._auto_robot_turn_fallback(game_type, expected_seq))
+            if not res.get("success", True):
+                return res
 
-        return {
-            "success": True,
-            "game": pub,
-            "speech": speech,
-            "unlocked": unlocked,
-            "data": full,
-        }
+            speech = res.get("speech", "")
+            delay = float(res.get("speech_delay", 0.0))
+            if speech:
+                asyncio.create_task(self.service.speak_on_robot(speech, delay_sec=delay))
+
+            full = self.service.build_full_snapshot()
+            pub = self._public_state(state, target_user_id=user_id)
+            unlocked = res.get("unlocked", [])
+            await self.service.broadcast_ws({
+                "event": "game_update",
+                "game_type": game_type,
+                "game": pub,
+                "unlocked": unlocked,
+                "data": full,
+            })
+
+            # Se a vez for do robô e o jogo ainda estiver ativo, agenda fallback autônomo caso nenhum cliente dispare
+            if state.get("turn") == "robot" and state.get("status") != "finished":
+                next_expected_seq = state.get("action_seq", 0)
+                asyncio.create_task(self._auto_robot_turn_fallback(game_type, next_expected_seq))
+
+            return {
+                "success": True,
+                "game": pub,
+                "speech": speech,
+                "unlocked": unlocked,
+                "data": full,
+            }
 
     async def _auto_robot_turn_fallback(self, game_type: str, expected_seq: int):
-        """Fallback autônomo no backend: garante que a vez do robô nunca congele caso os clientes demorem."""
-        await asyncio.sleep(4.5)
+        """Fallback autônomo no backend: garante que a vez do robô nunca congele caso os clientes estejam fechados."""
+        await asyncio.sleep(9.0)
         state = self.sessions.get(game_type)
         if not state or state.get("status") == "finished":
             return
         if state.get("turn") == "robot" and state.get("action_seq", 0) == expected_seq:
             try:
                 logger.info(f"[GameEngine] Disparando robot_turn autônomo de fallback para {game_type} (seq={expected_seq})")
-                await self.handle_action(game_type, "robot_turn", {}, user_id="robot", speaker_name="Luquinhas")
+                await self.handle_action(
+                    game_type,
+                    "robot_turn",
+                    {"expected_seq": expected_seq},
+                    user_id=None,
+                    speaker_name="Luquinhas",
+                )
             except Exception as e:
                 logger.error(f"[GameEngine] Erro no _auto_robot_turn_fallback: {e}")
 
@@ -332,6 +365,9 @@ class CompanionGameEngine:
             pub = dict(state)
             pub.pop("deck", None)
             req_uid = target_user_id or getattr(self, "_current_user_id", None) or "u_admin"
+            if req_uid == "robot":
+                human_p = next((p for p in state.get("players", []) if p.get("id") != "robot"), None)
+                req_uid = human_p["id"] if human_p else "u_admin"
 
             # Suporte ao modo multiplayer (hands dict)
             if "hands" in state:
@@ -2255,6 +2291,11 @@ class CompanionGameEngine:
 
             if card["type"] == "skip":
                 if num_players == 2:
+                    other_p = next((p for p in active_players if p["id"] != acting_user_id), None)
+                    if other_p:
+                        evt["target"] = other_p["id"]
+                        evt["skipped_player"] = other_p["id"]
+                    evt["plays_again"] = not has_penalty
                     speech = speech_penalty + f"{card_fmt}! Você me pulou e joga de novo!"
                     log = f"{p_name} jogou {card_fmt} e joga de novo."
                     if not has_penalty:
@@ -2266,6 +2307,7 @@ class CompanionGameEngine:
                     next_str = "Minha vez de jogar!" if next_p["id"] == "robot" else f"Vez de {next_p['name']}!"
                     speech = speech_penalty + f"{card_fmt}! {skipped_str}! {next_str}"
                     log = f"{p_name} jogou {card_fmt}! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
+                    evt["target"] = skipped_p["id"]
                     evt["skipped_player"] = skipped_p["id"]
                     evt["next_player"] = next_p["id"]
                     if has_penalty:
@@ -2276,6 +2318,7 @@ class CompanionGameEngine:
             elif card["type"] == "reverse":
                 state["direction"] = -state.get("direction", 1)
                 if num_players == 2:
+                    evt["plays_again"] = not has_penalty
                     speech = speech_penalty + f"Inverteu a direção no mano a mano! {card_fmt}! {p_name} joga de novo!"
                     log = f"{p_name} jogou {card_fmt} e joga de novo."
                     if not has_penalty:
@@ -2417,6 +2460,7 @@ class CompanionGameEngine:
                 state["log"] = state["log"][:15]
                 return {"success": True, "speech": speech}
 
+            drew_before_play = False
             playable = [c for c in r_hand if self._is_uno_playable(c, state["top_card"], state["current_color"])]
             if not playable:
                 self._recycle_uno_deck(state)
@@ -2428,6 +2472,7 @@ class CompanionGameEngine:
                 r_hand.append(drawn)
                 if self._is_uno_playable(drawn, state["top_card"], state["current_color"]):
                     card_to_play = drawn
+                    drew_before_play = True
                 else:
                     next_p = self._uno_next_player(state, steps=1)
                     speech = f"Não tenho carta compatível... puxei uma do monte e passo a vez para {next_p['name']}!"
@@ -2596,7 +2641,8 @@ class CompanionGameEngine:
                 "card": card_to_play,
                 "color": state["current_color"],
                 "effect": card_to_play["type"],
-                "uno_shouted": uno_shouted
+                "uno_shouted": uno_shouted,
+                "drew_before_play": drew_before_play,
             }
 
             finished = state.get("finished_players", [])
@@ -2605,20 +2651,27 @@ class CompanionGameEngine:
 
             if card_to_play["type"] == "skip":
                 if num_players == 2:
-                    speech = uno_shout + f"Joguei um {card_fmt}! Pulei você e jogo de novo!"
+                    other_p = next((p for p in active_players if p["id"] != "robot"), None)
+                    if other_p:
+                        evt["target"] = other_p["id"]
+                        evt["skipped_player"] = other_p["id"]
+                    evt["plays_again"] = True
+                    speech = uno_shout + f"{'Puxei do monte e serviu! ' if drew_before_play else ''}Joguei um {card_fmt}! Pulei você e jogo de novo!"
                     log = f"Luquinhas jogou {card_fmt} e joga de novo."
                 else:
                     skipped_p = self._uno_next_player(state, steps=1)
                     next_p = self._uno_next_player(state, steps=1)
                     speech = uno_shout + f"{card_fmt}! {skipped_p['name']} foi pulado(a)! Vez de {next_p['name']}!"
                     log = f"Luquinhas jogou {card_fmt}! {skipped_p['name']} pulado(a). Vez de {next_p['name']}."
+                    evt["target"] = skipped_p["id"]
                     evt["skipped_player"] = skipped_p["id"]
                     evt["next_player"] = next_p["id"]
 
             elif card_to_play["type"] == "reverse":
                 state["direction"] = -state.get("direction", 1)
                 if num_players == 2:
-                    speech = uno_shout + f"Joguei um {card_fmt}! No mano a mano, eu jogo novamente!"
+                    evt["plays_again"] = True
+                    speech = uno_shout + f"{'Puxei do monte e serviu! ' if drew_before_play else ''}Joguei um {card_fmt}! No mano a mano, eu jogo novamente!"
                     log = f"Luquinhas jogou {card_fmt} e joga de novo."
                 else:
                     next_p = self._uno_next_player(state, steps=1)
