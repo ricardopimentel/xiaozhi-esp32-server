@@ -1160,6 +1160,28 @@ function scheduleRobotTurnIfNeeded(gameType, state) {
 // ============================================================================
 function getCellCenter(stageEl, cellEl) {
   if (!stageEl || !cellEl) return { x: 0, y: 0 };
+
+  // Método primário: offset traversal direto no DOM (robusto contra scroll, zoom e reflow)
+  let offX = cellEl.offsetLeft + (cellEl.offsetWidth / 2);
+  let offY = cellEl.offsetTop + (cellEl.offsetHeight / 2);
+  let parent = cellEl.offsetParent;
+  let foundStage = false;
+
+  while (parent) {
+    if (parent === stageEl) {
+      foundStage = true;
+      break;
+    }
+    offX += parent.offsetLeft;
+    offY += parent.offsetTop;
+    parent = parent.offsetParent;
+  }
+
+  if (foundStage && offX > 0 && offY > 0) {
+    return { x: offX, y: offY };
+  }
+
+  // Fallback: getBoundingClientRect caso offsetParent não alcance stageEl
   const sr = stageEl.getBoundingClientRect();
   const cr = cellEl.getBoundingClientRect();
   const bLeft = stageEl.clientLeft || 0;
@@ -1190,6 +1212,9 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = f
 
   const sr = stage.getBoundingClientRect();
   if (!sr.width || !sr.height) return;
+
+  uPos = (uPos !== undefined && uPos !== null) ? Number(uPos) : 0;
+  rPos = (rPos !== undefined && rPos !== null) ? Number(rPos) : 0;
 
   const same = uPos === rPos;
   const uCell = stage.querySelector(`[${cellAttr}="${uPos}"]`);
@@ -1839,7 +1864,9 @@ function renderMonopoly(container, st, animState = null) {
     const logBox = container.querySelector(".game-log");
     if (logBox) logBox.innerHTML = (st.log || []).map((l) => `<div>${l}</div>`).join("");
 
-    positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot");
+    requestAnimationFrame(() => {
+      positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot");
+    });
     return;
   }
 
@@ -4377,9 +4404,9 @@ window.onRpgDiceRoll = function (roll, campaign) {
 
 window.onRpgAudioEvent = function (msg) {
   if (!msg || !msg.url) return;
-  // O Mestre (gm) narra pelo App no celular/navegador; o Luquinhas fala direto no robô físico
-  const isGm = msg.role === "gm";
-  const shouldPlay = isGm || Boolean(window.APP_STATE.rpgPhoneAudio) || !msg.robot_online;
+  // Tanto o Mestre quanto o Luquinhas falam direto pelo alto-falante físico do robô.
+  // O app toca apenas se o robô estiver offline ou se o usuário ativou o áudio no app.
+  const shouldPlay = !msg.robot_online || Boolean(window.APP_STATE.rpgPhoneAudio);
   if (!shouldPlay) return;
   try {
     if (_rpgPhoneAudioEl) {
@@ -4681,10 +4708,10 @@ function openRpgSheetsModal() {
 
     <div class="rpg-sheet-box companion">
       <div class="rpg-sheet-header">
-        <span>🤖 ${escapeHtml(cs.name || "Luquinhas")} (Gemini IA)</span>
+        <span>🐾 ${escapeHtml(cs.name || "Luquinhas")} (${escapeHtml(cs.character_type || "Companheiro")})</span>
         <span class="mini-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7;">HP ${cs.hp || 18}/${cs.max_hp || 18}</span>
       </div>
-      <div style="font-size:0.78rem;color:#e2e8f0;margin-bottom:4px;"><strong>Arquétipo:</strong> ${escapeHtml(cs.archetype || "Autômato Aliado")}</div>
+      <div style="font-size:0.78rem;color:#e2e8f0;margin-bottom:4px;"><strong>Personagem/Raça:</strong> ${escapeHtml(cs.character_type || "Aventureiro")} • <strong>Classe:</strong> ${escapeHtml(cs.archetype || "Companheiro")}</div>
       <div style="font-size:0.75rem;color:#a7f3d0;margin-bottom:4px;"><strong>Habilidade:</strong> ${escapeHtml(cs.special_ability || "Scanner Tático")}</div>
       <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:4px;"><strong>Inventário:</strong> ${escapeHtml(cInv)}</div>
       <div style="font-size:0.75rem;color:#cbd5e1;"><strong>Personalidade:</strong> ${escapeHtml(cs.personality || "Leal e criativo.")}</div>
@@ -4849,6 +4876,21 @@ function renderAiRpg() {
   const cs = camp.companion_sheet || {};
   const compName = cs.name || "Luquinhas";
   const heroName = ps.name || "Herói";
+  const compCharType = cs.character_type || cs.race || cs.archetype || "Companheiro";
+
+  let compEmoji = "🤖";
+  const ctLow = compCharType.toLowerCase();
+  if (ctLow.includes("elfo") || ctLow.includes("elf")) compEmoji = "🧝";
+  else if (ctLow.includes("anão") || ctLow.includes("dwarf")) compEmoji = "🧔";
+  else if (ctLow.includes("lobo") || ctLow.includes("wolf")) compEmoji = "🐺";
+  else if (ctLow.includes("felino") || ctLow.includes("gato")) compEmoji = "🐱";
+  else if (ctLow.includes("cão") || ctLow.includes("cachorro")) compEmoji = "🐕";
+  else if (ctLow.includes("humano")) compEmoji = "🧑‍🌾";
+  else if (ctLow.includes("mago") || ctLow.includes("druida")) compEmoji = "🔮";
+  else if (ctLow.includes("arqueiro") || ctLow.includes("guerreiro")) compEmoji = "🏹";
+  else if (ctLow.includes("robô") || ctLow.includes("autômato") || ctLow.includes("ciborgue")) compEmoji = "🤖";
+  else compEmoji = "🐾";
+
   const phase = camp.turn_phase || "PLAYER_TURN";
   const isPlayerTurn = phase === "PLAYER_TURN" && !AI_RPG_BUSY;
   const isGmActive = phase === "GM_TURN";
@@ -4954,7 +4996,7 @@ function renderAiRpg() {
             <div class="rpg-actor-avatar">🧙‍♂️</div>
             <div class="rpg-actor-info">
               <strong>O Mestre</strong>
-              <span>Narração • No App</span>
+              <span>Voz Sábia • Tela LCD</span>
             </div>
           </div>
 
@@ -4963,10 +5005,10 @@ function renderAiRpg() {
           </div>
 
           <div class="rpg-actor-pill companion ${isCompActive ? "active" : ""}">
-            <div class="rpg-actor-avatar">🤖</div>
+            <div class="rpg-actor-avatar">${compEmoji}</div>
             <div class="rpg-actor-info">
               <strong>${escapeHtml(compName)}</strong>
-              <span>Na Mesa • Voz Normal</span>
+              <span>${escapeHtml(compCharType)} • Voz Normal</span>
             </div>
           </div>
         </div>

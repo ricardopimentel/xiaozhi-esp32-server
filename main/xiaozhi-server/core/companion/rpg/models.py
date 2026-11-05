@@ -108,14 +108,15 @@ class CampaignState:
         if isinstance(cs, str):
             return cs
         name = cs.get("name", "Luquinhas")
-        cls = cs.get("archetype", "Autômato Aventureiro")
+        ctype = cs.get("character_type") or cs.get("race") or cs.get("species") or "Companheiro"
+        cls = cs.get("archetype", "Aventureiro")
         hp = cs.get("hp", 18)
         max_hp = cs.get("max_hp", 18)
-        skill = cs.get("special_ability", "Scanner Tático & Improviso Mecânico")
-        inv = ", ".join(cs.get("inventory", [])) or "Ferramentas integradas e lanterna ocular"
-        pers = cs.get("personality", "Leal, espirituoso, criativo e protetor com o líder.")
+        skill = cs.get("special_ability", "Apoio e Percepção Aguçada")
+        inv = ", ".join(cs.get("inventory", [])) or "Mochila e ferramentas de viagem"
+        pers = cs.get("personality", "Leal, espirituoso, criativo e parceiro inseparável do líder.")
         return (
-            f"Nome: {name} | Classe: {cls} | HP: {hp}/{max_hp} | "
+            f"Nome: {name} | Personagem/Raça: {ctype} | Classe: {cls} | HP: {hp}/{max_hp} | "
             f"Habilidade Especial: {skill} | Inventário: {inv} | Personalidade: {pers}"
         )
 

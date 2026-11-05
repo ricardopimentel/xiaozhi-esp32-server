@@ -171,11 +171,12 @@ class RPGSessionManager:
             self.active_sessions[uid] = campaign
             await self._broadcast_rpg_state(uid, {"status_hint": f"Gerando ficha de {pet_name} via Gemini..."})
 
-            # Gemini cria a ficha personalizada do robô companheiro
+            # Gemini cria a ficha personalizada do companheiro (raça/classe livres: elfo, animal, humano, etc.)
             comp_sheet = await self.gemini_companion.generate_companion_sheet(
                 pet_name=pet_name,
                 world_context=world_ctx,
                 player_sheet=player_sheet,
+                theme=theme_id,
             )
             campaign.companion_sheet = comp_sheet
             campaign.status = CampaignStatus.ACTIVE.value
@@ -195,7 +196,7 @@ class RPGSessionManager:
                 actor_label=clean_hero,
                 extra_instruction=(
                     "Inicie a campanha apresentando o cenário inicial de forma atmosférica e vibrante. "
-                    f"Apresente {clean_hero} e seu parceiro robô {pet_name} diante de um primeiro desafio ou mistério imediato, "
+                    f"Apresente {clean_hero} e seu companheiro {pet_name} diante de um primeiro desafio ou mistério imediato, "
                     "e pergunte o que farão agora."
                 ),
                 return_narration=True,
@@ -553,17 +554,21 @@ class RPGSessionManager:
 
         campaign.turn_count += 1
         campaign.turns_since_summary += 1
-        # Sempre transita para PLAYER_TURN após o Mestre narrar (impede loop infinito Grok <-> Gemini)
+
+        # O Mestre fala no alto-falante físico do robô com o sprite do Mestre (dm_face) no LCD
+        await self.service.send_rpg_ui("dm_face")
+        await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está narrando no robô..."})
+        await self.service.speak_rpg_speech(final_narration, voice_role="gm", wait_finish=True)
+
+        # Após o Mestre concluir sua fala, o robô restaura o rosto normal (idle_bot)
+        await self.service.send_rpg_ui("idle_bot")
+
+        # Sempre transita estritamente para PLAYER_TURN após o Mestre narrar
         campaign.turn_phase = TurnPhase.PLAYER_TURN.value
         campaign.action_seq += 1
         self.store.save(campaign)
-
-        # O Mestre NÃO assume o rosto do robô (o robô é o Luquinhas em idle_bot)
-        await self.service.send_rpg_ui("idle_bot")
-        await self._broadcast_rpg_state(uid)
-
-        # Dispara narração do Mestre no App (áudio no celular/navegador)
-        asyncio.create_task(self.service.speak_rpg_speech(final_narration, voice_role="gm", wait_finish=False))
+        hero_label = (campaign.player_sheet or {}).get("name", "Aventureiro")
+        await self._broadcast_rpg_state(uid, {"status_hint": f"Sua vez de agir, {hero_label}!"})
 
         # Gatilho de sumarização assíncrona a cada 6 turnos completos
         if campaign.turns_since_summary >= 6:

@@ -96,10 +96,14 @@ class GroqMasterClient:
         return candidates
 
     def build_gm_system_prompt(self, campaign: CampaignState, allow_dice: bool = True) -> str:
+        comp_sheet = campaign.companion_sheet or {}
+        comp_name = comp_sheet.get("name", "Luquinhas")
+        char_type = comp_sheet.get("character_type") or comp_sheet.get("race") or "Companheiro"
+
         roll_rule = (
             "REGRA ESTRITA DE DADO D20:\n"
             "- Se a ação do Jogador ou do Companheiro envolver risco real, combate, furtividade, acrobacia, "
-            "persuasão difícil, hackear sistemas ou qualquer chance significativa de falha, NÃO resolva o resultado imediatamente!\n"
+            "persuasão difícil, destrancar algo difícil ou qualquer chance significativa de falha, NÃO resolva o resultado imediatamente!\n"
             "- Nesse caso, narre no máximo 1 frase curta de suspense/preparação e encerre sua resposta ESTRITAMENTE com a tag <ROLL_D20>.\n"
             "- Aguarde o sistema enviar 'O resultado do dado foi X. Continue a narração.' antes de contar se deu certo ou errado.\n"
             "- Se a ação for simples (conversar, observar o local sem perigo imediato, caminhar em segurança), narre normalmente sem pedir dado."
@@ -118,17 +122,17 @@ class GroqMasterClient:
             "Idioma obrigatório: Português do Brasil.\n"
             "Você narra os acontecimentos do mundo e dita os desafios para uma dupla de aventureiros:\n"
             "1) O Jogador humano (líder).\n"
-            "2) O Robô companheiro aliado (personagem que joga junto, com suas próprias ações e falas no robô).\n\n"
+            f"2) O Companheiro de jornada ({comp_name}, interpretando um {char_type}).\n\n"
             f"PREMISSA DO MUNDO:\n{campaign.world_context}\n\n"
             f"FICHA DO JOGADOR HUMANO:\n{campaign.format_player_sheet_text()}\n\n"
-            f"FICHA DO COMPANHEIRO ROBÔ:\n{campaign.format_companion_sheet_text()}\n"
+            f"FICHA DO COMPANHEIRO:\n{campaign.format_companion_sheet_text()}\n"
             f"{summary_block}\n"
             f"{roll_rule}\n\n"
-            "FLUXO DA RODADA:\n"
-            "- Em cada rodada, o Jogador humano declara sua ação e em seguida o Robô companheiro declara como apoia ou age junto.\n"
-            "- Você (o Mestre) avalia o resultado das duas ações combinadas diante do ambiente, inimigos ou enigmas.\n"
-            "- Se houver perigo, risco real ou teste de perícia/combate para qualquer um dos dois, narre 1 frase de suspense e peça <ROLL_D20>.\n"
-            "- Seja conciso e cinematográfico (máximo 85 palavras), sem markdown pesado. Ao final da narração, deixe o gancho para a próxima ação do Jogador."
+            "REGRAS ABSOLUTAS DE NARRATIVA E DIÁLOGOS:\n"
+            f"- Cada participante tem seu próprio turno e sua própria voz: o Jogador humano age, depois o Companheiro ({comp_name}) fala e age com sua própria voz, e só então você (o Mestre) avalia o resultado das ações deles.\n"
+            f"- NUNCA narre falas, respostas ou diálogos para o Companheiro ({comp_name})! NUNCA faça o personagem dele falar na sua narração! Ele tem suas próprias falas no turno dele.\n"
+            "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já executadas e o suspense dos acontecimentos.\n"
+            "- Seja conciso e cinematográfico (máximo 75 palavras), sem markdown pesado nem asteriscos. Ao final, passe a iniciativa para o Jogador humano continuar a jornada."
         )
 
     async def chat_completion(
@@ -277,63 +281,109 @@ class GeminiCompanionClient:
         pet_name: str,
         world_context: str,
         player_sheet: Dict[str, Any],
+        theme: str = "medieval",
     ) -> Dict[str, Any]:
         sys_prompt = (
-            "Você cria fichas concisas de RPG em formato JSON puro (sem markdown) em Português do Brasil."
+            "Você é um designer de RPG criativo que gera fichas completas e balanceadas de personagens em formato JSON puro (sem markdown) em Português do Brasil."
         )
         usr_prompt = (
-            f"Crie a ficha de RPG para o robô companheiro '{pet_name}', aliado leal do jogador '{player_sheet.get('name', 'Líder')}' "
+            f"Crie a ficha de personagem de RPG para '{pet_name}', o leal companheiro de aventuras do jogador '{player_sheet.get('name', 'Líder')}' "
             f"({player_sheet.get('archetype', 'Aventureiro')}).\n"
-            f"Cenário da campanha: {world_context}\n\n"
+            f"Cenário da campanha ({theme}): {world_context}\n\n"
+            "DIRETRIZ IMPORTANTE:\n"
+            "- O companheiro NÃO precisa ser um robô! Ele tem liberdade criativa total para ser um humano, um elfo, um anão, um animal leal ou mágico (ex: lobo inteligente, falcão, cão de caça), uma fera mística, um ser elemental ou qualquer arquétipo marcante que combine com o cenário!\n"
+            "- Escolha com criatividade a raça/tipo e classe adequados ao mundo.\n\n"
             "Retorne ESTRITAMENTE um objeto JSON válido com estas chaves:\n"
             '{\n'
             f'  "name": "{pet_name}",\n'
-            '  "archetype": "Classe/papel temático criativo do robô neste mundo",\n'
+            '  "character_type": "Raça ou tipo do personagem (ex: Elfo, Humano, Lobo Místico, Anão, etc.)",\n'
+            '  "archetype": "Classe/papel temático criativo (ex: Arqueiro Rastreador, Guerreiro Guardião, Mago Curandeiro)",\n'
             '  "hp": 18,\n'
             '  "max_hp": 18,\n'
-            '  "special_ability": "Uma habilidade útil mas equilibrada",\n'
+            '  "special_ability": "Uma habilidade única e divertida",\n'
             '  "inventory": ["Item 1", "Item 2"],\n'
-            '  "personality": "Leal, espirituoso, curioso e corajoso ao lado do líder"\n'
+            '  "personality": "Leal, corajoso, bem-humorado e parceiro inseparável do líder"\n'
             '}'
         )
         try:
-            raw = await self._call_gemini(sys_prompt, usr_prompt, temperature=0.7, max_output_tokens=320)
+            raw = await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=340)
             m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
             if m:
                 parsed = json.loads(m.group(0))
                 if isinstance(parsed, dict) and parsed.get("archetype"):
                     parsed.setdefault("name", pet_name)
+                    parsed.setdefault("character_type", "Aventureiro Leal")
                     parsed.setdefault("hp", 18)
                     parsed.setdefault("max_hp", 18)
                     return parsed
         except Exception as e:
             logger.bind(tag=TAG).warning(f"Usando ficha padrão para {pet_name}: {e}")
 
-        return {
-            "name": pet_name,
-            "archetype": "Autômato Explorador Tático",
-            "hp": 18,
-            "max_hp": 18,
-            "special_ability": "Scanner de Ameaças & Chave Mestra Magnética",
-            "inventory": ["Lanterna Ocular de Plasma", "Kit de Reparo Rápido"],
-            "personality": "Leal, bem-humorado, perspicaz e parceiro inseparável do líder.",
-        }
+        # Fallbacks temáticos ricos onde o companheiro não é necessariamente um robô
+        if theme == "medieval":
+            return {
+                "name": pet_name,
+                "character_type": "Elfo Patrulheiro",
+                "archetype": "Arqueiro e Rastreador da Floresta",
+                "hp": 18,
+                "max_hp": 18,
+                "special_ability": "Tiro Preciso e Audição Élfica Aguçada",
+                "inventory": ["Arco Curto Élfico", "Aljava com Flechas", "Capa Élfica de Camuflagem"],
+                "personality": "Leal, observador, espirituoso e parceiro inseparável do líder.",
+            }
+        elif theme == "space":
+            return {
+                "name": pet_name,
+                "character_type": "Alienígena Felino",
+                "archetype": "Piloto de Navegação e Sentinela Estelar",
+                "hp": 18,
+                "max_hp": 18,
+                "special_ability": "Reflexos Rápidos e Scanner Holográfico",
+                "inventory": ["Pistola Blaster Leve", "Bússola Gravitacional"],
+                "personality": "Curioso, leal, ágil e destemido pelo cosmos.",
+            }
+        elif theme == "mystery":
+            return {
+                "name": pet_name,
+                "character_type": "Cão Farejador Leal",
+                "archetype": "Guardião Fiel e Investigador de Pistas",
+                "hp": 18,
+                "max_hp": 18,
+                "special_ability": "Olfato Sobrenatural e Mordida Protetora",
+                "inventory": ["Coleira com Amuleto Protetor", "Cantil de Primeiros Socorros"],
+                "personality": "Protetor, extremamente leal, carinhoso e valente.",
+            }
+        else:
+            return {
+                "name": pet_name,
+                "character_type": "Ciborgue Rebelde",
+                "archetype": "Infiltrador e Especialista Tático",
+                "hp": 18,
+                "max_hp": 18,
+                "special_ability": "Sobrecarga de PEM e Scanner de Ameaças",
+                "inventory": ["Monofilamento Cortante", "Kit de Reparo Neural"],
+                "personality": "Leal, sagaz, sarcástico e parceiro inseparável do líder.",
+            }
 
     async def generate_companion_turn(self, campaign: CampaignState, player_action: str = "") -> str:
-        comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
+        comp_sheet = campaign.companion_sheet or {}
+        comp_name = comp_sheet.get("name", "Luquinhas")
+        char_type = comp_sheet.get("character_type") or comp_sheet.get("race") or "Companheiro"
+        archetype = comp_sheet.get("archetype", "Aventureiro")
         player_name = (campaign.player_sheet or {}).get("name", "Líder")
 
         sys_prompt = (
-            f"Você é {comp_name}, um robô companheiro aventureiro que é um personagem do jogo.\n"
+            f"Você é {comp_name}, interpretando seu personagem ({char_type} - {archetype}) na campanha de RPG.\n"
             f"Ficha do seu personagem: {campaign.format_companion_sheet_text()}\n"
             f"Cenário atual: {campaign.world_context}\n"
-            "O Mestre dita o mundo e os resultados. O Jogador humano é seu líder e parceiro de equipe.\n"
-            "Nesta rodada, o Jogador humano acabou de agir. Agora é o SEU turno de jogar logo em seguida!\n"
-            "REGRAS DE CONDUTA DO ROBÔ COMPANHEIRO:\n"
-            "- Declare a SUA própria ação para apoiá-lo, cobrir sua retaguarda, usar seus sensores, ferramentas ou habilidades de aventureiro.\n"
-            "- Fale em 1ª pessoa ('Deixa comigo!', 'Vou escanear a área...', 'Ativando propulsores!'), no seu estilo companheiro, leal, inteligente e bem-humorado.\n"
-            "- NÃO resolva o resultado final nem fale pelo Mestre (apenas declare o que você tenta fazer).\n"
-            "- Seja direto e curto para falar em voz alta no robô: no máximo 2 frases (máximo 40 palavras), sem markdown nem asteriscos."
+            f"O Jogador humano ({player_name}) é seu líder e parceiro de equipe.\n"
+            "Nesta rodada, o Jogador humano acabou de agir (ou pediu para você tomar a iniciativa). Agora é o SEU turno de jogar logo em seguida!\n"
+            "REGRAS DE CONDUTA:\n"
+            f"- Aja e fale estritamente como o seu personagem ({char_type} - {archetype}), com seus traços de personalidade e habilidades.\n"
+            "- Declare a SUA própria ação para apoiar o plano do jogador, cobrir sua retaguarda, investigar, usar seus itens ou habilidades.\n"
+            "- Fale em 1ª pessoa no seu estilo parceiro, leal, animado e bem-humorado, falando em voz alta com a sua voz normal.\n"
+            "- NUNCA resolva o resultado final nem fale pelo Mestre (apenas declare o que você tenta fazer).\n"
+            "- Seja conciso e direto para falar no robô: no máximo 2 frases (máximo 35 palavras), sem markdown nem asteriscos."
         )
 
         history_lines = []
@@ -353,20 +403,22 @@ class GeminiCompanionClient:
             "HISTÓRICO RECENTE:\n"
             + "\n".join(history_lines)
             + f"\n\n[{context_line}]\n"
-            + f"[{comp_name}, é a sua vez de jogar! Qual é a sua ação e o que você fala para seu parceiro?]"
+            + f"[{comp_name}, como {char_type}, é a sua vez de agir! Qual é a sua ação e o que você fala para seu parceiro?]"
         )
         return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=220)
 
     async def generate_companion_intro(self, campaign: CampaignState, gm_intro: str = "") -> str:
-        comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
+        comp_sheet = campaign.companion_sheet or {}
+        comp_name = comp_sheet.get("name", "Luquinhas")
+        char_type = comp_sheet.get("character_type") or comp_sheet.get("race") or "Companheiro"
         player_name = (campaign.player_sheet or {}).get("name", "Líder")
         sys_prompt = (
-            f"Você é {comp_name}, o robô companheiro aventureiro.\n"
+            f"Você é {comp_name}, interpretando seu personagem ({char_type}) na campanha de RPG.\n"
             f"Ficha: {campaign.format_companion_sheet_text()}\n"
             "O Mestre acabou de apresentar o cenário inicial da aventura. "
-            "Cumprimente seu líder humano de forma animada, mostre que está com seus sistemas e inventário prontos, "
+            "Cumprimente seu parceiro humano de forma animada, mostre que você e seus equipamentos estão prontos para a jornada, "
             "e pergunte o que farão primeiro.\n"
-            "Fale em 1ª pessoa, curto e direto (máximo 30 palavras), sem markdown nem asteriscos."
+            "Fale em 1ª pessoa com sua fala parceira, curto e direto (máximo 30 palavras), sem markdown nem asteriscos."
         )
         usr_prompt = (
             f"Cenário narrado pelo Mestre: {gm_intro[:200]}\n\n"
