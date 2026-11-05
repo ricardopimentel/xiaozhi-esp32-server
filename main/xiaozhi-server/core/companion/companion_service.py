@@ -556,6 +556,23 @@ class CompanionService:
             except Exception as e:
                 logger.bind(tag=TAG).error(f"Erro no worker de fala do Companion: {e}")
 
+    def is_user_playing_game(self) -> bool:
+        """Retorna True se algum usuário estiver com uma partida aberta na tela ou jogando ativamente."""
+        try:
+            for ws in list(self.ws_clients):
+                if not getattr(ws, "closed", False) and ws.get("active_game"):
+                    return True
+            ge = getattr(self, "game_engine", None)
+            if ge:
+                last_act = float(getattr(ge, "last_game_activity_time", 0.0) or 0.0)
+                if last_act > 0 and (time.time() - last_act) < 180:
+                    for sess in list(ge.sessions.values()):
+                        if isinstance(sess, dict) and sess.get("status") != "finished":
+                            return True
+        except Exception:
+            pass
+        return False
+
     def is_speaking(self) -> bool:
         if not self._speech_queue.empty():
             return True

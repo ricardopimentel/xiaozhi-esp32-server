@@ -6,7 +6,6 @@
   --bg-elevated: rgba(255, 255, 255, 0.06);
   --border: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.38);
-  --glass-shine: inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.50), inset 0 0 24px 0 rgba(255, 255, 255, 0.04), inset 0 -1px 1px 0 rgba(0, 0, 0, 0.28);
   --glass-shadow: 0 16px 42px -6px rgba(0, 0, 0, 0.48), 0 4px 16px -2px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --glass-blur: blur(4px) saturate(210%) brightness(108%) contrast(100%);
   --cyan: #22d3ee;
@@ -207,7 +206,7 @@ html, body {
   top: 8px;
   margin-bottom: 14px;
   z-index: 40;
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
   transition: all 0.3s ease;
   position: relative;
   overflow: hidden;
@@ -343,7 +342,7 @@ html, body {
   overflow: hidden;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .oled-bezel {
@@ -551,7 +550,6 @@ html, body {
   gap: 10px;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine);
 }
 
 .speech-bubble .spk-icon {
@@ -575,7 +573,7 @@ html, body {
   margin-top: 11px;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
   position: relative;
   overflow: hidden;
   transition: all 0.25s ease;
@@ -735,7 +733,7 @@ html, body {
   margin-top: 12px;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
   transition: background 0.4s ease, border-color 0.4s ease;
   position: relative;
   overflow: hidden;
@@ -1121,7 +1119,7 @@ html, body {
   gap: 8px;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--glass-shine), 0 6px 18px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   transition: border-color 0.2s, transform 0.14s, box-shadow 0.2s;
 }
 
@@ -1212,14 +1210,14 @@ html, body {
   cursor: pointer;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: var(--glass-shine), 0 8px 24px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
   transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s, box-shadow 0.2s;
 }
 
 .game-hub-card:hover, .game-hub-card:active {
   border-color: rgba(34, 211, 238, 0.5);
   transform: translateY(-2px);
-  box-shadow: var(--glass-shine), 0 12px 30px rgba(34, 211, 238, 0.18);
+  box-shadow: 0 12px 30px rgba(34, 211, 238, 0.18);
 }
 
 .game-hub-icon {
@@ -2421,7 +2419,7 @@ html, body {
   justify-content: space-around;
   padding: 6px 8px;
   z-index: 50;
-  box-shadow: var(--glass-shine), 0 20px 48px -6px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 48px -6px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
@@ -2459,7 +2457,7 @@ html, body {
   min-width: 0;
   background: none;
   border: none;
-  color: var(--text-muted);
+  color: #ffffff;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2470,7 +2468,8 @@ html, body {
   cursor: pointer;
   font-size: 0.67rem;
   font-weight: 700;
-  transition: color 0.22s ease;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  transition: color 0.22s ease, opacity 0.22s ease;
   position: relative;
   z-index: 2;
   white-space: nowrap;
@@ -2482,29 +2481,33 @@ html, body {
   justify-content: center;
   width: 24px;
   height: 24px;
+  color: #ffffff;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.5));
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.25s, filter 0.25s;
 }
 
 .nav-btn .ico svg {
   width: 19px;
   height: 19px;
+  stroke: #ffffff;
 }
 
 .nav-btn span:not(.ico) {
   display: block;
+  color: #ffffff;
   font-size: 0.67rem;
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
 .nav-btn.active {
-  color: #fff;
+  color: #ffffff;
 }
 
 .nav-btn.active .ico {
   transform: translateY(-2px) scale(1.12);
-  color: var(--cyan);
-  filter: drop-shadow(0 0 10px rgba(34, 211, 238, 0.8));
+  color: #ffffff;
+  filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.85));
 }
 
 /* Toast & Notificação de Conquista */
@@ -2632,7 +2635,7 @@ html, body {
   border-radius: 18px;
   padding: 10px 14px;
   margin: 0 0 14px 0;
-  box-shadow: var(--glass-shine), 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   animation: slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -2922,7 +2925,7 @@ html, body {
   padding: 10px 12px;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 /* UNO Multiplayer 3 Jogadores */
@@ -2944,14 +2947,14 @@ html, body {
   overflow: hidden;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .uno-opponent-card.is-active-turn {
   border-color: var(--cyan);
   border-top-color: #67e8f9;
   background: linear-gradient(135deg, rgba(34, 211, 238, 0.18) 0%, rgba(34, 211, 238, 0.04) 60%, rgba(15, 23, 42, 0.2) 100%);
-  box-shadow: 0 0 22px rgba(34, 211, 238, 0.32), var(--glass-shine);
+  box-shadow: 0 0 22px rgba(34, 211, 238, 0.32);
 }
 
 .uno-opponent-cards-container {
@@ -3016,7 +3019,7 @@ html, body {
   overflow: hidden;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .uno-pile-box {
@@ -3141,6 +3144,44 @@ html, body {
   border: none;
 }
 
+.btn-uno-pass {
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 0.76rem;
+  padding: 8px 13px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 16px rgba(14, 165, 233, 0.55);
+  cursor: pointer;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  animation: unoPassPulse 1.3s infinite alternate;
+}
+
+.btn-uno-pass:active,
+.btn-uno-pass-inline:active {
+  transform: scale(0.95);
+}
+
+.btn-uno-pass-inline {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(99, 102, 241, 0.32));
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.74rem;
+  padding: 5px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 12px rgba(14, 165, 233, 0.35);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@keyframes unoPassPulse {
+  from { transform: scale(0.98); box-shadow: 0 0 10px rgba(14, 165, 233, 0.45); }
+  to { transform: scale(1.04); box-shadow: 0 0 20px rgba(99, 102, 241, 0.85); }
+}
+
 .badge-uno-called {
   background: #ef4444;
   color: #ffffff;
@@ -3175,7 +3216,7 @@ html, body {
   overflow: hidden;
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shine), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .uno-hand-container {
@@ -4789,7 +4830,6 @@ body.unauthenticated .bottom-nav,
   border-radius: 16px;
   padding: 5px;
   margin: 12px 0 14px 0;
-  box-shadow: var(--glass-shine);
   isolation: isolate;
   overflow: hidden;
 }

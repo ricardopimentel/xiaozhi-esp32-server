@@ -172,6 +172,14 @@ function switchTab(tabId) {
   // Move o card OLED com a carinha do robô para a tela de Cuidado quando estiver na aba Cuidar
   updateStageCardPlacement(tabId);
 
+  if (typeof window.notifyGameFocus === "function") {
+    if (tabId === "games" && typeof window.getActiveArenaGame === "function") {
+      window.notifyGameFocus(window.getActiveArenaGame());
+    } else {
+      window.notifyGameFocus(null);
+    }
+  }
+
   if (tabId === "care") {
     requestAnimationFrame(() => {
       updateCareSubtabSlider(window.APP_STATE.careSubtab || "foods", false);
@@ -826,6 +834,17 @@ function connectAppWebSocket() {
     : `${proto}//${location.host}/ws/app`;
   const ws = new WebSocket(wsUrl);
   window.APP_STATE.ws = ws;
+
+  ws.onopen = () => {
+    if (
+      window.APP_STATE.currentTab === "games" &&
+      typeof window.getActiveArenaGame === "function" &&
+      typeof window.notifyGameFocus === "function"
+    ) {
+      const activeG = window.getActiveArenaGame();
+      if (activeG) window.notifyGameFocus(activeG);
+    }
+  };
 
   ws.onmessage = (ev) => {
     try {

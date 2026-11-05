@@ -140,7 +140,7 @@ class ListenTextMessageHandler(TextMessageHandler):
 
                         if not allowed:
                             conn.logger.bind(tag=TAG).info(
-                                f"Evento proativo '{event_type}' ignorado (desativado, horário de silêncio ou em cooldown)."
+                                f"Evento proativo '{event_type}' ignorado (jogo ativo, desativado, horário de silêncio ou em cooldown)."
                             )
                             await conn.close()
                             return

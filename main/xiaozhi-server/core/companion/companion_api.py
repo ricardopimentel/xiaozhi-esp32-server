@@ -211,6 +211,8 @@ class CompanionHandler:
                         elif cmd == "pet":
                             spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
                             await self.service.handle_pet(user_id=user_id, speaker_name=spk)
+                        elif cmd == "game_focus":
+                            ws["active_game"] = payload.get("game_type") or None
                     except Exception:
                         pass
                 elif msg.type == WSMsgType.ERROR:

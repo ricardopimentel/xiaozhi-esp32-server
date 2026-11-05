@@ -484,6 +484,19 @@ function svgJokenpoHand(choice, who) {
 // ============================================================================
 // GERENCIAMENTO DE ARENA E PROTEÇÃO ANTI-CONFLITO WEBSOCKET
 // ============================================================================
+window.getActiveArenaGame = function() {
+  return CURRENT_GAME || null;
+};
+
+window.notifyGameFocus = function(gameType) {
+  try {
+    const ws = window.APP_STATE && window.APP_STATE.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ cmd: "game_focus", game_type: gameType || null }));
+    }
+  } catch (_) {}
+};
+
 async function openGame(gameType, directResume = false) {
   haptic(25);
 
@@ -494,6 +507,7 @@ async function openGame(gameType, directResume = false) {
   }
 
   CURRENT_GAME = gameType;
+  window.notifyGameFocus(gameType);
   document.getElementById("games-hub-view").style.display = "none";
   document.getElementById("game-arena-view").style.display = "block";
   document.getElementById("arena-title").textContent = GAME_TITLES[gameType] || "Jogo";
@@ -520,6 +534,7 @@ function closeGameArena() {
   }
   GAME_ANIM_QUEUE.length = 0;
   CURRENT_GAME = null;
+  window.notifyGameFocus(null);
   const arenaBody = document.getElementById("arena-body");
   if (arenaBody) arenaBody.innerHTML = "";
   document.getElementById("game-arena-view").style.display = "none";
@@ -683,6 +698,7 @@ window.resumeExistingUnoGame = function() {
 window.startUno1v1Game = async function() {
   closeUnoLobbyModal();
   CURRENT_GAME = "uno";
+  window.notifyGameFocus("uno");
   document.getElementById("games-hub-view").style.display = "none";
   document.getElementById("game-arena-view").style.display = "block";
   document.getElementById("arena-title").textContent = GAME_TITLES["uno"] || "UNO";
@@ -1045,6 +1061,19 @@ window.onServerGameUpdate = async (gameType, gameState, prevState = null) => {
       renderGameArena(gameType, gameState);
     }
     return;
+  }
+  if (gameType === "uno") {
+    const evt = gameState.last_event || gameState.last_action;
+    const myId = getMyUserId();
+    if (evt && evt.action === "call_uno" && (evt.player === "user" || evt.player === myId)) {
+      LAST_ANIMATED_SEQ["uno"] = Math.max(LAST_ANIMATED_SEQ["uno"] || 0, newSeq);
+      QUEUED_MAX_SEQ["uno"] = Math.max(QUEUED_MAX_SEQ["uno"] || 0, newSeq);
+      const pulseBtn = document.querySelector(".btn-uno-pulse");
+      if (pulseBtn) {
+        pulseBtn.outerHTML = `<button class="btn btn-uno-called" disabled>✅ UNO GRITADO!</button>`;
+      }
+      return;
+    }
   }
   await enqueueGameTransition(gameType, prevState, gameState);
 };
@@ -3007,13 +3036,21 @@ window.drawUnoCard = function() {
   if (!st || st.status === "finished") return;
 
   const myId = (typeof getMyUserId === "function") ? getMyUserId() : (window.CURRENT_USER && window.CURRENT_USER.id) || "u_admin";
-  const isMyTurn = (st.turn === "user" || st.turn === myId) || (st.pending_draw_target === myId);
+  const pendingDraws = parseInt(st.pending_draws || 0);
+  const isForcedDrawTargetMe = pendingDraws > 0 && (st.pending_draw_target === myId || st.turn === myId);
+  const isMyTurn = (st.turn === "user" || st.turn === myId) || isForcedDrawTargetMe;
 
   if (!isMyTurn) {
     haptic(15);
     const activePlayerObj = (st.players || []).find(p => p.id === st.turn);
     const pName = activePlayerObj ? activePlayerObj.name : (st.turn === "robot" ? "Robô" : "outro jogador");
     showToast(`⏳ Aguarde a sua vez! Vez de ${pName}.`);
+    return;
+  }
+
+  if (!isForcedDrawTargetMe && st.has_drawn_this_turn) {
+    haptic(15);
+    showToast("⏭️ Você já comprou uma carta! Jogue uma carta válida ou toque em Passar a Vez.");
     return;
   }
 
@@ -3027,13 +3064,60 @@ window.drawUnoCard = function() {
 };
 
 window.callUno = function() {
+  haptic(30);
   window.USER_UNO_CALLED_PENDING = true;
-  if (typeof GameSFX !== "undefined" && GameSFX.win) GameSFX.win();
-  sendGameAction("uno", "call_uno", {});
+  const st = window.APP_STATE.activeGames && window.APP_STATE.activeGames["uno"];
+  if (st) {
+    st.user_uno_called = true;
+  }
+  if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) {
+    GameSFX.unoAlert();
+  } else if (typeof GameSFX !== "undefined" && GameSFX.win) {
+    GameSFX.win();
+  }
+
+  // Atualiza imediatamente o botão e exibe o carimbo visual sem travar a jogada nem narrar
+  const pulseBtn = document.querySelector(".btn-uno-pulse");
+  if (pulseBtn) {
+    pulseBtn.outerHTML = `<button class="btn btn-uno-called" disabled>✅ UNO GRITADO!</button>`;
+  }
+  const layer = document.getElementById("uno-anim-layer");
+  const userTargetEl = document.getElementById("uno-user-target");
+  const wrapperEl = document.querySelector(".uno-arena-wrapper");
+  if (layer && userTargetEl && wrapperEl) {
+    const wr = wrapperEl.getBoundingClientRect();
+    const ur = userTargetEl.getBoundingClientRect();
+    spawnUnoEffectStamp(layer, { x: ur.left - wr.left + ur.width / 2, y: ur.top - wr.top + ur.height / 2 }, "🔔 UNO!");
+  }
+  showToast("🔔 UNO! Você avisou a mesa!");
+
+  apiPost("/api/app/game/action", {
+    game_type: "uno",
+    action: "call_uno",
+    payload: {},
+  }).then((res) => {
+    if (res && res.success && res.game) {
+      const s = res.game.action_seq || 0;
+      LAST_ANIMATED_SEQ["uno"] = Math.max(LAST_ANIMATED_SEQ["uno"] || 0, s);
+      QUEUED_MAX_SEQ["uno"] = Math.max(QUEUED_MAX_SEQ["uno"] || 0, s);
+      const curActive = window.APP_STATE.activeGames["uno"];
+      if (!curActive || s >= (curActive.action_seq || 0)) {
+        window.APP_STATE.activeGames["uno"] = res.game;
+      }
+    }
+  }).catch(() => {});
 };
 
 window.passUnoTurn = function() {
   if (BUSY_ACTION || IS_ANIMATING) return;
+  const st = window.APP_STATE.activeGames && window.APP_STATE.activeGames["uno"];
+  if (!st || st.status === "finished") return;
+
+  // Destrava lock de fala para permitir passar a vez imediatamente após comprar
+  if (window.IS_ROBOT_SPEAKING) {
+    window.IS_ROBOT_SPEAKING = false;
+  }
+  haptic(20);
   sendGameAction("uno", "pass_turn", {});
 };
 
@@ -3191,7 +3275,13 @@ function renderUno(container, st) {
         </div>
       `;
     }
-  } else if (window.IS_ROBOT_SPEAKING) {
+  } else if (isUserTurn && st.has_drawn_this_turn) {
+    bannerHtml = `
+      <div class="turn-banner" style="background:rgba(34,211,238,0.18);border-color:var(--cyan);color:#e0f2fe;margin-bottom:10px;">
+        ⭐ SUA VEZ — Jogue uma carta válida ou toque em <strong>Passar a Vez ⏭️</strong>
+      </div>
+    `;
+  } else if (window.IS_ROBOT_SPEAKING && !isUserTurn) {
     bannerHtml = `
       <div class="turn-banner" style="background:rgba(234,179,8,0.15);border-color:#eab308;color:#fef08a;margin-bottom:10px;">
         🗣️ Robô falando... aguarde sua vez
@@ -3354,6 +3444,14 @@ function renderUno(container, st) {
     `;
   });
 
+  const hasDrawnThisTurn = Boolean(st.has_drawn_this_turn);
+  const canPassTurn = isUserTurn && !isForcedDrawTargetMe && (hasDrawnThisTurn || (playableCount === 0 && (st.deck_count || 0) === 0));
+
+  // Botão central de Passar a Vez (aparece imediatamente após comprar carta!)
+  const passBtnCenterHtml = canPassTurn
+    ? `<button class="btn btn-uno-pass" onclick="passUnoTurn()">⏭️ PASSAR A VEZ</button>`
+    : "";
+
   // Uno shout button state
   let unoBtnHtml = "";
   if (userHand.length <= 2 && !isFinished && !isForcedDrawTargetMe) {
@@ -3367,7 +3465,7 @@ function renderUno(container, st) {
   // Recent logs
   const logEntries = (st.log || []).slice(0, 3).map(l => `<div class="uno-log-line">${l}</div>`).join("");
 
-  const canClickMonte = isUserTurn && !window.IS_ROBOT_SPEAKING;
+  const canClickMonte = isUserTurn && (isForcedDrawTargetMe || !hasDrawnThisTurn);
 
   const innerArenaHtml = `
       ${bannerHtml}
@@ -3389,7 +3487,7 @@ function renderUno(container, st) {
           </div>
           <div class="uno-pile-label">
             <strong>Monte</strong> (${st.deck_count || 0})
-            ${isForcedDrawTargetMe ? `<span class="uno-draw-hint" style="background:#ef4444;border-color:#f87171;color:#fff;">Comprar (${pendingDraws}) 🎴</span>` : (canClickMonte ? '<span class="uno-draw-hint">Puxar 🎴</span>' : '')}
+            ${isForcedDrawTargetMe ? `<span class="uno-draw-hint" style="background:#ef4444;border-color:#f87171;color:#fff;">Comprar (${pendingDraws}) 🎴</span>` : (canClickMonte ? '<span class="uno-draw-hint">Puxar 🎴</span>' : (isUserTurn && hasDrawnThisTurn ? '<span style="font-size:0.65rem;color:#94a3b8;">Já comprou</span>' : ''))}
           </div>
         </div>
 
@@ -3399,6 +3497,7 @@ function renderUno(container, st) {
             <div class="uno-color-dot" style="background:${activeColorHex};box-shadow:0 0 8px ${activeColorHex};"></div>
             <span style="color:#f8fafc;font-weight:800;font-size:0.76rem;">${activeColorName.toUpperCase()}</span>
           </div>
+          ${passBtnCenterHtml}
           ${unoBtnHtml}
         </div>
 
@@ -3461,11 +3560,11 @@ function renderUno(container, st) {
         }
       })() : `
       <div class="uno-user-section" id="uno-user-target">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;">
           <div style="font-weight:700;font-size:0.84rem;color:#f8fafc;">
             🃏 Sua Mão <span style="color:var(--text-muted);font-size:0.75rem;">(${userHand.length} cartas)</span>
           </div>
-          ${isUserTurn && !isForcedDrawTargetMe && playableCount === 0 && !window.IS_ROBOT_SPEAKING ? '<button class="btn btn-ghost btn-sm" style="font-size:0.72rem;padding:3px 8px;" onclick="passUnoTurn()">Passar ⏭️</button>' : ''}
+          ${canPassTurn ? '<button class="btn btn-uno-pass-inline" onclick="passUnoTurn()">Passar a Vez ⏭️</button>' : ''}
         </div>
         <div class="uno-hand-container">
           ${userCardsHtml}
@@ -3724,12 +3823,23 @@ async function animateUnoTurn(container, prevState, nextState) {
       }
     }
 
-    // 3. AÇÃO: GRITAR UNO (call_uno)
+    // 3. AÇÃO: PASSAR A VEZ (pass)
+    else if (evt.action === "pass") {
+      if (typeof GameSFX !== "undefined" && GameSFX.cardSlide) GameSFX.cardSlide();
+      const passPos = getPlayerCenter(evt.player || "user");
+      spawnUnoEffectStamp(layer, passPos, "⏭️ PASSOU A VEZ!");
+      await sleep(340);
+    }
+
+    // 4. AÇÃO: GRITAR UNO (call_uno) — exibe carimbo rápido apenas para outros jogadores (o próprio já viu no clique)
     else if (evt.action === "call_uno") {
-      if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
-      const callPos = getPlayerCenter(evt.player || "user");
-      spawnUnoEffectStamp(layer, callPos, "🔔 UNO!");
-      await sleep(450);
+      const isMe = evt.player === "user" || evt.player === myId;
+      if (!isMe) {
+        if (typeof GameSFX !== "undefined" && GameSFX.unoAlert) GameSFX.unoAlert();
+        const callPos = getPlayerCenter(evt.player || "user");
+        spawnUnoEffectStamp(layer, callPos, `🔔 ${(evt.player_name || "OPONENTE").toUpperCase()} GRITOU UNO!`);
+        await sleep(220);
+      }
     }
   } catch (err) {
     console.error("[animateUnoTurn] Erro:", err);

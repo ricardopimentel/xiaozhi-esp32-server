@@ -460,8 +460,22 @@ class ProactiveService:
                 return True
         return False
 
+    def is_game_active(self) -> bool:
+        """Bloqueia falas autônomas (ex: fome/tédio/clima) enquanto o usuário está focado em um jogo."""
+        try:
+            from core.companion.companion_service import get_companion_service
+            cs = get_companion_service()
+            if cs and cs.is_user_playing_game():
+                return True
+        except Exception:
+            pass
+        return False
+
     def can_trigger(self, event_type: str, cfg: Optional[Dict[str, Any]] = None) -> bool:
-        """Verifica se o evento pode ser disparado (habilitado, fora do horário de silêncio e fora do cooldown)."""
+        """Verifica se o evento pode ser disparado (habilitado, fora de jogos ativos, fora do silêncio e fora do cooldown)."""
+        if self.is_game_active():
+            return False
+
         if cfg is None:
             cfg = self.get_config()
 
@@ -492,6 +506,8 @@ class ProactiveService:
         if not pending:
             return False
         self.pending_speech = None
+        if self.is_game_active():
+            return False
 
         if time.time() - pending.get("timestamp", 0) > 180:
             return False
@@ -568,9 +584,12 @@ class ProactiveService:
         if self._is_triggering and not force:
             return {"success": False, "error": "Já existe uma fala proativa em andamento."}
 
+        if not force and self.is_game_active():
+            return {"success": False, "error": "Evento proativo suprimido durante partida de jogo."}
+
         cfg = self.get_config()
         if not force and not self.can_trigger(event_type, cfg):
-            return {"success": False, "error": "Evento bloqueado por configuração, horário de silêncio ou cooldown."}
+            return {"success": False, "error": "Evento bloqueado por configuração, jogo em andamento, horário de silêncio ou cooldown."}
 
         self._is_triggering = True
         self.last_any_trigger_time = time.time()
