@@ -1,5 +1,5 @@
 // Service Worker XiaoZhi Companion PWA
-const CACHE_NAME = "companion-pwa-v51";
+const CACHE_NAME = "companion-pwa-v52";
 const PRECACHE_ASSETS = [
   "/app/",
   "/app/manifest.json",

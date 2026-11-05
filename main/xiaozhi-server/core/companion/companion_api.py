@@ -914,6 +914,7 @@ class CompanionHandler:
                     hero_name=str(body.get("hero_name") or spk),
                     hero_class=str(body.get("hero_class") or ""),
                     hero_backstory=str(body.get("hero_backstory") or ""),
+                    hero_skills=str(body.get("hero_skills") or ""),
                 )
             return self._json(res)
         except Exception as e:

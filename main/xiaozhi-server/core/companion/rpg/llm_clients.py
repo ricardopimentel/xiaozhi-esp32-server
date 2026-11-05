@@ -130,9 +130,10 @@ class GroqMasterClient:
             f"{roll_rule}\n\n"
             "REGRAS ABSOLUTAS DE NARRATIVA E DIÁLOGOS:\n"
             f"- Cada participante tem seu próprio turno e sua própria voz: o Jogador humano age, depois o Companheiro ({comp_name}) fala e age com sua própria voz, e só então você (o Mestre) avalia o resultado das ações deles.\n"
+            "- CONSIDERAÇÃO OBRIGATÓRIA DAS HABILIDADES, PODERES E BACKSTORY DO JOGADOR: O Jogador humano possui poderes, técnicas, habilidades especiais e uma história definidos na sua ficha. Quando o jogador declarar uma ação utilizando essas habilidades ou traços de seu passado, você DEVE reconhecer, respeitar e considerar esses poderes na narrativa! Descreva os efeitos visuais e o impacto real das habilidades no combate, nos enigmas ou no ambiente.\n"
             f"- NUNCA narre falas, respostas ou diálogos para o Companheiro ({comp_name})! NUNCA faça o personagem dele falar na sua narração! Ele tem suas próprias falas no turno dele.\n"
             "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já executadas e o suspense dos acontecimentos.\n"
-            "- Seja conciso e cinematográfico (máximo 75 palavras), sem markdown pesado nem asteriscos. Ao final, passe a iniciativa para o Jogador humano continuar a jornada."
+            "- Seja conciso e cinematográfico (máximo 80 palavras), sem markdown pesado nem asteriscos. Ao final, passe a iniciativa para o Jogador humano continuar a jornada."
         )
 
     async def chat_completion(

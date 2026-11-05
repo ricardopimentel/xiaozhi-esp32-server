@@ -96,11 +96,13 @@ class CampaignState:
         hp = ps.get("hp", 20)
         max_hp = ps.get("max_hp", 20)
         lvl = ps.get("level", 1)
+        skills = ps.get("special_skills") or ps.get("abilities") or "Perícias gerais de combate e sobrevivência"
         inv = ", ".join(ps.get("inventory", [])) or "Equipamento básico de viagem"
-        bg = ps.get("background", "Líder corajoso da dupla.")
+        bg = ps.get("background") or ps.get("backstory") or "Líder corajoso da dupla."
         return (
             f"Nome: {name} | Classe: {cls} (Nível {lvl}) | HP: {hp}/{max_hp} | "
-            f"Inventário: {inv} | História/Traços: {bg}"
+            f"Habilidades Especiais / Poderes: {skills} | "
+            f"Inventário: {inv} | História e Backstory: {bg}"
         )
 
     def format_companion_sheet_text(self) -> str:

@@ -4437,15 +4437,18 @@ function toggleRpgPhoneAudio() {
 function selectRpgTheme(themeId) {
   haptic(15);
   const draftHero = document.getElementById("rpg-hero-name")?.value || "";
+  const draftSkills = document.getElementById("rpg-hero-skills")?.value || "";
   const draftBackstory = document.getElementById("rpg-hero-backstory")?.value || "";
   const draftWorld = document.getElementById("rpg-custom-world")?.value || "";
   AI_RPG_SELECTED_THEME = themeId;
   renderAiRpg();
   const hEl = document.getElementById("rpg-hero-name");
   const cEl = document.getElementById("rpg-hero-class");
+  const sEl = document.getElementById("rpg-hero-skills");
   const bEl = document.getElementById("rpg-hero-backstory");
   const wEl = document.getElementById("rpg-custom-world");
   if (hEl && draftHero) hEl.value = draftHero;
+  if (sEl && draftSkills) sEl.value = draftSkills;
   if (bEl && draftBackstory) bEl.value = draftBackstory;
   if (wEl && draftWorld) wEl.value = draftWorld;
   const preset = DEFAULT_RPG_THEMES.find((t) => t.id === themeId) || DEFAULT_RPG_THEMES[0];
@@ -4474,6 +4477,7 @@ async function createNewRpgCampaign() {
 
   const heroName = (document.getElementById("rpg-hero-name")?.value || defaultHero).trim();
   const heroClass = (document.getElementById("rpg-hero-class")?.value || preset.default_class).trim();
+  const heroSkills = (document.getElementById("rpg-hero-skills")?.value || "").trim();
   const heroBackstory = (document.getElementById("rpg-hero-backstory")?.value || "").trim();
   const customWorld = (document.getElementById("rpg-custom-world")?.value || "").trim();
   const customTitle = (document.getElementById("rpg-custom-title")?.value || "").trim();
@@ -4505,6 +4509,7 @@ async function createNewRpgCampaign() {
     custom_world: customWorld,
     hero_name: heroName,
     hero_class: heroClass,
+    hero_skills: heroSkills,
     hero_backstory: heroBackstory,
   });
 
@@ -4702,8 +4707,9 @@ function openRpgSheetsModal() {
         <span class="mini-badge" style="background:rgba(34,211,238,0.2);color:#67e8f9;">HP ${ps.hp || 20}/${ps.max_hp || 20}</span>
       </div>
       <div style="font-size:0.78rem;color:#e2e8f0;margin-bottom:4px;"><strong>Classe:</strong> ${escapeHtml(ps.archetype || "Aventureiro")} • Nível ${ps.level || 1}</div>
+      ${ps.special_skills ? `<div style="font-size:0.76rem;color:#fde047;margin-bottom:5px;line-height:1.45;"><strong>✨ Habilidades & Poderes:</strong> ${escapeHtml(ps.special_skills)}</div>` : ""}
       <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:4px;"><strong>Inventário:</strong> ${escapeHtml(pInv)}</div>
-      <div style="font-size:0.75rem;color:#cbd5e1;"><strong>História:</strong> ${escapeHtml(ps.background || "Líder da expedição.")}</div>
+      <div style="font-size:0.75rem;color:#cbd5e1;line-height:1.48;margin-top:4px;"><strong>📖 História & Backstory:</strong> ${escapeHtml(ps.background || ps.backstory || "Líder da expedição.")}</div>
     </div>
 
     <div class="rpg-sheet-box companion">
@@ -4844,20 +4850,26 @@ function renderAiRpg() {
           `
           }
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
             <div>
               <label class="rpg-field-label">Seu Nome / Herói:</label>
               <input type="text" id="rpg-hero-name" class="input-dark" value="${escapeHtml(defaultHero)}" maxlength="32" style="width:100%;">
             </div>
             <div>
-              <label class="rpg-field-label">Sua Classe:</label>
+              <label class="rpg-field-label">Sua Classe / Arquétipo:</label>
               <input type="text" id="rpg-hero-class" class="input-dark" value="${escapeHtml(preset.default_class)}" maxlength="40" style="width:100%;">
             </div>
           </div>
 
-          <div style="margin-bottom:12px;">
-            <label class="rpg-field-label">Traço ou História do Personagem (opcional):</label>
-            <input type="text" id="rpg-hero-backstory" class="input-dark" placeholder="Ex: Caçador de relíquias que nunca recua de um enigma" maxlength="160" style="width:100%;">
+          <div style="margin-bottom:10px;">
+            <label class="rpg-field-label">✨ Poderes & Habilidades Especiais do Personagem:</label>
+            <textarea id="rpg-hero-skills" class="input-dark" rows="3" maxlength="800" placeholder="Ex: Lâmina Flamejante (conjura fogo na arma), Teletransporte curto nas sombras, Olhar Verdadeiro (detecta mentiras e ilusões), Tiro Preciso Perfurante..." style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
+            <div style="font-size:0.65rem;color:#94a3b8;margin-top:2px;">Esses poderes e habilidades serão levados em conta pelo Mestre e pelo Luquinhas durante toda a campanha.</div>
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <label class="rpg-field-label">📖 História & Origem do Personagem (Backstory detalhado):</label>
+            <textarea id="rpg-hero-backstory" class="input-dark" rows="5" maxlength="1500" placeholder="Conte com detalhes de onde veio seu personagem, seus feitos marcantes, motivações, segredos ou juramentos... Quanto mais detalhes, mais rica e personalizada será a narrativa do Mestre!" style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
           </div>
 
           <button type="button" class="btn btn-purple btn-block" style="height:46px;font-weight:800;font-size:0.9rem;" onclick="createNewRpgCampaign()">

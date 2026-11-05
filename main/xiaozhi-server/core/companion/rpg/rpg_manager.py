@@ -134,6 +134,7 @@ class RPGSessionManager:
         hero_name: str = "",
         hero_class: str = "",
         hero_backstory: str = "",
+        hero_skills: str = "",
     ) -> Dict[str, Any]:
         uid = user_id or "u_admin"
         lock = self._get_lock(uid)
@@ -143,8 +144,9 @@ class RPGSessionManager:
             world_ctx = (custom_world or "").strip() or preset["world_context"]
             clean_hero = (hero_name or speaker_name or "Aventureiro").strip()[:32]
             clean_class = (hero_class or preset["default_class"]).strip()[:40]
-            clean_bg = (hero_backstory or "Líder destemido em busca de glória e descobertas.").strip()[:200]
-            camp_title = (title or f"{preset['emoji']} {preset['name']}").strip()[:50]
+            clean_bg = (hero_backstory or "Líder destemido em busca de glória e descobertas.").strip()[:1500]
+            clean_skills = (hero_skills or "Perícias de combate, percepção tática e sobrevivência.").strip()[:800]
+            camp_title = (title or f"{preset['emoji']} {preset['name']}").strip()[:60]
 
             prof = self.service.get_profile(user_id=uid)
             pet_name = str(prof.get("pet_name") or "Luquinhas").strip()
@@ -155,6 +157,7 @@ class RPGSessionManager:
                 "level": 1,
                 "hp": 20,
                 "max_hp": 20,
+                "special_skills": clean_skills,
                 "inventory": ["Mochila de Viagem", "Cantil", "Insígnia de Líder"],
                 "background": clean_bg,
             }
