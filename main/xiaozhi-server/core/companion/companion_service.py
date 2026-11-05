@@ -562,6 +562,9 @@ class CompanionService:
             for ws in list(self.ws_clients):
                 if not getattr(ws, "closed", False) and ws.get("active_game"):
                     return True
+            rpg_mgr = getattr(self, "rpg_manager", None)
+            if rpg_mgr and rpg_mgr.has_active_session():
+                return True
             ge = getattr(self, "game_engine", None)
             if ge:
                 last_act = float(getattr(ge, "last_game_activity_time", 0.0) or 0.0)
@@ -666,6 +669,174 @@ class CompanionService:
             self._is_speaking_now = False
             if self._speech_queue.empty():
                 await self.broadcast_ws({"event": "robot_speaking", "speaking": False})
+
+    async def send_rpg_ui(self, mode: str) -> bool:
+        """Envia controle de UI do RPG para o LCD do ESP32 ('dm_face' ou 'idle_bot')."""
+        clean_mode = "dm_face" if mode == "dm_face" else "idle_bot"
+        return await self.send_to_robot(
+            {"action": "set_ui", "mode": clean_mode},
+            fallback_emotion="neutral",
+        )
+
+    async def send_rpg_dice_anim(self, result: int, duration_ms: int = 3600) -> bool:
+        """Dispara animação do dado D20 no LCD do ESP32 parando no resultado sorteado (1..20)."""
+        val = max(1, min(20, int(result)))
+        return await self.send_to_robot(
+            {
+                "action": "play_dice_anim",
+                "result": val,
+                "sides": 20,
+                "duration_ms": int(duration_ms),
+            }
+        )
+
+    async def _synthesize_rpg_mp3(self, text: str, voice_role: str = "gm") -> Optional[str]:
+        """Gera arquivo MP3 com timbre distinto: Voz 1 (Mestre grave/velho) vs Voz 2 (Companheiro jovem)."""
+        try:
+            import edge_tts
+            rpg_audio_dir = os.path.join(self.data_dir, "rpg_tts")
+            os.makedirs(rpg_audio_dir, exist_ok=True)
+
+            now_ts = time.time()
+            for fn in os.listdir(rpg_audio_dir):
+                if fn.endswith(".mp3"):
+                    fp = os.path.join(rpg_audio_dir, fn)
+                    try:
+                        if now_ts - os.path.getmtime(fp) > 900:
+                            os.remove(fp)
+                    except Exception:
+                        pass
+
+            fname = f"rpg_{voice_role}_{uuid.uuid4().hex[:12]}.mp3"
+            out_path = os.path.join(rpg_audio_dir, fname)
+
+            if voice_role == "gm":
+                comm = edge_tts.Communicate(
+                    text,
+                    voice="pt-BR-AntonioNeural",
+                    pitch="-28Hz",
+                    rate="-8%",
+                )
+            else:
+                comm = edge_tts.Communicate(
+                    text,
+                    voice="pt-BR-AntonioNeural",
+                    pitch="+22Hz",
+                    rate="+12%",
+                )
+
+            await comm.save(out_path)
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 256:
+                return out_path
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"[AI RPG] Falha ao sintetizar MP3 ({voice_role}): {e}")
+        return None
+
+    async def speak_rpg_speech(
+        self,
+        text: str,
+        voice_role: str = "gm",
+        wait_finish: bool = True,
+    ) -> bool:
+        """Toca a fala do Mestre (Voz 1 grave) ou do Companheiro (Voz 2 jovem) no ESP32 e notifica o App."""
+        if not text:
+            return False
+
+        prefix = "🧙‍♂️ Mestre: " if voice_role == "gm" else "🤖 Companheiro: "
+        self.last_robot_speech = {
+            "text": f"{prefix}{text}",
+            "timestamp": int(time.time() * 1000),
+        }
+        await self.broadcast_ws({"event": "robot_speech", "speech": self.last_robot_speech})
+        await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "role": voice_role, "text": text})
+
+        mp3_path = await self._synthesize_rpg_mp3(text, voice_role=voice_role)
+        audio_url = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}" if mp3_path else ""
+
+        conn = self.get_active_robot_conn()
+        robot_online = bool(conn and getattr(conn, "tts", None))
+
+        if audio_url:
+            await self.broadcast_ws({
+                "event": "rpg_audio",
+                "role": voice_role,
+                "url": audio_url,
+                "robot_online": robot_online,
+                "text": text,
+            })
+
+        if not robot_online:
+            if wait_finish:
+                await asyncio.sleep(min(8.0, max(2.2, len(text) * 0.055)))
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+            return False
+
+        try:
+            timeout_wait = 12.0
+            start_wait = time.time()
+            while getattr(conn, "client_is_speaking", False) and (time.time() - start_wait < timeout_wait):
+                await asyncio.sleep(0.1)
+
+            await asyncio.sleep(0.2)
+            self._is_speaking_now = True
+            from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
+
+            conn.server_standby = True
+            conn.client_abort = False
+            conn.close_after_chat = True
+            conn.is_companion_turn = True
+            conn.client_is_speaking = True
+            conn.sentence_id = uuid.uuid4().hex
+            conn.last_activity_time = time.time() * 1000
+
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.FIRST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+            if mp3_path and os.path.exists(mp3_path):
+                conn.tts.tts_text_queue.put(
+                    TTSMessageDTO(
+                        sentence_id=conn.sentence_id,
+                        sentence_type=SentenceType.MIDDLE,
+                        content_type=ContentType.FILE,
+                        content_detail=text,
+                        content_file=mp3_path,
+                    )
+                )
+            else:
+                conn.tts.tts_text_queue.put(
+                    TTSMessageDTO(
+                        sentence_id=conn.sentence_id,
+                        sentence_type=SentenceType.MIDDLE,
+                        content_type=ContentType.TEXT,
+                        content_detail=text,
+                    )
+                )
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.LAST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+
+            if wait_finish:
+                await asyncio.sleep(0.5)
+                timeout_play = max(8.0, len(text) * 0.14 + 4.5)
+                start_play = time.time()
+                while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
+                    await asyncio.sleep(0.1)
+                await asyncio.sleep(0.35)
+            return True
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao reproduzir TTS no robô: {e}")
+            return False
+        finally:
+            self._is_speaking_now = False
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
 
     def pick_quip(self, category: str, extra: str = "", user_name: str = "") -> str:
         pers = self.get_personality_key()

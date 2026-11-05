@@ -8,6 +8,7 @@ from config.logger import setup_logging
 from config.config_loader import get_project_dir
 from core.companion.companion_service import get_companion_service
 from core.companion.game_engine import CompanionGameEngine
+from core.companion.rpg import RPGSessionManager
 from core.console.user_service import UserService
 
 TAG = "CompanionAPI"
@@ -26,6 +27,8 @@ class CompanionHandler:
         self.service = get_companion_service(self.data_dir, console_handler=console_handler)
         self.game_engine = CompanionGameEngine(self.service)
         self.service.game_engine = self.game_engine
+        self.rpg_manager = RPGSessionManager(self.service, self.data_dir)
+        self.service.rpg_manager = self.rpg_manager
         self.user_service = UserService.get_instance(self.data_dir)
         self._telemetry_task = None
         self.pending_invites = {}
@@ -73,6 +76,10 @@ class CompanionHandler:
             ("POST", "/api/app/game/invite/cancel", self.handle_post_game_invite_cancel),
             ("POST", "/api/app/game/start", self.handle_post_game_start),
             ("POST", "/api/app/game/action", self.handle_post_game_action),
+            ("GET", "/api/app/rpg/state", self.handle_get_rpg_state),
+            ("POST", "/api/app/rpg/start", self.handle_post_rpg_start),
+            ("POST", "/api/app/rpg/action", self.handle_post_rpg_action),
+            ("GET", "/api/app/rpg/audio/{filename}", self.handle_get_rpg_audio),
             ("POST", "/api/app/interact", self.handle_post_interact),
             ("POST", "/api/app/timer", self.handle_post_timer),
             ("GET", "/api/app/ha/shopping_list", self.handle_get_ha_shopping_list),
@@ -199,6 +206,7 @@ class CompanionHandler:
                 "event": "init",
                 "data": self.service.build_full_snapshot(user_id=user_id),
                 "active_games": active_games,
+                "rpg": self.rpg_manager.get_state_for_user(user_id),
             }, ensure_ascii=False))
 
             async for msg in ws:
@@ -213,6 +221,12 @@ class CompanionHandler:
                             await self.service.handle_pet(user_id=user_id, speaker_name=spk)
                         elif cmd == "game_focus":
                             ws["active_game"] = payload.get("game_type") or None
+                        elif payload.get("action") == "audio_input":
+                            asyncio.create_task(self.rpg_manager.handle_player_input(user_id, str(payload.get("payload") or ""), source="ws"))
+                        elif payload.get("action") == "pass_turn":
+                            asyncio.create_task(self.rpg_manager.handle_pass_turn(user_id))
+                        elif payload.get("action") == "game_command" and payload.get("cmd") == "save_and_quit":
+                            asyncio.create_task(self.rpg_manager.save_and_quit(user_id))
                     except Exception:
                         pass
                 elif msg.type == WSMsgType.ERROR:
@@ -254,6 +268,7 @@ class CompanionHandler:
         }
         snap = self.service.build_full_snapshot(user_id=user_id)
         snap["active_games"] = active_games
+        snap["rpg"] = self.rpg_manager.get_state_for_user(user_id)
         return self._json({"success": True, **snap})
 
     async def _read_body(self, request: web.Request) -> dict:
@@ -872,4 +887,69 @@ class CompanionHandler:
             return self._json({"success": True, "weather": wdict, "data": wdict})
         except Exception as e:
             return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_get_rpg_state(self, request: web.Request) -> web.Response:
+        user = self._get_request_user(request)
+        user_id = user.get("id", "u_admin")
+        return self._json({"success": True, **self.rpg_manager.get_state_for_user(user_id)})
+
+    async def handle_post_rpg_start(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        spk = user.get("speaker_name") or user.get("name") or user.get("username", "Aventureiro")
+        mode = str(body.get("mode", "new")).strip().lower()
+
+        try:
+            if mode == "load":
+                cid = str(body.get("campaign_id") or "").strip()
+                res = await self.rpg_manager.load_campaign(user_id=user_id, campaign_id=cid)
+            else:
+                res = await self.rpg_manager.start_new_campaign(
+                    user_id=user_id,
+                    speaker_name=spk,
+                    theme_id=str(body.get("theme_id") or "medieval"),
+                    title=str(body.get("title") or ""),
+                    custom_world=str(body.get("custom_world") or ""),
+                    hero_name=str(body.get("hero_name") or spk),
+                    hero_class=str(body.get("hero_class") or ""),
+                    hero_backstory=str(body.get("hero_backstory") or ""),
+                )
+            return self._json(res)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_start: {e}")
+            return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_post_rpg_action(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        action = str(body.get("action") or "").strip()
+
+        try:
+            if action in ("player_input", "audio_input"):
+                text = str(body.get("text") or body.get("payload") or "").strip()
+                res = await self.rpg_manager.handle_player_input(user_id=user_id, text=text, source="app")
+            elif action == "pass_turn":
+                res = await self.rpg_manager.handle_pass_turn(user_id=user_id)
+            elif action in ("save_and_quit", "pause"):
+                res = await self.rpg_manager.save_and_quit(user_id=user_id)
+            elif action == "delete_campaign":
+                cid = str(body.get("campaign_id") or "").strip()
+                res = await self.rpg_manager.delete_campaign(user_id=user_id, campaign_id=cid)
+            else:
+                res = {"success": False, "error": f"Ação RPG inválida: {action}"}
+            return self._json(res)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_action ({action}): {e}")
+            return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_get_rpg_audio(self, request: web.Request) -> web.Response:
+        filename = os.path.basename(request.match_info.get("filename", ""))
+        if not filename.endswith(".mp3"):
+            return web.Response(status=404)
+        fpath = os.path.join(self.data_dir, "rpg_tts", filename)
+        if not os.path.exists(fpath):
+            return web.Response(status=404)
+        return web.FileResponse(fpath, headers={"Content-Type": "audio/mpeg", **self._cors_headers()})
 

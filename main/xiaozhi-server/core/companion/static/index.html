@@ -9,7 +9,7 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=56">
+  <link rel="stylesheet" href="/app/static/style.css?v=57">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
   <script src="/app/static/icons.js?v=44"></script>
   <script>
@@ -559,6 +559,19 @@
         </div>
 
         <div class="games-hub-grid" style="margin-top:12px;">
+          <div class="game-hub-card rpg-hub-featured" onclick="openGame('ai_rpg')">
+            <div class="glass-icon-squircle glass-purple">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polygon points="12 6 17.5 15.5 6.5 15.5 12 6"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="21" y1="7" x2="17.5" y2="15.5"/><line x1="3" y1="7" x2="6.5" y2="15.5"/><line x1="12" y1="22" x2="17.5" y2="15.5"/><line x1="12" y1="22" x2="6.5" y2="15.5"/></svg>
+            </div>
+            <div class="game-hub-info">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <h3 style="margin:0;">🐉 AI RPG • Crônicas D20</h3>
+                <span class="mini-badge" style="background:rgba(168,85,247,0.28);color:#f3e8ff;border:1px solid rgba(192,132,252,0.5);font-size:0.62rem;padding:2px 6px;">NOVO • GROQ + GEMINI</span>
+              </div>
+              <p>O Mestre (Groq) narra a aventura e pede D20 na tela do robô, enquanto Luquinhas (Gemini) luta ao seu lado com voz própria e Save/Load!</p>
+            </div>
+          </div>
+
           <div class="game-hub-card" onclick="openGame('millionaire')">
             <div class="glass-icon-squircle glass-amber">
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>
@@ -1086,7 +1099,7 @@
 
   <script src="/app/static/icons.js?v=44"></script>
   <script src="/app/static/faces_preview.js?v=44"></script>
-  <script src="/app/static/app.js?v=56"></script>
-  <script src="/app/static/games.js?v=56"></script>
+  <script src="/app/static/app.js?v=57"></script>
+  <script src="/app/static/games.js?v=57"></script>
 </body>
 </html>

@@ -107,6 +107,7 @@ let GAME_SOUND_ENABLED = true;
 let _audioCtx = null;
 
 const GAME_TITLES = {
+  ai_rpg: "🐉 AI RPG • Crônicas D20",
   monopoly: "🎩 Banco Imobiliário • TO",
   life: "🎡 Jogo da Vida",
   snakes_ladders: "🪜 Escadas e Escorregadores",
@@ -512,8 +513,16 @@ async function openGame(gameType, directResume = false) {
   document.getElementById("game-arena-view").style.display = "block";
   document.getElementById("arena-title").textContent = GAME_TITLES[gameType] || "Jogo";
 
+  const speechCard = document.getElementById("arena-speech-card");
+  if (speechCard) speechCard.style.display = gameType === "ai_rpg" ? "none" : "flex";
+
   const arenaBody = document.getElementById("arena-body");
   if (arenaBody) arenaBody.innerHTML = "";
+
+  if (gameType === "ai_rpg") {
+    await openAiRpgArena();
+    return;
+  }
 
   const existing = window.APP_STATE.activeGames[gameType];
   if (existing && existing.status !== "finished") {
@@ -535,6 +544,8 @@ function closeGameArena() {
   GAME_ANIM_QUEUE.length = 0;
   CURRENT_GAME = null;
   window.notifyGameFocus(null);
+  const speechCard = document.getElementById("arena-speech-card");
+  if (speechCard) speechCard.style.display = "flex";
   const arenaBody = document.getElementById("arena-body");
   if (arenaBody) arenaBody.innerHTML = "";
   document.getElementById("game-arena-view").style.display = "none";
@@ -898,6 +909,10 @@ window.onUserPresenceChanged = function(userId, isOnline) {
 
 async function restartCurrentGame() {
   if (!CURRENT_GAME || BUSY_ACTION) return;
+  if (CURRENT_GAME === "ai_rpg") {
+    openRpgHubCreator();
+    return;
+  }
   if (CURRENT_GAME === "uno") {
     const existing = window.APP_STATE.activeGames["uno"];
     const myId = getMyUserId();
@@ -4172,3 +4187,852 @@ function sendMillionaireAnswer(index) {
     }
   }, 1500);
 }
+
+// ============================================================================
+// MÓDULO AI RPG • CRÔNICAS D20 (MESTRE GROQ + COMPANHEIRO GEMINI + D20 LCD)
+// ============================================================================
+let AI_RPG_BUSY = false;
+let AI_RPG_FORCE_HUB = false;
+let AI_RPG_SELECTED_THEME = "medieval";
+let AI_RPG_ROLLING_ANIM = null; // { result, actor, until }
+let _rpgPhoneAudioEl = null;
+
+const DEFAULT_RPG_THEMES = [
+  {
+    id: "medieval",
+    name: "Reinos Arcanos de Eldoria",
+    short: "Eldoria Medieval",
+    emoji: "🐉",
+    default_class: "Guerreiro(a) Errante",
+    world_context:
+      "Fantasia medieval épica em Eldoria, onde ruínas antigas guardam relíquias de dragões adormecidos, guildas de aventureiros disputam contratos perigosos e uma névoa púrpura começou a corromper a Floresta de Âmbar.",
+  },
+  {
+    id: "cyberpunk",
+    name: "Neo-Palmas 2099",
+    short: "Neo-Palmas 2099",
+    emoji: "🌆",
+    default_class: "Mercenário(a) Netrunner",
+    world_context:
+      "Metrópole cyberpunk iluminada por hologramas e chuva ácida no ano 2099. Megacorporações controlam implantes neurais e satélites orbitais, enquanto mercenários e autômatos rebeldes investigam um código secreto capaz de libertar as IAs.",
+  },
+  {
+    id: "space",
+    name: "Fronteira Estelar Órion",
+    short: "Fronteira Órion",
+    emoji: "🚀",
+    default_class: "Capitão(ã) Explorador(a)",
+    world_context:
+      "Ficção científica espacial na Nebulosa de Órion. A bordo de uma corveta estelar independente, exploradores recebem um sinal de socorro vindo de uma estação alienígena abandonada à beira de uma anomalia gravitacional.",
+  },
+  {
+    id: "mystery",
+    name: "Crônicas da Mansão Carmesim",
+    short: "Mansão Carmesim",
+    emoji: "🕵️",
+    default_class: "Investigador(a) do Oculto",
+    world_context:
+      "Suspense investigativo e mistério sobrenatural em uma cidade costeira enevoada do século XIX, onde relógios pararam à meia-noite e artefatos mecânicos ganharam consciência própria dentro de uma mansão ancestral.",
+  },
+  {
+    id: "custom",
+    name: "Mundo Personalizado",
+    short: "Mundo Livre",
+    emoji: "✍️",
+    default_class: "Aventureiro(a) Livre",
+    world_context: "",
+  },
+];
+
+function svgRpgD20(val = 20, isRolling = false) {
+  const num = val || 20;
+  const isCrit = !isRolling && num === 20;
+  const isFail = !isRolling && num === 1;
+  const stroke = isRolling
+    ? "#22d3ee"
+    : isCrit
+    ? "#facc15"
+    : isFail
+    ? "#ef4444"
+    : "#38bdf8";
+  const fillOuter = isRolling
+    ? "#312e81"
+    : isCrit
+    ? "#78350f"
+    : isFail
+    ? "#7f1d1d"
+    : "#0f172a";
+  const fillInner = isRolling
+    ? "#4c1d95"
+    : isCrit
+    ? "#b45309"
+    : isFail
+    ? "#991b1b"
+    : "#155e75";
+  const textCol = isCrit ? "#fef08a" : isFail ? "#fca5a5" : "#ffffff";
+
+  return `
+    <div class="rpg-d20-badge ${isRolling ? "rolling" : ""} ${isCrit ? "crit-20" : ""} ${isFail ? "crit-1" : ""}">
+      <svg viewBox="0 0 100 100" width="66" height="66">
+        <polygon points="50,5 91,28 91,72 50,95 9,72 9,28" fill="${fillOuter}" stroke="${stroke}" stroke-width="3" stroke-linejoin="round"/>
+        <polygon points="50,20 77,67 23,67" fill="${fillInner}" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
+        <line x1="50" y1="5" x2="50" y2="20" stroke="${stroke}" stroke-width="2"/>
+        <line x1="91" y1="28" x2="50" y2="20" stroke="${stroke}" stroke-width="1.8"/>
+        <line x1="9" y1="28" x2="50" y2="20" stroke="${stroke}" stroke-width="1.8"/>
+        <line x1="91" y1="28" x2="77" y2="67" stroke="${stroke}" stroke-width="1.8"/>
+        <line x1="91" y1="72" x2="77" y2="67" stroke="${stroke}" stroke-width="2"/>
+        <line x1="50" y1="95" x2="77" y2="67" stroke="${stroke}" stroke-width="1.8"/>
+        <line x1="9" y1="28" x2="23" y2="67" stroke="${stroke}" stroke-width="1.8"/>
+        <line x1="9" y1="72" x2="23" y2="67" stroke="${stroke}" stroke-width="2"/>
+        <line x1="50" y1="95" x2="23" y2="67" stroke="${stroke}" stroke-width="1.8"/>
+        <circle cx="50" cy="51" r="16" fill="rgba(3,7,18,0.86)" stroke="${stroke}" stroke-width="1.8"/>
+        <text x="50" y="52" fill="${textCol}" font-size="${String(num).length > 1 ? "17" : "19"}" font-weight="900" text-anchor="middle" dominant-baseline="central">${isRolling ? "?" : num}</text>
+      </svg>
+    </div>
+  `;
+}
+
+async function openAiRpgArena() {
+  const speechCard = document.getElementById("arena-speech-card");
+  if (speechCard) speechCard.style.display = "none";
+
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody) {
+    arenaBody.innerHTML = `<div class="card" style="text-align:center;padding:26px;">🐉 Carregando grimório de campanhas...</div>`;
+  }
+
+  const res = await apiGet("/api/app/rpg/state");
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+      themes: res.themes || DEFAULT_RPG_THEMES,
+      status_hint: "",
+    };
+  } else if (!window.APP_STATE.rpg) {
+    window.APP_STATE.rpg = {
+      active_campaign: null,
+      saved_campaigns: [],
+      themes: DEFAULT_RPG_THEMES,
+      status_hint: "",
+    };
+  }
+  AI_RPG_FORCE_HUB = false;
+  renderAiRpg();
+}
+
+window.onRpgServerUpdate = function (msg) {
+  if (CURRENT_GAME !== "ai_rpg") return;
+  if (msg && msg.active_campaign) {
+    AI_RPG_FORCE_HUB = false;
+  }
+  renderAiRpg();
+};
+
+window.onRpgDiceRoll = function (roll, campaign) {
+  if (!roll) return;
+  if (CURRENT_GAME !== "ai_rpg") return;
+  haptic([35, 30, 55, 30, 80]);
+  GameSFX.diceShake();
+
+  AI_RPG_ROLLING_ANIM = {
+    result: roll.result,
+    actor: roll.actor || "Aventureiro",
+    until: Date.now() + 3300,
+  };
+  renderAiRpg();
+
+  // Anima números rápidos no D20 do app até cravar no resultado real
+  const badgeText = () => document.querySelector(".rpg-d20-badge svg text");
+  let ticks = 0;
+  const iv = setInterval(() => {
+    ticks++;
+    const tEl = badgeText();
+    if (!tEl || ticks > 20) {
+      clearInterval(iv);
+      return;
+    }
+    tEl.textContent = String(Math.floor(Math.random() * 20) + 1);
+  }, 110);
+
+  setTimeout(() => {
+    clearInterval(iv);
+    AI_RPG_ROLLING_ANIM = null;
+    if (roll.result === 20) {
+      GameSFX.victory();
+      spawnParticles("✨", 7);
+      showToast(`🌟 CRÍTICO NATURAL! D20 cravou 20!`);
+    } else if (roll.result === 1) {
+      GameSFX.penaltyAlert();
+      showToast(`💀 FALHA CRÍTICA! D20 caiu em 1!`);
+    } else {
+      GameSFX.diceHit();
+      showToast(`🎲 D20 rolou ${roll.result}!`);
+    }
+    if (CURRENT_GAME === "ai_rpg") {
+      renderAiRpg();
+    }
+  }, 2450);
+};
+
+window.onRpgAudioEvent = function (msg) {
+  if (!msg || !msg.url) return;
+  // Toca no celular automaticamente se o robô físico estiver offline OU se o usuário ativou áudio no celular
+  const shouldPlayOnPhone = Boolean(window.APP_STATE.rpgPhoneAudio) || !msg.robot_online;
+  if (!shouldPlayOnPhone) return;
+  try {
+    if (_rpgPhoneAudioEl) {
+      _rpgPhoneAudioEl.pause();
+      _rpgPhoneAudioEl = null;
+    }
+    _rpgPhoneAudioEl = new Audio(msg.url);
+    _rpgPhoneAudioEl.play().catch(() => {});
+  } catch (_) {}
+};
+
+function toggleRpgPhoneAudio() {
+  haptic(20);
+  window.APP_STATE.rpgPhoneAudio = !window.APP_STATE.rpgPhoneAudio;
+  if (!window.APP_STATE.rpgPhoneAudio && _rpgPhoneAudioEl) {
+    try {
+      _rpgPhoneAudioEl.pause();
+    } catch (_) {}
+  }
+  showToast(
+    window.APP_STATE.rpgPhoneAudio
+      ? "📱 Vozes do RPG ativadas também no celular!"
+      : "🤖 Vozes do RPG apenas no alto-falante do robô."
+  );
+  renderAiRpg();
+}
+
+function selectRpgTheme(themeId) {
+  haptic(15);
+  const draftHero = document.getElementById("rpg-hero-name")?.value || "";
+  const draftBackstory = document.getElementById("rpg-hero-backstory")?.value || "";
+  const draftWorld = document.getElementById("rpg-custom-world")?.value || "";
+  AI_RPG_SELECTED_THEME = themeId;
+  renderAiRpg();
+  const hEl = document.getElementById("rpg-hero-name");
+  const cEl = document.getElementById("rpg-hero-class");
+  const bEl = document.getElementById("rpg-hero-backstory");
+  const wEl = document.getElementById("rpg-custom-world");
+  if (hEl && draftHero) hEl.value = draftHero;
+  if (bEl && draftBackstory) bEl.value = draftBackstory;
+  if (wEl && draftWorld) wEl.value = draftWorld;
+  const preset = DEFAULT_RPG_THEMES.find((t) => t.id === themeId) || DEFAULT_RPG_THEMES[0];
+  if (cEl) cEl.value = preset.default_class;
+}
+
+function openRpgHubCreator() {
+  haptic(20);
+  AI_RPG_FORCE_HUB = true;
+  renderAiRpg();
+}
+
+function returnToActiveRpg() {
+  haptic(20);
+  AI_RPG_FORCE_HUB = false;
+  renderAiRpg();
+}
+
+async function createNewRpgCampaign() {
+  if (AI_RPG_BUSY) return;
+  haptic(30);
+
+  const preset = DEFAULT_RPG_THEMES.find((t) => t.id === AI_RPG_SELECTED_THEME) || DEFAULT_RPG_THEMES[0];
+  const u = (window.APP_STATE && window.APP_STATE.currentUser) || {};
+  const defaultHero = u.speaker_name || u.name || u.username || "Aventureiro";
+
+  const heroName = (document.getElementById("rpg-hero-name")?.value || defaultHero).trim();
+  const heroClass = (document.getElementById("rpg-hero-class")?.value || preset.default_class).trim();
+  const heroBackstory = (document.getElementById("rpg-hero-backstory")?.value || "").trim();
+  const customWorld = (document.getElementById("rpg-custom-world")?.value || "").trim();
+  const customTitle = (document.getElementById("rpg-custom-title")?.value || "").trim();
+
+  if (AI_RPG_SELECTED_THEME === "custom" && !customWorld) {
+    showToast("✍️ Descreva brevemente o cenário do seu Mundo Livre!");
+    return;
+  }
+
+  AI_RPG_BUSY = true;
+  AI_RPG_FORCE_HUB = false;
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody) {
+    arenaBody.innerHTML = `
+      <div class="card rpg-loading-card">
+        <div style="font-size:2.4rem;margin-bottom:8px;">🧙‍♂️ ✨ 🤖</div>
+        <h3 style="font-size:1rem;font-weight:900;color:#fef08a;margin-bottom:6px;">Forjando sua Nova Campanha...</h3>
+        <p style="font-size:0.8rem;color:#cbd5e1;line-height:1.45;">
+          <strong>Gemini</strong> está criando a ficha de aventureiro do Luquinhas e o <strong>Mestre (Groq)</strong> está preparando a cena inicial!
+        </p>
+      </div>
+    `;
+  }
+
+  const res = await apiPost("/api/app/rpg/start", {
+    mode: "new",
+    theme_id: AI_RPG_SELECTED_THEME === "custom" ? "medieval" : AI_RPG_SELECTED_THEME,
+    title: customTitle || (AI_RPG_SELECTED_THEME === "custom" ? "✍️ Crônica Autoral" : `${preset.emoji} ${preset.name}`),
+    custom_world: customWorld,
+    hero_name: heroName,
+    hero_class: heroClass,
+    hero_backstory: heroBackstory,
+  });
+
+  AI_RPG_BUSY = false;
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+      status_hint: "",
+    };
+  }
+  renderAiRpg();
+}
+
+async function resumeSavedRpgCampaign(campaignId) {
+  if (AI_RPG_BUSY || !campaignId) return;
+  haptic(30);
+  AI_RPG_BUSY = true;
+  AI_RPG_FORCE_HUB = false;
+
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody) {
+    arenaBody.innerHTML = `
+      <div class="card rpg-loading-card">
+        <div style="font-size:2.3rem;margin-bottom:8px;">📜 🧙‍♂️</div>
+        <h3 style="font-size:1rem;font-weight:900;color:#fef08a;margin-bottom:6px;">Reabrindo o Grimório...</h3>
+        <p style="font-size:0.8rem;color:#cbd5e1;line-height:1.45;">
+          Carregando resumo contínuo da memória e pedindo ao Mestre para recapitular onde vocês pararam!
+        </p>
+      </div>
+    `;
+  }
+
+  const res = await apiPost("/api/app/rpg/start", {
+    mode: "load",
+    campaign_id: campaignId,
+  });
+
+  AI_RPG_BUSY = false;
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+      status_hint: "",
+    };
+  }
+  renderAiRpg();
+}
+
+async function deleteSavedRpgCampaign(campaignId) {
+  if (AI_RPG_BUSY || !campaignId) return;
+  haptic(25);
+  const res = await apiPost("/api/app/rpg/action", {
+    action: "delete_campaign",
+    campaign_id: campaignId,
+  });
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+    };
+    showToast("🗑️ Campanha removida.");
+    renderAiRpg();
+  }
+}
+
+async function submitRpgPlayerAction() {
+  if (AI_RPG_BUSY) return;
+  const rpgState = window.APP_STATE.rpg || {};
+  const camp = rpgState.active_campaign;
+  if (!camp) return;
+
+  if (camp.turn_phase !== "PLAYER_TURN") {
+    showToast("⏳ Aguarde o turno atual terminar!");
+    return;
+  }
+
+  const inp = document.getElementById("rpg-action-input");
+  const text = (inp ? inp.value : "").trim();
+  if (!text) {
+    showToast("⚔️ Digite o que o seu personagem vai fazer!");
+    return;
+  }
+
+  haptic(25);
+  if (inp) inp.value = "";
+  AI_RPG_BUSY = true;
+
+  // Atualização otimista imediata na tela
+  camp.turn_phase = "GM_TURN";
+  rpgState.status_hint = "O Mestre está avaliando sua ação...";
+  renderAiRpg();
+
+  const res = await apiPost("/api/app/rpg/action", {
+    action: "player_input",
+    text: text,
+  });
+
+  AI_RPG_BUSY = false;
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+      status_hint: "",
+    };
+  } else if (camp) {
+    camp.turn_phase = "PLAYER_TURN";
+  }
+  renderAiRpg();
+}
+
+async function passRpgTurnToCompanion() {
+  if (AI_RPG_BUSY) return;
+  const rpgState = window.APP_STATE.rpg || {};
+  const camp = rpgState.active_campaign;
+  if (!camp) return;
+
+  if (camp.turn_phase !== "PLAYER_TURN") {
+    showToast("⏳ Só é possível passar a vez no seu turno!");
+    return;
+  }
+
+  haptic([25, 35, 25]);
+  AI_RPG_BUSY = true;
+  const compName = (camp.companion_sheet && camp.companion_sheet.name) || "Luquinhas";
+  camp.turn_phase = "COMPANION_TURN";
+  rpgState.status_hint = `${compName} (Gemini) está bolando uma ação criativa...`;
+  renderAiRpg();
+
+  const res = await apiPost("/api/app/rpg/action", {
+    action: "pass_turn",
+  });
+
+  AI_RPG_BUSY = false;
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: res.active_campaign || null,
+      saved_campaigns: res.saved_campaigns || [],
+      status_hint: "",
+    };
+  } else if (camp) {
+    camp.turn_phase = "PLAYER_TURN";
+  }
+  renderAiRpg();
+}
+
+async function saveAndQuitRpg() {
+  if (AI_RPG_BUSY) return;
+  haptic(30);
+  AI_RPG_BUSY = true;
+  const res = await apiPost("/api/app/rpg/action", {
+    action: "save_and_quit",
+  });
+  AI_RPG_BUSY = false;
+  if (res && res.success) {
+    window.APP_STATE.rpg = {
+      ...(window.APP_STATE.rpg || {}),
+      active_campaign: null,
+      saved_campaigns: res.saved_campaigns || [],
+      status_hint: "",
+    };
+    showToast("💾 Campanha salva com sucesso! Você pode continuar quando quiser.");
+    AI_RPG_FORCE_HUB = false;
+    renderAiRpg();
+  }
+}
+
+function openRpgSheetsModal() {
+  const camp = window.APP_STATE.rpg && window.APP_STATE.rpg.active_campaign;
+  if (!camp) return;
+  haptic(20);
+
+  const ps = camp.player_sheet || {};
+  const cs = camp.companion_sheet || {};
+  const pInv = Array.isArray(ps.inventory) ? ps.inventory.join(", ") : (ps.inventory || "Equipamento básico");
+  const cInv = Array.isArray(cs.inventory) ? cs.inventory.join(", ") : (cs.inventory || "Ferramentas integradas");
+  const summaryText = camp.story_summary
+    ? escapeHtml(camp.story_summary).replace(/\n/g, "<br>")
+    : "Ainda nos primeiros capítulos! O sistema condensa automaticamente a memória a cada 6 turnos via Gemini Flash.";
+
+  openModal(`
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <h3 style="margin:0;font-size:1.02rem;color:#fef08a;">📜 Fichas & Memória da Campanha</h3>
+      <button class="btn-close-glass" onclick="closeModal()">✕</button>
+    </div>
+
+    <div class="rpg-sheet-box player">
+      <div class="rpg-sheet-header">
+        <span>🗡️ ${escapeHtml(ps.name || "Jogador")} (Líder)</span>
+        <span class="mini-badge" style="background:rgba(34,211,238,0.2);color:#67e8f9;">HP ${ps.hp || 20}/${ps.max_hp || 20}</span>
+      </div>
+      <div style="font-size:0.78rem;color:#e2e8f0;margin-bottom:4px;"><strong>Classe:</strong> ${escapeHtml(ps.archetype || "Aventureiro")} • Nível ${ps.level || 1}</div>
+      <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:4px;"><strong>Inventário:</strong> ${escapeHtml(pInv)}</div>
+      <div style="font-size:0.75rem;color:#cbd5e1;"><strong>História:</strong> ${escapeHtml(ps.background || "Líder da expedição.")}</div>
+    </div>
+
+    <div class="rpg-sheet-box companion">
+      <div class="rpg-sheet-header">
+        <span>🤖 ${escapeHtml(cs.name || "Luquinhas")} (Gemini IA)</span>
+        <span class="mini-badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7;">HP ${cs.hp || 18}/${cs.max_hp || 18}</span>
+      </div>
+      <div style="font-size:0.78rem;color:#e2e8f0;margin-bottom:4px;"><strong>Arquétipo:</strong> ${escapeHtml(cs.archetype || "Autômato Aliado")}</div>
+      <div style="font-size:0.75rem;color:#a7f3d0;margin-bottom:4px;"><strong>Habilidade:</strong> ${escapeHtml(cs.special_ability || "Scanner Tático")}</div>
+      <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:4px;"><strong>Inventário:</strong> ${escapeHtml(cInv)}</div>
+      <div style="font-size:0.75rem;color:#cbd5e1;"><strong>Personalidade:</strong> ${escapeHtml(cs.personality || "Leal e criativo.")}</div>
+    </div>
+
+    <div class="rpg-sheet-box summary">
+      <div class="rpg-sheet-header">
+        <span>🧠 Resumo Contínuo (Auto-Save)</span>
+        <span style="font-size:0.7rem;color:#c084fc;">Turno #${camp.turn_count || 1}</span>
+      </div>
+      <div style="font-size:0.76rem;color:#e2e8f0;line-height:1.45;">${summaryText}</div>
+    </div>
+
+    <button class="btn btn-cyan btn-block" style="margin-top:10px;" onclick="closeModal()">Voltar para Aventura</button>
+  `);
+}
+
+function renderAiRpg() {
+  const container = document.getElementById("arena-body");
+  if (!container) return;
+
+  const speechCard = document.getElementById("arena-speech-card");
+  if (speechCard) speechCard.style.display = "none";
+
+  // Preserva eventual rascunho que o jogador esteja digitando
+  const prevInput = document.getElementById("rpg-action-input");
+  const draftAction = prevInput ? prevInput.value : "";
+
+  const rpg = window.APP_STATE.rpg || {};
+  const camp = rpg.active_campaign;
+  const savedList = rpg.saved_campaigns || [];
+
+  // =========================================================================
+  // TELA 1: HUB DE CRIAÇÃO E CARREGAMENTO DE CAMPANHA (SAVE / LOAD)
+  // =========================================================================
+  if (!camp || AI_RPG_FORCE_HUB) {
+    const u = (window.APP_STATE && window.APP_STATE.currentUser) || {};
+    const defaultHero = u.speaker_name || u.name || u.username || "Ricardo";
+    const preset = DEFAULT_RPG_THEMES.find((t) => t.id === AI_RPG_SELECTED_THEME) || DEFAULT_RPG_THEMES[0];
+
+    const activeReturnBanner = camp
+      ? `
+        <div class="rpg-return-banner" onclick="returnToActiveRpg()">
+          <div>
+            <div style="font-weight:900;font-size:0.86rem;color:#34d399;">↩️ Campanha Ativa em Memória</div>
+            <div style="font-size:0.74rem;color:#cbd5e1;">${escapeHtml(camp.title)} • Turno #${camp.turn_count || 1}</div>
+          </div>
+          <span class="mini-badge" style="background:rgba(16,185,129,0.25);color:#6ee7b7;">Continuar</span>
+        </div>
+      `
+      : "";
+
+    const savedHtml = savedList.length
+      ? `
+        <div class="card" style="margin-bottom:12px;padding:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:0.84rem;color:#fde68a;">💾 Campanhas Salvas (${savedList.length})</strong>
+            <span style="font-size:0.68rem;color:#94a3b8;">Save/Load JSON</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            ${savedList
+              .map(
+                (sc) => `
+              <div class="rpg-saved-row">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:800;font-size:0.83rem;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${escapeHtml(sc.title || "Campanha")}
+                  </div>
+                  <div style="font-size:0.71rem;color:#94a3b8;">
+                    🗡️ ${escapeHtml(sc.player_name || "Herói")} & 🤖 ${escapeHtml(sc.companion_name || "Luquinhas")} • Turno ${sc.turn_count || 1}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+                  <button class="btn btn-cyan" style="padding:6px 11px;font-size:0.75rem;" onclick="resumeSavedRpgCampaign('${escapeHtml(sc.campaign_id)}')">
+                    ▶️ Continuar
+                  </button>
+                  <button class="btn btn-ghost" style="padding:6px 8px;font-size:0.75rem;color:#f87171;" onclick="deleteSavedRpgCampaign('${escapeHtml(sc.campaign_id)}')" title="Excluir campanha">
+                    🗑️
+                  </button>
+                </div>
+              </div>
+            `
+              )
+              .join("")}
+          </div>
+        </div>
+      `
+      : "";
+
+    container.innerHTML = `
+      <div class="rpg-hub-wrap">
+        ${activeReturnBanner}
+        ${savedHtml}
+
+        <div class="card" style="padding:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <strong style="font-size:0.92rem;color:#f8fafc;">⚔️ Nova Campanha de AI RPG</strong>
+            <span class="mini-badge" style="background:rgba(168,85,247,0.22);color:#e9d5ff;">D20 + 2 IAs</span>
+          </div>
+          <p style="font-size:0.75rem;color:#94a3b8;line-height:1.4;margin-bottom:10px;">
+            O <strong>Mestre (Groq)</strong> narra com voz sábia e rosto próprio no LCD do robô, enquanto <strong>Luquinhas (Gemini)</strong> cria sua própria ficha e luta ao seu lado!
+          </p>
+
+          <label class="rpg-field-label">1. Escolha o Universo da Aventura:</label>
+          <div class="rpg-theme-pills">
+            ${DEFAULT_RPG_THEMES.map(
+              (t) => `
+              <button type="button" class="rpg-theme-pill ${t.id === AI_RPG_SELECTED_THEME ? "active" : ""}" onclick="selectRpgTheme('${t.id}')">
+                <span>${t.emoji}</span>
+                <span>${escapeHtml(t.short)}</span>
+              </button>
+            `
+            ).join("")}
+          </div>
+
+          ${
+            AI_RPG_SELECTED_THEME === "custom"
+              ? `
+            <div style="margin-bottom:10px;">
+              <label class="rpg-field-label">Título da Crônica:</label>
+              <input type="text" id="rpg-custom-title" class="input-dark" placeholder="Ex: A Torre de Cristal" maxlength="50" style="width:100%;margin-bottom:8px;">
+              <label class="rpg-field-label">Premissa do Mundo (Cenário):</label>
+              <textarea id="rpg-custom-world" class="input-dark" rows="3" maxlength="350" placeholder="Descreva o mundo, época, magia ou tecnologia da aventura..." style="width:100%;resize:vertical;"></textarea>
+            </div>
+          `
+              : `
+            <div class="rpg-world-preview">
+              ${escapeHtml(preset.world_context)}
+            </div>
+          `
+          }
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+            <div>
+              <label class="rpg-field-label">Seu Nome / Herói:</label>
+              <input type="text" id="rpg-hero-name" class="input-dark" value="${escapeHtml(defaultHero)}" maxlength="32" style="width:100%;">
+            </div>
+            <div>
+              <label class="rpg-field-label">Sua Classe:</label>
+              <input type="text" id="rpg-hero-class" class="input-dark" value="${escapeHtml(preset.default_class)}" maxlength="40" style="width:100%;">
+            </div>
+          </div>
+
+          <div style="margin-bottom:12px;">
+            <label class="rpg-field-label">Traço ou História do Personagem (opcional):</label>
+            <input type="text" id="rpg-hero-backstory" class="input-dark" placeholder="Ex: Caçador de relíquias que nunca recua de um enigma" maxlength="160" style="width:100%;">
+          </div>
+
+          <button type="button" class="btn btn-purple btn-block" style="height:46px;font-weight:800;font-size:0.9rem;" onclick="createNewRpgCampaign()">
+            🐉 Iniciar Aventura com Mestre & Luquinhas
+          </button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  // =========================================================================
+  // TELA 2: ARENA DE CAMPANHA ATIVA (CRÔNICA + D20 + PASSAR A VEZ)
+  // =========================================================================
+  const ps = camp.player_sheet || {};
+  const cs = camp.companion_sheet || {};
+  const compName = cs.name || "Luquinhas";
+  const heroName = ps.name || "Herói";
+  const phase = camp.turn_phase || "PLAYER_TURN";
+  const isPlayerTurn = phase === "PLAYER_TURN" && !AI_RPG_BUSY;
+  const isGmActive = phase === "GM_TURN";
+  const isCompActive = phase === "COMPANION_TURN";
+
+  const rollingNow = AI_RPG_ROLLING_ANIM && Date.now() < AI_RPG_ROLLING_ANIM.until;
+  const shownD20 = rollingNow
+    ? AI_RPG_ROLLING_ANIM.result
+    : (camp.last_dice_roll && camp.last_dice_roll.result) || 20;
+
+  let phaseBadgeHtml = "";
+  if (rollingNow) {
+    phaseBadgeHtml = `<span class="rpg-phase-pill dice">🎲 ROLANDO D20 (${escapeHtml(AI_RPG_ROLLING_ANIM.actor)})...</span>`;
+  } else if (isCompActive) {
+    phaseBadgeHtml = `<span class="rpg-phase-pill companion">🤖 VEZ DE ${escapeHtml(compName.toUpperCase())} (GEMINI)</span>`;
+  } else if (isGmActive) {
+    phaseBadgeHtml = `<span class="rpg-phase-pill gm">🧙‍♂️ MESTRE NARRANDO (GROQ)...</span>`;
+  } else {
+    phaseBadgeHtml = `<span class="rpg-phase-pill player">🗡️ SEU TURNO, ${escapeHtml(heroName.toUpperCase())}!</span>`;
+  }
+
+  const hintLine =
+    rpg.status_hint ||
+    (isPlayerTurn
+      ? "Digite sua ação abaixo, fale com o robô na mesa ou passe a vez para o Luquinhas agir!"
+      : "Acompanhe a cena no visor LCD e alto-falante do robô...");
+
+  const logs = Array.isArray(camp.display_log) ? camp.display_log : [];
+  const logItemsHtml = logs.length
+    ? logs
+        .map((entry) => {
+          const spk = entry.speaker || "gm";
+          const contentHtml = escapeHtml(entry.content || "").replace(/\n/g, "<br>");
+          if (spk === "dice") {
+            const dr = entry.dice_result || 10;
+            const dCls = dr === 20 ? "crit" : dr === 1 ? "fail" : "";
+            return `
+              <div class="rpg-msg-dice ${dCls}">
+                <span>🎲 ${contentHtml}</span>
+              </div>
+            `;
+          }
+          if (spk === "player") {
+            const viaVoice = entry.source === "voice";
+            return `
+              <div class="rpg-msg-card player">
+                <div class="rpg-msg-meta">
+                  <span>🗡️ ${escapeHtml(entry.speaker_name || heroName)}</span>
+                  <span>${viaVoice ? "🎙️ Voz no Robô" : "Você"}</span>
+                </div>
+                <div class="rpg-msg-text">${contentHtml}</div>
+              </div>
+            `;
+          }
+          if (spk === "companion") {
+            return `
+              <div class="rpg-msg-card companion">
+                <div class="rpg-msg-meta">
+                  <span>🤖 ${escapeHtml(entry.speaker_name || compName)}</span>
+                  <span>Aliado IA • Gemini</span>
+                </div>
+                <div class="rpg-msg-text">${contentHtml}</div>
+              </div>
+            `;
+          }
+          const rollTag = entry.dice_result
+            ? `<span class="rpg-inline-d20">🎲 D20: ${entry.dice_result}</span>`
+            : "";
+          return `
+            <div class="rpg-msg-card gm">
+              <div class="rpg-msg-meta">
+                <span>🧙‍♂️ Mestre do Jogo</span>
+                <span>Groq ${rollTag}</span>
+              </div>
+              <div class="rpg-msg-text">${contentHtml}</div>
+            </div>
+          `;
+        })
+        .join("")
+    : `<div style="text-align:center;color:#94a3b8;padding:18px;font-size:0.8rem;">O Mestre está abrindo os pergaminhos da aventura...</div>`;
+
+  const phoneAudioActive = Boolean(window.APP_STATE.rpgPhoneAudio);
+
+  container.innerHTML = `
+    <div class="rpg-arena-wrap">
+      <!-- Topo de Controle Rápido da Campanha -->
+      <div class="rpg-toolbar">
+        <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:0.74rem;" onclick="openRpgSheetsModal()">
+          📜 Fichas & Resumo
+        </button>
+        <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:0.74rem;${phoneAudioActive ? "border-color:#22d3ee;color:#67e8f9;" : ""}" onclick="toggleRpgPhoneAudio()" title="Ouvir narração também no celular">
+          ${phoneAudioActive ? "📱 Voz App: ON" : "📱 Voz App: Auto"}
+        </button>
+        <button type="button" class="btn btn-ghost" style="padding:6px 10px;font-size:0.74rem;color:#fde68a;border-color:rgba(250,204,21,0.35);" onclick="saveAndQuitRpg()">
+          💾 Salvar e Sair
+        </button>
+      </div>
+
+      <!-- Palco Visual Mestre vs D20 vs Companheiro -->
+      <div class="rpg-stage-card">
+        <div class="rpg-stage-actors">
+          <div class="rpg-actor-pill gm ${isGmActive ? "active" : ""}">
+            <div class="rpg-actor-avatar">🧙‍♂️</div>
+            <div class="rpg-actor-info">
+              <strong>O Mestre</strong>
+              <span>Voz Sábia • LCD</span>
+            </div>
+          </div>
+
+          <div class="rpg-d20-center" title="Último Dado D20">
+            ${svgRpgD20(shownD20, rollingNow)}
+          </div>
+
+          <div class="rpg-actor-pill companion ${isCompActive ? "active" : ""}">
+            <div class="rpg-actor-avatar">🤖</div>
+            <div class="rpg-actor-info">
+              <strong>${escapeHtml(compName)}</strong>
+              <span>HP ${cs.hp || 18}/${cs.max_hp || 18}</span>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:8px;flex-wrap:wrap;">
+          ${phaseBadgeHtml}
+          <span style="font-size:0.7rem;color:#94a3b8;font-weight:700;">${escapeHtml(camp.title)} • Turno #${camp.turn_count || 1}</span>
+        </div>
+        <div class="rpg-stage-hint">${escapeHtml(hintLine)}</div>
+      </div>
+
+      <!-- Crônica Rolável da História -->
+      <div class="rpg-chronicle-list" id="rpg-chronicle-list">
+        ${logItemsHtml}
+      </div>
+
+      <!-- Console de Ação do Jogador + Botão Passar a Vez no App -->
+      <div class="rpg-controls-card ${!isPlayerTurn ? "is-waiting" : ""}">
+        <div style="display:flex;gap:8px;align-items:stretch;margin-bottom:8px;">
+          <textarea
+            id="rpg-action-input"
+            class="input-dark"
+            rows="2"
+            maxlength="400"
+            placeholder="${isPlayerTurn ? "O que você faz? (ou fale direto com o robô!)" : "Aguardando resolução do turno..."}"
+            style="flex:1;resize:none;font-size:0.83rem;line-height:1.35;"
+            ${!isPlayerTurn ? "disabled" : ""}
+          ></textarea>
+          <button
+            type="button"
+            class="btn btn-cyan"
+            style="padding:0 16px;font-weight:900;font-size:0.86rem;flex-shrink:0;"
+            onclick="submitRpgPlayerAction()"
+            ${!isPlayerTurn ? "disabled" : ""}
+          >
+            ⚔️ Agir
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="btn rpg-pass-turn-btn btn-block"
+          onclick="passRpgTurnToCompanion()"
+          ${!isPlayerTurn ? "disabled" : ""}
+        >
+          🤖 Passar a Vez para ${escapeHtml(compName)} (IA Aliada Joga)
+        </button>
+      </div>
+    </div>
+  `;
+
+  // Restaura eventual texto em digitação e prende Enter para enviar rápido
+  const newInp = document.getElementById("rpg-action-input");
+  if (newInp) {
+    if (draftAction) newInp.value = draftAction;
+    newInp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey) {
+        ev.preventDefault();
+        submitRpgPlayerAction();
+      }
+    });
+  }
+
+  // Auto-scroll suave até o final da crônica
+  const chron = document.getElementById("rpg-chronicle-list");
+  if (chron) {
+    chron.scrollTop = chron.scrollHeight;
+  }
+}
+

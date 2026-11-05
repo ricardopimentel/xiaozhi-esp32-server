@@ -5,6 +5,8 @@
 window.APP_STATE = {
   snapshot: null,
   activeGames: {},
+  rpg: null,
+  rpgPhoneAudio: false,
   currentTab: "pet",
   ws: null,
   pomoInterval: null,
@@ -851,6 +853,9 @@ function connectAppWebSocket() {
       const msg = JSON.parse(ev.data);
       if (msg.event === "init") {
         window.APP_STATE.activeGames = msg.active_games || {};
+        if (msg.rpg) {
+          window.APP_STATE.rpg = msg.rpg;
+        }
         renderSnapshot(msg.data);
       } else if (msg.event === "state_update") {
         if (msg.unlocked) notifyUnlocked(msg.unlocked);
@@ -955,6 +960,31 @@ function connectAppWebSocket() {
         loadMediaHistory();
       } else if (msg.event === "weather_display" && msg.weather) {
         showLiveWeatherOverlay(msg.weather);
+      } else if (msg.event === "rpg_update") {
+        const prevRpg = window.APP_STATE.rpg || {};
+        window.APP_STATE.rpg = {
+          ...prevRpg,
+          active_campaign: msg.active_campaign !== undefined ? msg.active_campaign : prevRpg.active_campaign,
+          saved_campaigns: msg.saved_campaigns !== undefined ? msg.saved_campaigns : (prevRpg.saved_campaigns || []),
+          status_hint: msg.status_hint || "",
+        };
+        if (typeof window.onRpgServerUpdate === "function") {
+          window.onRpgServerUpdate(msg);
+        }
+      } else if (msg.event === "rpg_dice_roll") {
+        if (msg.active_campaign) {
+          window.APP_STATE.rpg = {
+            ...(window.APP_STATE.rpg || {}),
+            active_campaign: msg.active_campaign,
+          };
+        }
+        if (typeof window.onRpgDiceRoll === "function") {
+          window.onRpgDiceRoll(msg.roll, msg.active_campaign);
+        }
+      } else if (msg.event === "rpg_audio" && msg.url) {
+        if (typeof window.onRpgAudioEvent === "function") {
+          window.onRpgAudioEvent(msg);
+        }
       }
     } catch (_) {}
   };

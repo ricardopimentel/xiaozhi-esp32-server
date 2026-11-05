@@ -224,6 +224,28 @@ async def startToChat(conn: "ConnectionHandler", text):
     if conn.client_is_speaking and conn.client_listen_mode != "manual":
         await handleAbortMessage(conn)
 
+    # Interceptador AI RPG: se houver uma campanha ativa em andamento, roteia a fala transcrita para o RPGSessionManager
+    if not _is_voice_exit_command(str(clean_query)):
+        try:
+            from core.companion.companion_service import get_companion_service
+            comp_svc = get_companion_service()
+            rpg_mgr = getattr(comp_svc, "rpg_manager", None)
+            if rpg_mgr and rpg_mgr.has_active_session():
+                owner_uid = rpg_mgr.get_active_Owner_uid() or "u_admin"
+                await send_stt_message(conn, clean_query if clean_query else actual_text)
+                conn.client_abort = False
+                conn.logger.bind(tag=TAG).info(f"[AI RPG] Fala capturada para o turno do jogador: '{clean_query}'")
+                asyncio.create_task(
+                    rpg_mgr.handle_player_input(
+                        owner_uid,
+                        str(clean_query if clean_query else actual_text),
+                        source="voice",
+                    )
+                )
+                return
+        except Exception as rpg_err:
+            conn.logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao rotear fala para o RPG: {rpg_err}")
+
     # 首先进行意图分析，使用实际文本内容
     intent_handled = await handle_user_intent(conn, actual_text)
 
