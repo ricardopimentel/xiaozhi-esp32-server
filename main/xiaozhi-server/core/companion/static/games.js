@@ -4377,9 +4377,10 @@ window.onRpgDiceRoll = function (roll, campaign) {
 
 window.onRpgAudioEvent = function (msg) {
   if (!msg || !msg.url) return;
-  // Toca no celular automaticamente se o robô físico estiver offline OU se o usuário ativou áudio no celular
-  const shouldPlayOnPhone = Boolean(window.APP_STATE.rpgPhoneAudio) || !msg.robot_online;
-  if (!shouldPlayOnPhone) return;
+  // O Mestre (gm) narra pelo App no celular/navegador; o Luquinhas fala direto no robô físico
+  const isGm = msg.role === "gm";
+  const shouldPlay = isGm || Boolean(window.APP_STATE.rpgPhoneAudio) || !msg.robot_online;
+  if (!shouldPlay) return;
   try {
     if (_rpgPhoneAudioEl) {
       _rpgPhoneAudioEl.pause();
@@ -4872,8 +4873,8 @@ function renderAiRpg() {
   const hintLine =
     rpg.status_hint ||
     (isPlayerTurn
-      ? "Digite sua ação abaixo, fale com o robô na mesa ou passe a vez para o Luquinhas agir!"
-      : "Acompanhe a cena no visor LCD e alto-falante do robô...");
+      ? "Digite sua ação abaixo ou fale no microfone do robô! Luquinhas jogará logo em seguida e o Mestre julgará a rodada."
+      : "Acompanhe as ações e o desenrolar da rodada...");
 
   const logs = Array.isArray(camp.display_log) ? camp.display_log : [];
   const logItemsHtml = logs.length
@@ -4953,7 +4954,7 @@ function renderAiRpg() {
             <div class="rpg-actor-avatar">🧙‍♂️</div>
             <div class="rpg-actor-info">
               <strong>O Mestre</strong>
-              <span>Voz Sábia • LCD</span>
+              <span>Narração • No App</span>
             </div>
           </div>
 
@@ -4965,7 +4966,7 @@ function renderAiRpg() {
             <div class="rpg-actor-avatar">🤖</div>
             <div class="rpg-actor-info">
               <strong>${escapeHtml(compName)}</strong>
-              <span>HP ${cs.hp || 18}/${cs.max_hp || 18}</span>
+              <span>Na Mesa • Voz Normal</span>
             </div>
           </div>
         </div>
@@ -5011,7 +5012,7 @@ function renderAiRpg() {
           onclick="passRpgTurnToCompanion()"
           ${!isPlayerTurn ? "disabled" : ""}
         >
-          🤖 Passar a Vez para ${escapeHtml(compName)} (IA Aliada Joga)
+          🤖 Deixar ${escapeHtml(compName)} tomar a iniciativa nesta rodada
         </button>
       </div>
     </div>

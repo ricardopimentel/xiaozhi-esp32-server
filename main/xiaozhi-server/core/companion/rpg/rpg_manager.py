@@ -188,7 +188,8 @@ class RPGSessionManager:
             self.service.save_profile(prof, user_id=uid)
             self.service._update_cached_robot_state(fun_gain=8, bond_gain=2)
 
-            await self._execute_gm_turn(
+            # 1. O Mestre introduz a cena no App/crônica
+            gm_intro_text = await self._execute_gm_turn(
                 campaign=campaign,
                 allow_dice=False,
                 actor_label=clean_hero,
@@ -197,7 +198,17 @@ class RPGSessionManager:
                     f"Apresente {clean_hero} e seu parceiro robô {pet_name} diante de um primeiro desafio ou mistério imediato, "
                     "e pergunte o que farão agora."
                 ),
+                return_narration=True,
             )
+
+            # 2. O Luquinhas cumprimenta seu parceiro no robô físico com sua VOZ NORMAL
+            await self._execute_companion_intro(campaign, gm_intro=gm_intro_text or "")
+
+            # 3. Transita para o turno do Player Humano para iniciar a 1ª rodada
+            campaign.turn_phase = TurnPhase.PLAYER_TURN.value
+            campaign.action_seq += 1
+            self.store.save(campaign)
+            await self._broadcast_rpg_state(uid, {"status_hint": f"Sua vez de agir, {clean_hero}!"})
 
             return {
                 "success": True,
@@ -220,15 +231,24 @@ class RPGSessionManager:
 
             await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está recapitulando sua jornada..."})
 
-            await self._execute_gm_turn(
+            hero_label = (loaded.player_sheet or {}).get("name", "Aventureiro")
+            gm_recap = await self._execute_gm_turn(
                 campaign=loaded,
                 allow_dice=False,
-                actor_label=(loaded.player_sheet or {}).get("name", "Aventureiro"),
+                actor_label=hero_label,
                 extra_instruction=(
                     "Inicie a sessão resumindo dramaticamente onde os aventureiros pararam "
                     "com base no resumo e histórico recente, e pergunte o que farão agora."
                 ),
+                return_narration=True,
             )
+
+            await self._execute_companion_intro(loaded, gm_intro=gm_recap or "Continuando nossa aventura!")
+
+            loaded.turn_phase = TurnPhase.PLAYER_TURN.value
+            loaded.action_seq += 1
+            self.store.save(loaded)
+            await self._broadcast_rpg_state(uid, {"status_hint": f"Sua vez de agir, {hero_label}!"})
 
             return {
                 "success": True,
@@ -266,6 +286,7 @@ class RPGSessionManager:
             self.service.clear_speech_queue()
 
             player_name = (campaign.player_sheet or {}).get("name", "Jogador")
+            comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
             now_ms = int(time.time() * 1000)
             entry = {
                 "role": "user",
@@ -277,15 +298,33 @@ class RPGSessionManager:
             }
             campaign.recent_history.append(entry)
             campaign.display_log.append(entry)
+
+            # FLUXO DA RODADA: Player Humano -> Robô Acompanhante -> Mestre
+            # 1. Transita para COMPANION_TURN para Luquinhas agir
+            campaign.turn_phase = TurnPhase.COMPANION_TURN.value
+            campaign.action_seq += 1
+            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está decidindo como agir com você..."})
+
+            # 2. Luquinhas joga seu próprio turno e fala no robô com sua voz normal
+            comp_action = await self._execute_companion_turn(campaign, player_action=clean_text)
+
+            # 3. Transita para GM_TURN para o Mestre julgar ambas as ações
             campaign.turn_phase = TurnPhase.GM_TURN.value
             campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando sua ação..."})
+            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando as ações da dupla..."})
 
+            # 4. Mestre narra o desfecho da rodada no App
             await self._execute_gm_turn(
                 campaign=campaign,
                 allow_dice=True,
-                actor_label=player_name,
+                actor_label=f"{player_name} & {comp_name}",
             )
+
+            # 5. Transita estritamente de volta para PLAYER_TURN para a próxima rodada
+            campaign.turn_phase = TurnPhase.PLAYER_TURN.value
+            campaign.action_seq += 1
+            self.store.save(campaign)
+            await self._broadcast_rpg_state(uid, {"status_hint": f"Sua vez de agir, {player_name}!"})
 
             return {
                 "success": True,
@@ -293,6 +332,7 @@ class RPGSessionManager:
             }
 
     async def handle_pass_turn(self, user_id: str) -> Dict[str, Any]:
+        """O jogador pede para o Luquinhas tomar a iniciativa nesta rodada."""
         uid = user_id or "u_admin"
         lock = self._get_lock(uid)
         async with lock:
@@ -306,34 +346,31 @@ class RPGSessionManager:
 
             self.service.clear_speech_queue()
 
-            # Fase COMPANION_TURN: rosto padrão do robô (idle_bot) + Gemini gera ação criativa
-            campaign.turn_phase = TurnPhase.COMPANION_TURN.value
-            campaign.action_seq += 1
-            await self.service.send_rpg_ui("idle_bot")
+            player_name = (campaign.player_sheet or {}).get("name", "Jogador")
             comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
-            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está bolando uma ação para ajudar..."})
-
-            comp_action_text = await self.gemini_companion.generate_companion_turn(campaign)
             now_ms = int(time.time() * 1000)
-            comp_entry = {
+
+            # Registra que o jogador passou a vez para o companheiro agir
+            pass_entry = {
                 "role": "user",
-                "speaker": "companion",
-                "speaker_name": comp_name,
-                "content": comp_action_text,
+                "speaker": "player",
+                "speaker_name": player_name,
+                "content": f"[Passou a vez para {comp_name} tomar a iniciativa nesta rodada]",
+                "source": "app",
                 "timestamp": now_ms,
             }
-            campaign.recent_history.append(comp_entry)
-            campaign.display_log.append(comp_entry)
+            campaign.recent_history.append(pass_entry)
+            campaign.display_log.append(pass_entry)
+
+            campaign.turn_phase = TurnPhase.COMPANION_TURN.value
             campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} entrou em ação!"})
+            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} assumiu a dianteira!"})
 
-            # Toca a fala do Companheiro (Voz 2: jovem/robô) mantendo UI idle_bot e aguarda concluir antes do Mestre responder
-            await self.service.speak_rpg_speech(comp_action_text, voice_role="companion", wait_finish=True)
+            comp_action = await self._execute_companion_turn(campaign, player_action="")
 
-            # Transita estritamente para GM_TURN para o Mestre julgar a ação do Companheiro e depois devolver a PLAYER_TURN
             campaign.turn_phase = TurnPhase.GM_TURN.value
             campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": f"O Mestre está julgando a ação de {comp_name}..."})
+            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando a ação de Luquinhas..."})
 
             await self._execute_gm_turn(
                 campaign=campaign,
@@ -341,10 +378,60 @@ class RPGSessionManager:
                 actor_label=comp_name,
             )
 
+            campaign.turn_phase = TurnPhase.PLAYER_TURN.value
+            campaign.action_seq += 1
+            self.store.save(campaign)
+            await self._broadcast_rpg_state(uid, {"status_hint": f"Sua vez de agir, {player_name}!"})
+
             return {
                 "success": True,
                 **self.get_state_for_user(uid),
             }
+
+    async def _execute_companion_turn(self, campaign: CampaignState, player_action: str = "") -> str:
+        """Executa o turno do robô acompanhante (Luquinhas via Gemini) com sua voz normal no robô."""
+        uid = campaign.user_id or "u_admin"
+        comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
+
+        comp_action_text = await self.gemini_companion.generate_companion_turn(campaign, player_action=player_action)
+        now_ms = int(time.time() * 1000)
+        comp_entry = {
+            "role": "user",
+            "speaker": "companion",
+            "speaker_name": comp_name,
+            "content": comp_action_text,
+            "timestamp": now_ms,
+        }
+        campaign.recent_history.append(comp_entry)
+        campaign.display_log.append(comp_entry)
+        campaign.action_seq += 1
+        await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está falando no robô..."})
+
+        # Luquinhas fala pelo robô com a SUA VOZ NORMAL e aguarda concluir
+        await self.service.speak_rpg_speech(comp_action_text, voice_role="companion", wait_finish=True)
+        return comp_action_text
+
+    async def _execute_companion_intro(self, campaign: CampaignState, gm_intro: str = "") -> None:
+        """Luquinhas dá as boas-vindas animado no robô ao iniciar/continuar a campanha."""
+        uid = campaign.user_id or "u_admin"
+        comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
+        try:
+            intro_text = await self.gemini_companion.generate_companion_intro(campaign, gm_intro=gm_intro)
+            now_ms = int(time.time() * 1000)
+            comp_entry = {
+                "role": "user",
+                "speaker": "companion",
+                "speaker_name": comp_name,
+                "content": intro_text,
+                "timestamp": now_ms,
+            }
+            campaign.recent_history.append(comp_entry)
+            campaign.display_log.append(comp_entry)
+            campaign.action_seq += 1
+            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está pronto no robô!"})
+            await self.service.speak_rpg_speech(intro_text, voice_role="companion", wait_finish=True)
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Erro na introdução de {comp_name}: {e}")
 
     async def _execute_gm_turn(
         self,
@@ -352,7 +439,8 @@ class RPGSessionManager:
         allow_dice: bool = True,
         actor_label: str = "Aventureiro",
         extra_instruction: Optional[str] = None,
-    ) -> None:
+        return_narration: bool = False,
+    ) -> Optional[str]:
         uid = campaign.user_id or "u_admin"
         messages = self._build_master_messages(
             campaign,
@@ -470,10 +558,12 @@ class RPGSessionManager:
         campaign.action_seq += 1
         self.store.save(campaign)
 
-        # Muda UI do ESP32 para dm_face e inicia TTS com Voz 1 (grave/velho), restaurando idle_bot ao terminar
-        await self.service.send_rpg_ui("dm_face")
+        # O Mestre NÃO assume o rosto do robô (o robô é o Luquinhas em idle_bot)
+        await self.service.send_rpg_ui("idle_bot")
         await self._broadcast_rpg_state(uid)
-        asyncio.create_task(self._speak_gm_and_restore_bot_ui(final_narration))
+
+        # Dispara narração do Mestre no App (áudio no celular/navegador)
+        asyncio.create_task(self.service.speak_rpg_speech(final_narration, voice_role="gm", wait_finish=False))
 
         # Gatilho de sumarização assíncrona a cada 6 turnos completos
         if campaign.turns_since_summary >= 6:
@@ -481,9 +571,12 @@ class RPGSessionManager:
             self.store.save(campaign)
             asyncio.create_task(self._background_summarize(campaign.campaign_id, uid))
 
+        if return_narration:
+            return final_narration
+
     async def _speak_gm_and_restore_bot_ui(self, narration_text: str) -> None:
         try:
-            await self.service.speak_rpg_speech(narration_text, voice_role="gm", wait_finish=True)
+            await self.service.speak_rpg_speech(narration_text, voice_role="gm", wait_finish=False)
         except Exception as e:
             logger.bind(tag=TAG).warning(f"Erro ao reproduzir voz do Mestre: {e}")
         finally:

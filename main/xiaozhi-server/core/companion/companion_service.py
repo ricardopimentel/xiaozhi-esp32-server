@@ -718,11 +718,12 @@ class CompanionService:
                     rate="-8%",
                 )
             else:
+                # Voz normal oficial do Luquinhas (sem pitch nem rate alterados)
                 comm = edge_tts.Communicate(
                     text,
                     voice="pt-BR-AntonioNeural",
-                    pitch="+22Hz",
-                    rate="+12%",
+                    pitch="+0Hz",
+                    rate="+0%",
                 )
 
             await comm.save(out_path)
@@ -738,46 +739,69 @@ class CompanionService:
         voice_role: str = "gm",
         wait_finish: bool = True,
     ) -> bool:
-        """Toca a fala do Mestre (Voz 1 grave) ou do Companheiro (Voz 2 jovem) no ESP32 e notifica o App."""
+        """Gerencia as falas do AI RPG.
+        - Se voice_role == 'gm': sintetiza o Mestre e envia exclusivamente para o App (o Mestre não fala pelo robô).
+        - Se voice_role == 'companion': o Luquinhas fala pelo alto-falante do robô com a sua VOZ NORMAL nativa.
+        """
         if not text:
             return False
-
-        prefix = "🧙‍♂️ Mestre: " if voice_role == "gm" else "🤖 Companheiro: "
-        self.last_robot_speech = {
-            "text": f"{prefix}{text}",
-            "timestamp": int(time.time() * 1000),
-        }
-        await self.broadcast_ws({"event": "robot_speech", "speech": self.last_robot_speech})
-        await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "role": voice_role, "text": text})
-
-        mp3_path = await self._synthesize_rpg_mp3(text, voice_role=voice_role)
-        audio_url = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}" if mp3_path else ""
 
         conn = self.get_active_robot_conn()
         robot_online = bool(conn and getattr(conn, "tts", None))
 
-        if audio_url:
-            await self.broadcast_ws({
-                "event": "rpg_audio",
-                "role": voice_role,
-                "url": audio_url,
-                "robot_online": robot_online,
-                "text": text,
-            })
+        # 1. MESTRE (GROQ): fala exclusivamente pelo App (Web / Celular), preservando o robô físico como Luquinhas
+        if voice_role == "gm":
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "role": "gm", "text": text})
+            mp3_path = await self._synthesize_rpg_mp3(text, voice_role="gm")
+            audio_url = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}" if mp3_path else ""
+            if audio_url:
+                await self.broadcast_ws({
+                    "event": "rpg_audio",
+                    "role": "gm",
+                    "url": audio_url,
+                    "robot_online": robot_online,
+                    "text": text,
+                })
+            if wait_finish:
+                await asyncio.sleep(min(6.5, max(1.8, len(text) * 0.045)))
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": "gm"})
+            return True
+
+        # 2. ROBÔ COMPANHEIRO (LUQUINHAS): fala pelo alto-falante físico com sua VOZ NORMAL
+        self.last_robot_speech = {
+            "text": f"🤖 {text}",
+            "timestamp": int(time.time() * 1000),
+        }
+        await self.broadcast_ws({"event": "robot_speech", "speech": self.last_robot_speech})
+        await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "role": "companion", "text": text})
+
+        # Garante que a tela do robô é o rosto normal de robô (idle_bot)
+        await self.send_rpg_ui("idle_bot")
 
         if not robot_online:
+            # Fallback quando o robô físico estiver desligado: gera MP3 com voz normal para o app
+            mp3_path = await self._synthesize_rpg_mp3(text, voice_role="companion")
+            audio_url = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}" if mp3_path else ""
+            if audio_url:
+                await self.broadcast_ws({
+                    "event": "rpg_audio",
+                    "role": "companion",
+                    "url": audio_url,
+                    "robot_online": False,
+                    "text": text,
+                })
             if wait_finish:
-                await asyncio.sleep(min(8.0, max(2.2, len(text) * 0.055)))
-            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                await asyncio.sleep(min(6.0, max(2.0, len(text) * 0.05)))
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": "companion"})
             return False
 
         try:
-            timeout_wait = 12.0
+            timeout_wait = 10.0
             start_wait = time.time()
             while getattr(conn, "client_is_speaking", False) and (time.time() - start_wait < timeout_wait):
                 await asyncio.sleep(0.1)
 
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(0.15)
             self._is_speaking_now = True
             from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 
@@ -789,6 +813,7 @@ class CompanionService:
             conn.sentence_id = uuid.uuid4().hex
             conn.last_activity_time = time.time() * 1000
 
+            # Usa ContentType.TEXT para usar a voz normal oficial configurada no robô
             conn.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=conn.sentence_id,
@@ -796,25 +821,14 @@ class CompanionService:
                     content_type=ContentType.ACTION,
                 )
             )
-            if mp3_path and os.path.exists(mp3_path):
-                conn.tts.tts_text_queue.put(
-                    TTSMessageDTO(
-                        sentence_id=conn.sentence_id,
-                        sentence_type=SentenceType.MIDDLE,
-                        content_type=ContentType.FILE,
-                        content_detail=text,
-                        content_file=mp3_path,
-                    )
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.MIDDLE,
+                    content_type=ContentType.TEXT,
+                    content_detail=text,
                 )
-            else:
-                conn.tts.tts_text_queue.put(
-                    TTSMessageDTO(
-                        sentence_id=conn.sentence_id,
-                        sentence_type=SentenceType.MIDDLE,
-                        content_type=ContentType.TEXT,
-                        content_detail=text,
-                    )
-                )
+            )
             conn.tts.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=conn.sentence_id,
@@ -824,19 +838,19 @@ class CompanionService:
             )
 
             if wait_finish:
-                await asyncio.sleep(0.5)
-                timeout_play = max(8.0, len(text) * 0.14 + 4.5)
+                await asyncio.sleep(0.4)
+                timeout_play = max(7.5, len(text) * 0.14 + 4.0)
                 start_play = time.time()
                 while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
                     await asyncio.sleep(0.1)
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.3)
             return True
         except Exception as e:
-            logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao reproduzir TTS no robô: {e}")
+            logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao reproduzir fala do Luquinhas no robô: {e}")
             return False
         finally:
             self._is_speaking_now = False
-            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": "companion"})
 
     def pick_quip(self, category: str, extra: str = "", user_name: str = "") -> str:
         pers = self.get_personality_key()

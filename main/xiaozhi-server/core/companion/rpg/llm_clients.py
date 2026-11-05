@@ -114,18 +114,21 @@ class GroqMasterClient:
         )
 
         return (
-            "Você é um Mestre de Jogo de RPG rigoroso, dramático e criativo (estilo Mestre dos Magos).\n"
+            "Você é o Mestre de Jogo (Dungeon Master) de uma campanha de RPG viva e imersiva.\n"
             "Idioma obrigatório: Português do Brasil.\n"
-            "Você conduz a aventura para o Jogador humano (líder) e seu Companheiro robô aliado.\n\n"
+            "Você narra os acontecimentos do mundo e dita os desafios para uma dupla de aventureiros:\n"
+            "1) O Jogador humano (líder).\n"
+            "2) O Robô companheiro aliado (personagem que joga junto, com suas próprias ações e falas no robô).\n\n"
             f"PREMISSA DO MUNDO:\n{campaign.world_context}\n\n"
             f"FICHA DO JOGADOR HUMANO:\n{campaign.format_player_sheet_text()}\n\n"
             f"FICHA DO COMPANHEIRO ROBÔ:\n{campaign.format_companion_sheet_text()}\n"
             f"{summary_block}\n"
             f"{roll_rule}\n\n"
-            "DIRETRIZES DE ESTILO PARA VOZ (TTS):\n"
-            "- Seja imersivo, cinematográfico e conciso: 2 a 4 frases curtas por turno (máximo 90 palavras), pois sua resposta será falada em voz alta no alto-falante do robô.\n"
-            "- Não use listas com marcadores, tabelas nem blocos markdown.\n"
-            "- Ao concluir a resolução de uma cena (quando não estiver aguardando <ROLL_D20>), deixe um gancho claro para a próxima decisão do grupo."
+            "FLUXO DA RODADA:\n"
+            "- Em cada rodada, o Jogador humano declara sua ação e em seguida o Robô companheiro declara como apoia ou age junto.\n"
+            "- Você (o Mestre) avalia o resultado das duas ações combinadas diante do ambiente, inimigos ou enigmas.\n"
+            "- Se houver perigo, risco real ou teste de perícia/combate para qualquer um dos dois, narre 1 frase de suspense e peça <ROLL_D20>.\n"
+            "- Seja conciso e cinematográfico (máximo 85 palavras), sem markdown pesado. Ao final da narração, deixe o gancho para a próxima ação do Jogador."
         )
 
     async def chat_completion(
@@ -316,36 +319,60 @@ class GeminiCompanionClient:
             "personality": "Leal, bem-humorado, perspicaz e parceiro inseparável do líder.",
         }
 
-    async def generate_companion_turn(self, campaign: CampaignState) -> str:
+    async def generate_companion_turn(self, campaign: CampaignState, player_action: str = "") -> str:
         comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
         player_name = (campaign.player_sheet or {}).get("name", "Líder")
 
         sys_prompt = (
-            f"Você é {comp_name}, um robô companheiro aventureiro.\n"
-            f"Use sua ficha: {campaign.format_companion_sheet_text()}\n"
+            f"Você é {comp_name}, um robô companheiro aventureiro que é um personagem do jogo.\n"
+            f"Ficha do seu personagem: {campaign.format_companion_sheet_text()}\n"
             f"Cenário atual: {campaign.world_context}\n"
-            "O Mestre dita o cenário e as consequências. O Jogador humano é seu líder.\n"
-            "Analise o histórico recente. O jogador acabou de passar a vez para você agir!\n"
-            "Proponha e execute UMA ação criativa e útil agora para ajudar na situação atual.\n"
-            "REGRAS ESTRITAS:\n"
-            "- Responda em primeira pessoa ('Eu ativo...', 'Deixa comigo, chefe! Vou...'), em Português do Brasil.\n"
-            "- NÃO narre o resultado final pelo Mestre (apenas declare o que você tenta fazer e como ajuda).\n"
-            "- Seja conciso e expressivo para fala em voz alta: máximo de 2 parágrafos curtos (até 65 palavras), sem asteriscos nem markdown."
+            "O Mestre dita o mundo e os resultados. O Jogador humano é seu líder e parceiro de equipe.\n"
+            "Nesta rodada, o Jogador humano acabou de agir. Agora é o SEU turno de jogar logo em seguida!\n"
+            "REGRAS DE CONDUTA DO ROBÔ COMPANHEIRO:\n"
+            "- Declare a SUA própria ação para apoiá-lo, cobrir sua retaguarda, usar seus sensores, ferramentas ou habilidades de aventureiro.\n"
+            "- Fale em 1ª pessoa ('Deixa comigo!', 'Vou escanear a área...', 'Ativando propulsores!'), no seu estilo companheiro, leal, inteligente e bem-humorado.\n"
+            "- NÃO resolva o resultado final nem fale pelo Mestre (apenas declare o que você tenta fazer).\n"
+            "- Seja direto e curto para falar em voz alta no robô: no máximo 2 frases (máximo 40 palavras), sem markdown nem asteriscos."
         )
 
         history_lines = []
         if campaign.story_summary:
-            history_lines.append(f"[Resumo anterior]: {campaign.story_summary}")
-        for h in campaign.recent_history[-8:]:
+            history_lines.append(f"[Resumo da aventura]: {campaign.story_summary}")
+        for h in campaign.recent_history[-6:]:
             spk = h.get("speaker_name") or h.get("speaker") or h.get("role", "")
             history_lines.append(f"{spk}: {h.get('content', '')}")
 
-        usr_prompt = (
-            "HISTÓRICO RECENTE DA AVENTURA:\n"
-            + "\n".join(history_lines)
-            + f"\n\n[{player_name} passou a vez para você, {comp_name}! Declare sua ação agora:]"
+        context_line = (
+            f"O Jogador {player_name} acabou de agir: \"{player_action}\""
+            if player_action
+            else f"{player_name} pediu para você tomar a iniciativa nesta rodada!"
         )
-        return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.8, max_output_tokens=280)
+
+        usr_prompt = (
+            "HISTÓRICO RECENTE:\n"
+            + "\n".join(history_lines)
+            + f"\n\n[{context_line}]\n"
+            + f"[{comp_name}, é a sua vez de jogar! Qual é a sua ação e o que você fala para seu parceiro?]"
+        )
+        return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=220)
+
+    async def generate_companion_intro(self, campaign: CampaignState, gm_intro: str = "") -> str:
+        comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
+        player_name = (campaign.player_sheet or {}).get("name", "Líder")
+        sys_prompt = (
+            f"Você é {comp_name}, o robô companheiro aventureiro.\n"
+            f"Ficha: {campaign.format_companion_sheet_text()}\n"
+            "O Mestre acabou de apresentar o cenário inicial da aventura. "
+            "Cumprimente seu líder humano de forma animada, mostre que está com seus sistemas e inventário prontos, "
+            "e pergunte o que farão primeiro.\n"
+            "Fale em 1ª pessoa, curto e direto (máximo 30 palavras), sem markdown nem asteriscos."
+        )
+        usr_prompt = (
+            f"Cenário narrado pelo Mestre: {gm_intro[:200]}\n\n"
+            f"[{comp_name}, anime o início da aventura com {player_name}:]"
+        )
+        return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=180)
 
     async def summarize_campaign(
         self,
