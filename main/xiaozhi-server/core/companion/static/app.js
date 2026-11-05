@@ -876,10 +876,13 @@ function connectAppWebSocket() {
           window.onRobotSpeakingChanged(window.IS_ROBOT_SPEAKING);
         }
       } else if (msg.event === "game_update") {
+        const prevState = window.APP_STATE.activeGames[msg.game_type]
+          ? JSON.parse(JSON.stringify(window.APP_STATE.activeGames[msg.game_type]))
+          : null;
         window.APP_STATE.activeGames[msg.game_type] = msg.game;
         if (msg.data) renderSnapshot(msg.data);
         if (typeof window.onServerGameUpdate === "function") {
-          window.onServerGameUpdate(msg.game_type, msg.game);
+          window.onServerGameUpdate(msg.game_type, msg.game, prevState);
         }
       } else if (msg.event === "game_invite_received") {
         if (typeof window.onGameInviteReceived === "function") {

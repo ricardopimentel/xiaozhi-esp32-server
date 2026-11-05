@@ -14,6 +14,30 @@ let IS_ANIMATING = false;
 window.IS_ROBOT_SPEAKING = false;
 let ROBOT_SPEAKING_TIMER = null;
 
+function updateSpeakingBadgesOnly(speaking) {
+  try {
+    const hintEls = document.querySelectorAll(".die-action-hint");
+    hintEls.forEach((hint) => {
+      const spBadge = hint.querySelector(".badge-speaking");
+      if (speaking) {
+        if (!spBadge) {
+          hint.insertAdjacentHTML("afterbegin", '<span class="badge-speaking">🗣️ Robô falando...</span>');
+        }
+      } else {
+        if (spBadge) spBadge.remove();
+      }
+    });
+    const turnBanners = document.querySelectorAll(".turn-banner.speaking-turn");
+    turnBanners.forEach((tb) => {
+      if (!speaking) {
+        tb.classList.remove("speaking-turn");
+      }
+    });
+  } catch (e) {
+    console.warn("[updateSpeakingBadgesOnly]", e);
+  }
+}
+
 function setRobotSpeaking(speaking, durationMs) {
   clearTimeout(ROBOT_SPEAKING_TIMER);
   window.IS_ROBOT_SPEAKING = Boolean(speaking);
@@ -21,7 +45,11 @@ function setRobotSpeaking(speaking, durationMs) {
     ROBOT_SPEAKING_TIMER = setTimeout(() => {
       window.IS_ROBOT_SPEAKING = false;
       if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
-        renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+        if (!IS_ANIMATING && !BUSY_ACTION) {
+          renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
+        } else {
+          updateSpeakingBadgesOnly(false);
+        }
         scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
       }
     }, durationMs || 6500);
@@ -31,6 +59,10 @@ function setRobotSpeaking(speaking, durationMs) {
 window.onRobotSpeakingChanged = (speaking) => {
   setRobotSpeaking(speaking);
   if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+    if (IS_ANIMATING || BUSY_ACTION) {
+      updateSpeakingBadgesOnly(speaking);
+      return;
+    }
     renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
     if (!speaking) {
       scheduleRobotTurnIfNeeded(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
@@ -875,6 +907,23 @@ async function startFreshGame(gameType, invitedUserId = null) {
   }
 }
 
+const GAME_ANIM_QUEUE = [];
+let IS_PROCESSING_ANIM_QUEUE = false;
+
+async function processGameAnimQueue() {
+  if (IS_PROCESSING_ANIM_QUEUE) return;
+  IS_PROCESSING_ANIM_QUEUE = true;
+  while (GAME_ANIM_QUEUE.length > 0) {
+    const task = GAME_ANIM_QUEUE.shift();
+    try {
+      await task();
+    } catch (err) {
+      console.error("[GameEngine] Erro ao executar anim da fila:", err);
+    }
+  }
+  IS_PROCESSING_ANIM_QUEUE = false;
+}
+
 async function sendGameAction(gameType, action, payload = {}) {
   if (action !== "call_uno") {
     if (BUSY_ACTION || IS_ANIMATING) return;
@@ -924,22 +973,33 @@ async function sendGameAction(gameType, action, payload = {}) {
     if (CURRENT_GAME && latestGame) {
       scheduleRobotTurnIfNeeded(CURRENT_GAME, latestGame);
     }
+    processGameAnimQueue();
   }
 }
 
-window.onServerGameUpdate = async (gameType, gameState) => {
-  if (CURRENT_GAME !== gameType || IS_ANIMATING || BUSY_ACTION) return;
+window.onServerGameUpdate = async (gameType, gameState, prevState = null) => {
+  if (CURRENT_GAME !== gameType) return;
   const newSeq = (gameState && gameState.action_seq) || 0;
-  if (newSeq > (LAST_ANIMATED_SEQ[gameType] || 0)) {
+  if (newSeq <= (LAST_ANIMATED_SEQ[gameType] || 0)) {
+    if (!IS_ANIMATING && !BUSY_ACTION) {
+      renderGameArena(gameType, gameState);
+    }
+    return;
+  }
+
+  GAME_ANIM_QUEUE.push(async () => {
     IS_ANIMATING = true;
     try {
       LAST_ANIMATED_SEQ[gameType] = newSeq;
-      await playTurnAnimation(gameType, null, gameState);
+      await playTurnAnimation(gameType, prevState, gameState);
     } finally {
       IS_ANIMATING = false;
     }
-  }
-  renderGameArena(gameType, gameState);
+    if (CURRENT_GAME === gameType) {
+      renderGameArena(gameType, gameState);
+    }
+  });
+  processGameAnimQueue();
 };
 
 window.onPhoneShake = () => {
@@ -1028,7 +1088,7 @@ function spawnBoardPop(stageEl, cellEl, text, cls = "gold") {
   setTimeout(() => pop.remove(), 1300);
 }
 
-function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId) {
+function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId, instant = false) {
   const stage = document.getElementById(stageId);
   const uEl = document.getElementById(uId);
   const rEl = document.getElementById(rId);
@@ -1040,13 +1100,39 @@ function positionBoardPawns(stageId, cellAttr, uPos, rPos, uId, rId) {
 
   if (uEl && uCell) {
     const p = getCellCenter(stage, uCell);
-    uEl.style.left = `${p.x + (same ? -8 : 0)}px`;
-    uEl.style.top = `${p.y + (same ? -3 : 0)}px`;
+    const targetX = Math.round(p.x + (same ? -8 : 0));
+    const targetY = Math.round(p.y + (same ? -3 : 0));
+    const isFirstTime = instant || !uEl.dataset.initialized;
+    if (isFirstTime) {
+      uEl.classList.add("pawn-instant");
+    }
+    uEl.style.setProperty("--px", `${targetX}px`);
+    uEl.style.setProperty("--py", `${targetY}px`);
+    uEl.style.left = `${targetX}px`;
+    uEl.style.top = `${targetY}px`;
+    if (isFirstTime) {
+      void uEl.offsetWidth;
+      uEl.classList.remove("pawn-instant");
+      uEl.dataset.initialized = "1";
+    }
   }
   if (rEl && rCell) {
     const p = getCellCenter(stage, rCell);
-    rEl.style.left = `${p.x + (same ? 8 : 0)}px`;
-    rEl.style.top = `${p.y + (same ? 4 : 0)}px`;
+    const targetX = Math.round(p.x + (same ? 8 : 0));
+    const targetY = Math.round(p.y + (same ? 4 : 0));
+    const isFirstTime = instant || !rEl.dataset.initialized;
+    if (isFirstTime) {
+      rEl.classList.add("pawn-instant");
+    }
+    rEl.style.setProperty("--px", `${targetX}px`);
+    rEl.style.setProperty("--py", `${targetY}px`);
+    rEl.style.left = `${targetX}px`;
+    rEl.style.top = `${targetY}px`;
+    if (isFirstTime) {
+      void rEl.offsetWidth;
+      rEl.classList.remove("pawn-instant");
+      rEl.dataset.initialized = "1";
+    }
   }
 }
 
@@ -1182,6 +1268,43 @@ function renderSnakesLadders(container, st, overridePos = null) {
     actionHtml = `<div style="text-align:center;padding:6px;font-size:0.75rem;color:#67e8f9;font-weight:700;">✨ Movendo peão pelo tabuleiro...</div>`;
   }
 
+  const existingStage = container.querySelector("#sl-stage");
+  if (existingStage && !overridePos) {
+    const tbEl = container.querySelector(".turn-banner");
+    if (tbEl) tbEl.outerHTML = turnBanner;
+    
+    const topBar = container.querySelector(".sl-top-bar");
+    if (topBar) {
+      const chips = topBar.querySelectorAll(".sl-player-chip");
+      if (chips[0]) chips[0].innerHTML = `<strong style="color:#67e8f9;">🧑 Você</strong><span>Casa <strong>${uPos}</strong> / 36</span>`;
+      if (chips[1]) chips[1].innerHTML = `<strong style="color:#d8b4fe;">🤖 Robô</strong><span>Casa <strong>${rPos}</strong> / 36</span>`;
+      const dieSlot = topBar.querySelector("#sl-die-slot");
+      if (dieSlot) {
+        dieSlot.className = `die-slot-interactive ${canRoll ? 'die-clickable pulse-glow' : ''}`;
+        dieSlot.onclick = canRoll ? () => sendGameAction('snakes_ladders','roll') : () => onGameItemClicked('snakes_ladders');
+        dieSlot.style.cursor = canRoll ? 'pointer' : 'default';
+        dieSlot.innerHTML = `
+          ${svgDie3D(dieVal, isRobotDie, isRolling)}
+          <div class="die-action-hint">
+            ${st.status === "finished" ? "" :
+              (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
+              (canRoll ? '<span class="badge-tap-roll">👆 Toque no dado</span>' :
+              '<span class="badge-robot-turn">🤖 Minha vez de jogar! (Luquinhas)</span>'))}
+          </div>
+        `;
+      }
+    }
+    
+    let actBox = container.querySelector("#sl-action-ctrls");
+    if (actBox) actBox.innerHTML = actionHtml;
+    
+    const logBox = container.querySelector(".game-log");
+    if (logBox) logBox.innerHTML = (st.log || []).map((l) => `<div>${l}</div>`).join("");
+    
+    positionBoardPawns("sl-stage", "data-sl-cell", uPos, rPos, "sl-pawn-user", "sl-pawn-robot");
+    return;
+  }
+
   container.innerHTML = `
     <div class="card" style="margin-top:0;padding:11px;">
       ${turnBanner}
@@ -1216,14 +1339,14 @@ function renderSnakesLadders(container, st, overridePos = null) {
         </div>
       </div>
 
-      ${actionHtml}
+      <div id="sl-action-ctrls">${actionHtml}</div>
       <div class="game-log">${(st.log || []).map((l) => `<div>${l}</div>`).join("")}</div>
     </div>
   `;
 
   requestAnimationFrame(() => {
     drawSnakesAndLaddersLines(ladders, slides);
-    positionBoardPawns("sl-stage", "data-sl-cell", uPos, rPos, "sl-pawn-user", "sl-pawn-robot");
+    positionBoardPawns("sl-stage", "data-sl-cell", uPos, rPos, "sl-pawn-user", "sl-pawn-robot", true);
   });
 }
 
@@ -1510,7 +1633,7 @@ function renderMonopoly(container, st, animState = null) {
       ? `<div class="turn-banner speaking-turn" style="background:rgba(245,158,11,0.18);border-color:#f59e0b;color:#fde047;"><span>🗣️ ROBÔ FALANDO...</span><span>Aguarde a narração</span></div>`
       : st.turn === "user"
       ? `<div class="turn-banner user-turn"><span>🧑 SUA VEZ! ${st.phase === "decision" ? "Decida sobre o imóvel abaixo" : "Toque nos dados no centro para rolar"}</span><span>R$ ${uCash}</span></div>`
-      : `<div class="turn-banner robot-turn" onclick="triggerRobotTurnNow('snakes_ladders')" style="cursor:pointer;" title="Toque para jogar pelo robô se desejar"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span style="font-size:0.72rem;opacity:0.85;">Aguarde ou toque ⚡</span></div>`;
+      : `<div class="turn-banner robot-turn" onclick="triggerRobotTurnNow('monopoly')" style="cursor:pointer;" title="Toque para jogar pelo robô se desejar"><span>🤖 VEZ DO ROBÔ JOGAR...</span><span style="font-size:0.72rem;opacity:0.85;">Aguarde ou toque ⚡</span></div>`;
 
   let controls = "";
   if (animState) {
@@ -1554,6 +1677,53 @@ function renderMonopoly(container, st, animState = null) {
     }
   }
 
+  const existingStage = container.querySelector("#mono-stage");
+  if (existingStage && !animState) {
+    const tbEl = container.querySelector(".turn-banner");
+    if (tbEl) tbEl.outerHTML = turnBanner;
+
+    const wallets = container.querySelector(".mono-wallets");
+    if (wallets) {
+      wallets.innerHTML = `
+        <div class="mono-wallet-card user-w">
+          <div class="mono-wallet-top">
+            <span style="color:#67e8f9;">🧑 Você</span>${st.user_jail > 0 ? `<span class="mono-jail-badge">⛓️ PRESO (${st.user_jail} rod.)</span>` : ""}
+            <span style="font-size:0.64rem;color:#94a3b8;">${userDeeds.length} imóveis</span>
+          </div>
+          <div class="mono-cash-val">R$ ${uCash}</div>
+          <div class="mono-deeds-strip">
+            ${userDeeds.map((d) => `<span class="mono-deed-dot" style="background:${d.color};" title="${d.name}"></span>`).join("") || `<span style="font-size:0.58rem;color:#64748b;">Sem escrituras</span>`}
+          </div>
+        </div>
+
+        <div class="mono-wallet-card robot-w">
+          <div class="mono-wallet-top">
+            <span style="color:#d8b4fe;">🤖 Robô</span>${st.robot_jail > 0 ? `<span class="mono-jail-badge">⛓️ PRESO (${st.robot_jail} rod.)</span>` : ""}
+            <span style="font-size:0.64rem;color:#94a3b8;">${robotDeeds.length} imóveis</span>
+          </div>
+          <div class="mono-cash-val">R$ ${rCash}</div>
+          <div class="mono-deeds-strip">
+            ${robotDeeds.map((d) => `<span class="mono-deed-dot" style="background:${d.color};" title="${d.name}"></span>`).join("") || `<span style="font-size:0.58rem;color:#64748b;">Sem escrituras</span>`}
+          </div>
+        </div>
+      `;
+    }
+
+    const boardCenter = existingStage.querySelector(".mono-center");
+    if (boardCenter) {
+      boardCenter.outerHTML = centerHtml;
+    }
+
+    let actBox = container.querySelector("#mono-action-ctrls");
+    if (actBox) actBox.innerHTML = controls;
+
+    const logBox = container.querySelector(".game-log");
+    if (logBox) logBox.innerHTML = (st.log || []).map((l) => `<div>${l}</div>`).join("");
+
+    positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot");
+    return;
+  }
+
   container.innerHTML = `
     <div class="card" style="margin-top:0;padding:10px;">
       ${turnBanner}
@@ -1593,13 +1763,13 @@ function renderMonopoly(container, st, animState = null) {
         </div>
       </div>
 
-      ${controls}
+      <div id="mono-action-ctrls">${controls}</div>
       <div class="game-log">${(st.log || []).map((l) => `<div>${l}</div>`).join("")}</div>
     </div>
   `;
 
   requestAnimationFrame(() => {
-    positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot");
+    positionBoardPawns("mono-stage", "data-mono-cell", uPos, rPos, "mono-pawn-user", "mono-pawn-robot", true);
   });
 }
 
@@ -1815,7 +1985,7 @@ function getLifeSerpentineGridPos(idx) {
   return { row: row + 1, col, goingLeft: row % 2 === 1 };
 }
 
-function positionLifeCars(uPos, rPos, uInfo, rInfo) {
+function positionLifeCars(uPos, rPos, uInfo, rInfo, instant = false) {
   const stage = document.getElementById("life-road-stage");
   const uCar = document.getElementById("life-car-user");
   const rCar = document.getElementById("life-car-robot");
@@ -1829,15 +1999,41 @@ function positionLifeCars(uPos, rPos, uInfo, rInfo) {
     const gp = getLifeSerpentineGridPos(uPos);
     uCar.innerHTML = svgLifeCar("user", uInfo, gp.goingLeft);
     const pt = getCellCenter(stage, uCell);
-    uCar.style.left = `${pt.x + (same ? -7 : 0)}px`;
-    uCar.style.top = `${pt.y + (same ? -8 : -2)}px`;
+    const targetX = Math.round(pt.x + (same ? -7 : 0));
+    const targetY = Math.round(pt.y + (same ? -8 : -2));
+    const isFirstTime = instant || !uCar.dataset.initialized;
+    if (isFirstTime) {
+      uCar.classList.add("pawn-instant");
+    }
+    uCar.style.setProperty("--px", `${targetX}px`);
+    uCar.style.setProperty("--py", `${targetY}px`);
+    uCar.style.left = `${targetX}px`;
+    uCar.style.top = `${targetY}px`;
+    if (isFirstTime) {
+      void uCar.offsetWidth;
+      uCar.classList.remove("pawn-instant");
+      uCar.dataset.initialized = "1";
+    }
   }
   if (rCar && rCell) {
     const gp = getLifeSerpentineGridPos(rPos);
     rCar.innerHTML = svgLifeCar("robot", rInfo, gp.goingLeft);
     const pt = getCellCenter(stage, rCell);
-    rCar.style.left = `${pt.x + (same ? 7 : 0)}px`;
-    rCar.style.top = `${pt.y + (same ? 8 : 2)}px`;
+    const targetX = Math.round(pt.x + (same ? 7 : 0));
+    const targetY = Math.round(pt.y + (same ? 8 : 2));
+    const isFirstTime = instant || !rCar.dataset.initialized;
+    if (isFirstTime) {
+      rCar.classList.add("pawn-instant");
+    }
+    rCar.style.setProperty("--px", `${targetX}px`);
+    rCar.style.setProperty("--py", `${targetY}px`);
+    rCar.style.left = `${targetX}px`;
+    rCar.style.top = `${targetY}px`;
+    if (isFirstTime) {
+      void rCar.offsetWidth;
+      rCar.classList.remove("pawn-instant");
+      rCar.dataset.initialized = "1";
+    }
   }
 }
 
@@ -1970,6 +2166,79 @@ function renderLife(container, st, animOverride = null) {
 
   const canSpin = (st.turn === "user" && st.phase === "spin" && !window.IS_ROBOT_SPEAKING && !animOverride && st.status !== "finished");
 
+  const existingStage = container.querySelector("#life-road-stage");
+  if (existingStage && !animOverride && st.phase !== "choose_path") {
+    const tbEl = container.querySelector(".turn-banner");
+    if (tbEl) tbEl.outerHTML = turnBanner;
+
+    const profiles = container.querySelector(".life-profiles");
+    if (profiles) {
+      profiles.innerHTML = `
+        <div class="life-profile-card u-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#67e8f9;font-size:0.76rem;">🚙 Você</strong>
+            <span>${u.married ? "💍" : ""}${u.pet ? "🐶" : ""}${u.house ? u.house.emoji : ""}</span>
+          </div>
+          <div style="font-size:0.64rem;color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${u.career || "-"}</div>
+          <div class="life-badges-row">
+            <span class="life-pill" style="color:#fde68a;">💵 R$${u.cash}</span>
+            <span class="life-pill" style="color:#6ee7b7;">💼 +R$${u.salary}</span>
+            <span class="life-pill" style="color:#f9a8d4;">😊 ${u.joy}</span>
+          </div>
+        </div>
+
+        <div class="life-profile-card r-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong style="color:#d8b4fe;font-size:0.76rem;">🛸 Robô</strong>
+            <span>${r.married ? "💍" : ""}${r.house ? r.house.emoji : ""}</span>
+          </div>
+          <div style="font-size:0.64rem;color:#cbd5e1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.career_emoji || "🤖"} ${r.career}</div>
+          <div class="life-badges-row">
+            <span class="life-pill" style="color:#fde68a;">💵 R$${r.cash}</span>
+            <span class="life-pill" style="color:#6ee7b7;">💼 +R$${r.salary}</span>
+            <span class="life-pill" style="color:#f9a8d4;">😊 ${r.joy}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    const wheelBox = container.querySelector(".life-wheel-box");
+    if (wheelBox) {
+      wheelBox.className = `life-wheel-box ${canSpin ? 'wheel-clickable pulse-glow' : ''}`;
+      wheelBox.onclick = canSpin ? () => sendGameAction('life','spin') : () => onGameItemClicked('life');
+      wheelBox.style.cursor = canSpin ? 'pointer' : 'default';
+    }
+
+    const hubEl = container.querySelector("#life-wheel-hub");
+    if (hubEl) hubEl.textContent = hubLabel;
+
+    const hintEl = container.querySelector(".life-wheel-stage .die-action-hint");
+    if (hintEl) {
+      hintEl.innerHTML = st.status === "finished" ? "" :
+        (window.IS_ROBOT_SPEAKING ? '<span class="badge-speaking">🗣️ Robô falando...</span>' :
+        (canSpin ? '<span class="badge-tap-roll">👆 Toque na roleta para girar</span>' :
+        '<span class="badge-robot-turn">🤖 Minha vez de jogar! (Luquinhas)</span>'));
+    }
+
+    const evtCard = container.querySelector(".life-event-card");
+    if (evtCard) {
+      evtCard.innerHTML = `
+        <div style="font-size:0.62rem;text-transform:uppercase;letter-spacing:0.04em;color:#94a3b8;font-weight:800;">Último Acontecimento</div>
+        <div style="font-size:0.84rem;font-weight:900;color:#fff;margin:3px 0;">${eventTitle}</div>
+        <div style="font-size:0.7rem;color:#cbd5e1;line-height:1.32;">${eventSub}</div>
+      `;
+    }
+
+    let actBox = container.querySelector("#life-action-ctrls");
+    if (actBox) actBox.innerHTML = actionBlock;
+
+    const logBox = container.querySelector(".game-log");
+    if (logBox) logBox.innerHTML = (st.log || []).map((l) => `<div>${l}</div>`).join("");
+
+    positionLifeCars(uPos, rPos, u, r);
+    return;
+  }
+
   container.innerHTML = `
     <div class="card" style="margin-top:0;padding:10px;">
       ${turnBanner}
@@ -2034,7 +2303,7 @@ function renderLife(container, st, animOverride = null) {
         </div>
       </div>
 
-      ${actionBlock}
+      <div id="life-action-ctrls">${actionBlock}</div>
 
       <!-- Estrada da Vida em Serpentina com Carros Animados -->
       <div class="life-road-map board-stage-wrap" id="life-road-stage">
@@ -2052,7 +2321,7 @@ function renderLife(container, st, animOverride = null) {
 
   requestAnimationFrame(() => {
     drawLifeRoadHighwaySVG();
-    positionLifeCars(uPos, rPos, u, r);
+    positionLifeCars(uPos, rPos, u, r, true);
   });
 }
 
@@ -3211,19 +3480,23 @@ async function animateUnoTurn(container, prevState, nextState) {
       discardPileEl.classList.add("uno-card-bounce");
       setTimeout(() => discardPileEl.classList.remove("uno-card-bounce"), 500);
 
+      let waitExtra = 220;
       if (evt.card.color === "wild") {
         if (typeof GameSFX !== "undefined" && GameSFX.wildBoom) GameSFX.wildBoom();
         spawnUnoColorWave(layer, discardCenter, evt.color || "wild");
+        waitExtra = 650;
       } else if (evt.effect === "skip") {
         if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
         const skipTargetPos = getPlayerCenter(evt.target);
         spawnUnoEffectStamp(layer, skipTargetPos, "🚫 BLOQUEADO!");
+        waitExtra = 750;
       } else if (evt.effect === "reverse") {
         if (typeof GameSFX !== "undefined" && GameSFX.skip) GameSFX.skip();
         spawnUnoEffectStamp(layer, tableCenter, "⇄ INVERTIDO!");
+        waitExtra = 750;
       }
 
-      await new Promise(r => setTimeout(r, 180));
+      await new Promise(r => setTimeout(r, waitExtra));
 
       // Se a jogada gerou compra forçada (+2 ou +4)
       if (evt.target && (evt.drawn_count > 0 || (evt.drawn_cards && evt.drawn_cards.length > 0))) {
@@ -3277,8 +3550,8 @@ async function animateUnoTurn(container, prevState, nextState) {
       spawnUnoEffectStamp(layer, callPos, "🔔 UNO!");
       await new Promise(r => setTimeout(r, 450));
     }
-  } finally {
-    IS_ANIMATING = false;
+  } catch (err) {
+    console.error("[animateUnoTurn] Erro:", err);
   }
 }
 
@@ -3570,7 +3843,7 @@ function sendMillionaireAction(action) {
   sendGameAction("millionaire", action, {});
   setTimeout(() => {
     window.MILLIONAIRE_BUSY_ANSWER = false;
-    if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+    if (CURRENT_GAME === "millionaire" && !IS_ANIMATING && window.APP_STATE.activeGames[CURRENT_GAME]) {
       renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
     }
   }, 1200);
@@ -3603,7 +3876,7 @@ function sendMillionaireAnswer(index) {
   sendGameAction("millionaire", "answer", { option_index: index });
   setTimeout(() => {
     window.MILLIONAIRE_BUSY_ANSWER = false;
-    if (CURRENT_GAME && window.APP_STATE.activeGames[CURRENT_GAME]) {
+    if (CURRENT_GAME === "millionaire" && !IS_ANIMATING && window.APP_STATE.activeGames[CURRENT_GAME]) {
       renderGameArena(CURRENT_GAME, window.APP_STATE.activeGames[CURRENT_GAME]);
     }
   }, 1500);
