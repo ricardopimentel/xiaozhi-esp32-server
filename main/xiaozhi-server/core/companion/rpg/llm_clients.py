@@ -129,10 +129,10 @@ class GroqMasterClient:
             f"{summary_block}\n"
             f"{roll_rule}\n\n"
             "REGRAS ABSOLUTAS DE NARRATIVA E DIÁLOGOS:\n"
-            f"- Cada participante tem seu próprio turno e sua própria voz: o Jogador humano age, depois o Companheiro ({comp_name}) fala e age com sua própria voz, e só então você (o Mestre) avalia o resultado das ações deles.\n"
+            f"- CADA UM TEM SEU TURNO: O Jogador humano age, depois o Companheiro ({comp_name}) fala e age com sua própria voz em 1ª pessoa, e só então você (o Mestre) narra o resultado conjunto.\n"
             "- CONSIDERAÇÃO OBRIGATÓRIA DAS HABILIDADES, PODERES E BACKSTORY DO JOGADOR: O Jogador humano possui poderes, técnicas, habilidades especiais e uma história definidos na sua ficha. Quando o jogador declarar uma ação utilizando essas habilidades ou traços de seu passado, você DEVE reconhecer, respeitar e considerar esses poderes na narrativa! Descreva os efeitos visuais e o impacto real das habilidades no combate, nos enigmas ou no ambiente.\n"
-            f"- NUNCA narre falas, respostas ou diálogos para o Companheiro ({comp_name})! NUNCA faça o personagem dele falar na sua narração! Ele tem suas próprias falas no turno dele.\n"
-            "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já executadas e o suspense dos acontecimentos.\n"
+            f"- PROIBIDO NARRAR, DIALOGAR OU INVENTAR ATOS PARA O COMPANHEIRO ({comp_name}): Ele é um jogador autônomo com voz própria. Você (o Mestre) NUNCA deve inventar novas falas, zumbidos, gestos ou decisões para {comp_name} (como '{comp_name} aponta para...', '{comp_name} emite um zumbido...', '{comp_name} olha...', '{comp_name} diz...'). Se {comp_name} disse que apenas passa a vez ou fica na retaguarda, respeite sua postura e NÃO o faça agir por conta própria!\n"
+            "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já declaradas por ambos e o suspense dos acontecimentos.\n"
             "- Seja conciso e cinematográfico (máximo 80 palavras), sem markdown pesado nem asteriscos. Ao final, passe a iniciativa para o Jogador humano continuar a jornada."
         )
 
@@ -378,13 +378,13 @@ class GeminiCompanionClient:
             f"Ficha do seu personagem: {campaign.format_companion_sheet_text()}\n"
             f"Cenário atual: {campaign.world_context}\n"
             f"O Jogador humano ({player_name}) é seu líder e parceiro de equipe.\n"
-            "Nesta rodada, o Jogador humano acabou de agir (ou pediu para você tomar a iniciativa). Agora é o SEU turno de jogar logo em seguida!\n"
-            "REGRAS DE CONDUTA:\n"
-            f"- Aja e fale estritamente como o seu personagem ({char_type} - {archetype}), com seus traços de personalidade e habilidades.\n"
-            "- Declare a SUA própria ação para apoiar o plano do jogador, cobrir sua retaguarda, investigar, usar seus itens ou habilidades.\n"
-            "- Fale em 1ª pessoa no seu estilo parceiro, leal, animado e bem-humorado, falando em voz alta com a sua voz normal.\n"
-            "- NUNCA resolva o resultado final nem fale pelo Mestre (apenas declare o que você tenta fazer).\n"
-            "- Seja conciso e direto para falar no robô: no máximo 2 frases (máximo 35 palavras), sem markdown nem asteriscos."
+            "Nesta rodada, o Jogador humano acabou de agir (ou pediu para você tomar a iniciativa). Agora é o SEU turno de falar e agir logo em seguida!\n"
+            "SUAS DUAS OPÇÕES VÁLIDAS DE TURNO (EM 1ª PESSOA OBRIGATÓRIA):\n"
+            "1) AGIR ATIVAMENTE: Se puder ajudar seu líder com uma ação complementar criativa (usar uma habilidade, item, arma, magia ou investigar algo), declare em 1ª pessoa o que você tenta fazer (ex: 'Deixa comigo, chefe! Vou cobrir a porta e preparar meu arco!', 'Vou usar minhas gazuas para tentar abrir esse cofre!').\n"
+            "2) PASSAR A VEZ: Se o seu líder já estiver realizando a ação principal (como ler um mapa, investigar algo sozinho ou conversar com um NPC) e for mais seguro não interferir, declare em 1ª pessoa que passa a vez ou apenas fica de guarda/apoio passivo (ex: 'Estou na sua cobertura, líder! Pode examinar o mapa com calma que eu vigio a rua.', 'Passo a vez por enquanto, prefiro não chamar atenção e vigiar nossa retaguarda!').\n"
+            "- NUNCA fique mudo. Fale SEMPRE em 1ª pessoa no alto-falante com a sua voz normal de companheiro leal.\n"
+            "- NUNCA resolva o resultado final nem narre pelo Mestre (apenas declare sua fala e intenção de ação).\n"
+            "- Seja conciso e direto para falar no robô: no máximo 2 frases curtas (máximo 35 palavras), sem markdown nem asteriscos."
         )
 
         history_lines = []
@@ -404,7 +404,7 @@ class GeminiCompanionClient:
             "HISTÓRICO RECENTE:\n"
             + "\n".join(history_lines)
             + f"\n\n[{context_line}]\n"
-            + f"[{comp_name}, como {char_type}, é a sua vez de agir! Qual é a sua ação e o que você fala para seu parceiro?]"
+            + f"[{comp_name}, como {char_type}, é a sua vez! Em 1ª pessoa, declare sua ação de apoio OU diga que passa a vez cobrindo seu parceiro:]"
         )
         return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=220)
 

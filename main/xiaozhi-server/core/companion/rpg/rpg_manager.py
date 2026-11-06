@@ -113,7 +113,7 @@ class RPGSessionManager:
             if spk == "gm":
                 msgs.append({"role": "assistant", "content": content})
             elif spk == "companion":
-                msgs.append({"role": "user", "content": f"[Companheiro Robô {spk_name}]: {content}"})
+                msgs.append({"role": "user", "content": f"[Companheiro {spk_name}]: {content}"})
             elif spk == "player":
                 msgs.append({"role": "user", "content": f"[Jogador {spk_name}]: {content}"})
             else:
