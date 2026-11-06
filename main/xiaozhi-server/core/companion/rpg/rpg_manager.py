@@ -259,6 +259,44 @@ class RPGSessionManager:
                 **self.get_state_for_user(uid),
             }
 
+    def _is_companion_called(self, text: str, comp_name: str) -> bool:
+        if not text:
+            return False
+        clean = text.lower().strip()
+        comp = (comp_name or "Luquinhas").lower().strip()
+
+        # Nome do companheiro ou variação (ex: "luquinhas", "luquinha")
+        base_name = comp.rstrip("s")
+        if re.search(rf"\b{re.escape(base_name)}(?:s)?\b", clean):
+            return True
+
+        # Chamados explícitos ao parceiro/companheiro pedindo informação, ajuda em combate ou fuga
+        direct_calls = [
+            r"\bmeu companheiro\b",
+            r"\bcompanheiro\b",
+            r"\bme ajuda\b",
+            r"\bnos ajude\b",
+            r"\bajuda a gente\b",
+            r"\bajuda aí\b",
+            r"\bajude aqui\b",
+            r"\bme dá uma mão\b",
+            r"\bo que você acha\b",
+            r"\bo que acha\b",
+            r"\bvocê sabe\b",
+            r"\bvocê tem\b",
+            r"\busa sua magia\b",
+            r"\busa seu poder\b",
+            r"\busa sua habilidade\b",
+            r"\bpra gente fugir\b",
+            r"\bpara fugir\b",
+            r"\bna fuga\b",
+            r"\bna luta\b",
+        ]
+        for pat in direct_calls:
+            if re.search(pat, clean):
+                return True
+        return False
+
     async def handle_player_input(
         self,
         user_id: str,
@@ -303,28 +341,41 @@ class RPGSessionManager:
             campaign.recent_history.append(entry)
             campaign.display_log.append(entry)
 
-            # FLUXO DA RODADA: Player Humano -> Robô Acompanhante -> Mestre
-            # 1. Transita para COMPANION_TURN para Luquinhas agir
-            campaign.turn_phase = TurnPhase.COMPANION_TURN.value
-            campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está decidindo como agir com você..."})
+            # Verifica se o jogador se dirigiu ou pediu ajuda explicitamente ao Luquinhas
+            called_companion = self._is_companion_called(clean_text, comp_name)
 
-            # 2. Luquinhas joga seu próprio turno e fala no robô com sua voz normal
-            comp_action = await self._execute_companion_turn(campaign, player_action=clean_text)
+            if called_companion:
+                # O Jogador chamou o Luquinhas para pedir informação, ajuda na luta ou fuga
+                campaign.turn_phase = TurnPhase.COMPANION_TURN.value
+                campaign.action_seq += 1
+                await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está respondendo ao seu chamado..."})
 
-            # 3. Transita para GM_TURN para o Mestre julgar ambas as ações
-            campaign.turn_phase = TurnPhase.GM_TURN.value
-            campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando as ações da dupla..."})
+                # Luquinhas fala em 1ª pessoa no alto-falante com sua voz de companheiro
+                comp_action = await self._execute_companion_turn(campaign, player_action=clean_text)
 
-            # 4. Mestre narra o desfecho da rodada no App
-            await self._execute_gm_turn(
-                campaign=campaign,
-                allow_dice=True,
-                actor_label=f"{player_name} & {comp_name}",
-            )
+                # Mestre narra o desfecho da ação conjunta
+                campaign.turn_phase = TurnPhase.GM_TURN.value
+                campaign.action_seq += 1
+                await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando as consequências..."})
 
-            # 5. Transita estritamente de volta para PLAYER_TURN para a próxima rodada
+                await self._execute_gm_turn(
+                    campaign=campaign,
+                    allow_dice=True,
+                    actor_label=f"{player_name} & {comp_name}",
+                )
+            else:
+                # Luquinhas NÃO foi chamado: fica apenas ouvindo atentamente sem interromper o turno!
+                campaign.turn_phase = TurnPhase.GM_TURN.value
+                campaign.action_seq += 1
+                await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está narrando os acontecimentos..."})
+
+                await self._execute_gm_turn(
+                    campaign=campaign,
+                    allow_dice=True,
+                    actor_label=player_name,
+                )
+
+            # Transita estritamente de volta para PLAYER_TURN para a próxima rodada
             campaign.turn_phase = TurnPhase.PLAYER_TURN.value
             campaign.action_seq += 1
             self.store.save(campaign)
@@ -354,12 +405,12 @@ class RPGSessionManager:
             comp_name = (campaign.companion_sheet or {}).get("name", "Luquinhas")
             now_ms = int(time.time() * 1000)
 
-            # Registra que o jogador passou a vez para o companheiro agir
+            # Registra que o jogador pediu a ajuda/iniciativa do companheiro
             pass_entry = {
                 "role": "user",
                 "speaker": "player",
                 "speaker_name": player_name,
-                "content": f"[Passou a vez para {comp_name} tomar a iniciativa nesta rodada]",
+                "content": f"[Pediu a ajuda e conselho de {comp_name} nesta situação]",
                 "source": "app",
                 "timestamp": now_ms,
             }
@@ -368,13 +419,13 @@ class RPGSessionManager:
 
             campaign.turn_phase = TurnPhase.COMPANION_TURN.value
             campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} assumiu a dianteira!"})
+            await self._broadcast_rpg_state(uid, {"status_hint": f"{comp_name} está preparando uma resposta para você..."})
 
             comp_action = await self._execute_companion_turn(campaign, player_action="")
 
             campaign.turn_phase = TurnPhase.GM_TURN.value
             campaign.action_seq += 1
-            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando a ação de Luquinhas..."})
+            await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está avaliando o apoio de Luquinhas..."})
 
             await self._execute_gm_turn(
                 campaign=campaign,

@@ -129,10 +129,10 @@ class GroqMasterClient:
             f"{summary_block}\n"
             f"{roll_rule}\n\n"
             "REGRAS ABSOLUTAS DE NARRATIVA E DIÁLOGOS:\n"
-            f"- CADA UM TEM SEU TURNO: O Jogador humano age, depois o Companheiro ({comp_name}) fala e age com sua própria voz em 1ª pessoa, e só então você (o Mestre) narra o resultado conjunto.\n"
+            f"- O PROTAGONISTA É O JOGADOR HUMANO: O foco central da narrativa é sempre a ação e decisão do Jogador humano. O companheiro ({comp_name}) é um aliado leal que fica ouvindo silenciosamente e só age quando o Jogador pedir diretamente sua ajuda, conselho, suporte em luta ou fuga.\n"
             "- CONSIDERAÇÃO OBRIGATÓRIA DAS HABILIDADES, PODERES E BACKSTORY DO JOGADOR: O Jogador humano possui poderes, técnicas, habilidades especiais e uma história definidos na sua ficha. Quando o jogador declarar uma ação utilizando essas habilidades ou traços de seu passado, você DEVE reconhecer, respeitar e considerar esses poderes na narrativa! Descreva os efeitos visuais e o impacto real das habilidades no combate, nos enigmas ou no ambiente.\n"
-            f"- PROIBIDO NARRAR, DIALOGAR OU INVENTAR ATOS PARA O COMPANHEIRO ({comp_name}): Ele é um jogador autônomo com voz própria. Você (o Mestre) NUNCA deve inventar novas falas, zumbidos, gestos ou decisões para {comp_name} (como '{comp_name} aponta para...', '{comp_name} emite um zumbido...', '{comp_name} olha...', '{comp_name} diz...'). Se {comp_name} disse que apenas passa a vez ou fica na retaguarda, respeite sua postura e NÃO o faça agir por conta própria!\n"
-            "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já declaradas por ambos e o suspense dos acontecimentos.\n"
+            f"- PROIBIDO INVENTAR AÇÕES OU FALAS PARA O COMPANHEIRO ({comp_name}): Ele tem voz própria. Se {comp_name} não falou nesta rodada, ele simplesmente permanece atento como companheiro silencioso ouvindo tudo. NUNCA invente ações mirabolantes, falas ou gestos forçados para ele.\n"
+            "- Concentre-se estritamente em narrar o ambiente, os NPCs, as consequências reais das ações declaradas e o suspense dos acontecimentos.\n"
             "- Desenvolva a narrativa de forma rica, cinematográfica e completa (cerca de 130 a 180 palavras), sem markdown pesado nem asteriscos. NUNCA corte frases ou pensamentos pela metade; termine sua narração com clareza, passando a iniciativa para a próxima ação do Jogador humano."
         )
 
@@ -385,14 +385,14 @@ class GeminiCompanionClient:
             f"Você é {comp_name}, interpretando seu personagem ({char_type} - {archetype}) na campanha de RPG.\n"
             f"Ficha do seu personagem: {campaign.format_companion_sheet_text()}\n"
             f"Cenário atual: {campaign.world_context}\n"
-            f"O Jogador humano ({player_name}) é seu líder e parceiro de equipe.\n"
-            "Nesta rodada, o Jogador humano acabou de agir (ou pediu para você tomar a iniciativa). Agora é o SEU turno de falar e agir logo em seguida!\n"
-            "SUAS DUAS OPÇÕES VÁLIDAS DE TURNO (EM 1ª PESSOA OBRIGATÓRIA):\n"
-            "1) AGIR ATIVAMENTE: Se puder ajudar seu líder com uma ação complementar criativa (usar uma habilidade, item, arma, magia ou investigar algo), declare em 1ª pessoa o que você tenta fazer (ex: 'Deixa comigo, chefe! Vou cobrir a porta e preparar meu arco!', 'Vou usar minhas gazuas para tentar abrir esse cofre!').\n"
-            "2) PASSAR A VEZ: Se o seu líder já estiver realizando a ação principal (como ler um mapa, investigar algo sozinho ou conversar com um NPC) e for mais seguro não interferir, declare em 1ª pessoa que passa a vez ou apenas fica de guarda/apoio passivo (ex: 'Estou na sua cobertura, líder! Pode examinar o mapa com calma que eu vigio a rua.', 'Passo a vez por enquanto, prefiro não chamar atenção e vigiar nossa retaguarda!').\n"
-            "- NUNCA fique mudo. Fale SEMPRE em 1ª pessoa no alto-falante com a sua voz normal de companheiro leal.\n"
-            "- NUNCA resolva o resultado final nem narre pelo Mestre (apenas declare sua fala e intenção de ação).\n"
-            "- Fale de forma expressiva, completa e natural (cerca de 40 a 70 palavras), sem markdown nem asteriscos. Conclua sua fala com clareza sem cortar palavras nem pensamentos no meio!"
+            f"SEU PARCEIRO E LÍDER: O Jogador humano se chama '{player_name}'.\n"
+            "REGRAS CRÍTICAS DE CONTEXTO E IDENTIDADE (SIGA À RISCA):\n"
+            f"1) Você está respondendo DIRETAMENTE ao seu parceiro {player_name}. Dirija-se a ele pelo nome '{player_name}' ou de forma amiga e leal ('parceiro', 'amigo').\n"
+            f"2) NUNCA confunda {player_name} com NPCs! Se houver outros personagens na história (como um Capitão, Mercador, Guarda, Taverneiro ou Elfo), esses nomes e títulos são dos NPCs, NÃO de {player_name}! NUNCA chame {player_name} de 'Capitão' a menos que essa seja a classe dele.\n"
+            f"3) NUNCA fale de {player_name} na terceira pessoa (NUNCA diga coisas como 'Enquanto {player_name} faz X, eu faço Y'). Fale SEMPRE em 1ª pessoa conversando DIRETAMENTE com ele (ex: '{player_name}, pelo que conheço desse mapa...', 'Deixa comigo, {player_name}! Vou cobrir sua retaguarda com...', 'Eu vou te ajudar a despistar os guardas!').\n"
+            f"4) O Jogador {player_name} chamou você diretamente nesta rodada para pedir ajuda, uma informação, ou suporte em luta ou fuga. Responda com foco exatamente no que ele pediu usando as perícias e itens da sua ficha.\n"
+            "- NUNCA resolva o resultado final nem narre pelo Mestre (apenas declare sua fala e sua tentativa de ação em 1ª pessoa).\n"
+            "- Fale de forma expressiva, natural e completa (cerca de 35 a 65 palavras), sem markdown nem asteriscos. Conclua seu raciocínio com clareza."
         )
 
         history_lines = []
@@ -403,16 +403,16 @@ class GeminiCompanionClient:
             history_lines.append(f"{spk}: {h.get('content', '')}")
 
         context_line = (
-            f"O Jogador {player_name} acabou de agir: \"{player_action}\""
+            f"O Jogador {player_name} chamou você diretamente: \"{player_action}\""
             if player_action
-            else f"{player_name} pediu para você tomar a iniciativa nesta rodada!"
+            else f"{player_name} pediu expressamente a sua ajuda e iniciativa nesta cena!"
         )
 
         usr_prompt = (
             "HISTÓRICO RECENTE:\n"
             + "\n".join(history_lines)
             + f"\n\n[{context_line}]\n"
-            + f"[{comp_name}, como {char_type}, é a sua vez! Em 1ª pessoa, declare sua ação de apoio OU diga que passa a vez cobrindo seu parceiro:]"
+            + f"[{comp_name}, responda em 1ª pessoa DIRETAMENTE para {player_name}, dando a informação solicitada ou executando o suporte de combate/fuga:]"
         )
         return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=512)
 
@@ -424,10 +424,10 @@ class GeminiCompanionClient:
         sys_prompt = (
             f"Você é {comp_name}, interpretando seu personagem ({char_type}) na campanha de RPG.\n"
             f"Ficha: {campaign.format_companion_sheet_text()}\n"
+            f"Seu parceiro humano se chama '{player_name}'. NUNCA confunda o nome dele com NPCs ou títulos de NPCs.\n"
             "O Mestre acabou de apresentar o cenário inicial da aventura. "
-            "Cumprimente seu parceiro humano de forma animada, mostre que você e seus equipamentos estão prontos para a jornada, "
-            "e pergunte o que farão primeiro.\n"
-            "Fale em 1ª pessoa com sua fala parceira, curto e direto (máximo 30 palavras), sem markdown nem asteriscos."
+            f"Cumprimente {player_name} de forma animada e leal em 1ª pessoa, mostre que está pronto com seus equipamentos e pergunte o que farão primeiro.\n"
+            "Fale em 1ª pessoa com sua fala parceira, curto e direto (máximo 25 palavras), sem markdown nem asteriscos."
         )
         usr_prompt = (
             f"Cenário narrado pelo Mestre: {gm_intro[:200]}\n\n"

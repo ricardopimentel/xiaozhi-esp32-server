@@ -4602,8 +4602,12 @@ async function submitRpgPlayerAction() {
   AI_RPG_BUSY = true;
 
   // Atualização otimista imediata na tela
-  camp.turn_phase = "GM_TURN";
-  rpgState.status_hint = "O Mestre está avaliando sua ação...";
+  const compNameRef = (camp.companion_sheet && camp.companion_sheet.name) || "Luquinhas";
+  const isCompanionCalled = /\b(?:luquinha|luquinhas|companheiro|me ajuda|ajuda|socorro|fugir|luta|o que você acha)\b/i.test(text);
+  camp.turn_phase = isCompanionCalled ? "COMPANION_TURN" : "GM_TURN";
+  rpgState.status_hint = isCompanionCalled
+    ? `${compNameRef} está respondendo ao seu chamado...`
+    : "O Mestre está avaliando sua ação...";
   renderAiRpg();
 
   const res = await apiPost("/api/app/rpg/action", {
@@ -4632,7 +4636,7 @@ async function passRpgTurnToCompanion() {
   if (!camp) return;
 
   if (camp.turn_phase !== "PLAYER_TURN") {
-    showToast("⏳ Só é possível passar a vez no seu turno!");
+    showToast("⏳ Só é possível pedir ajuda no seu turno!");
     return;
   }
 
@@ -4640,7 +4644,7 @@ async function passRpgTurnToCompanion() {
   AI_RPG_BUSY = true;
   const compName = (camp.companion_sheet && camp.companion_sheet.name) || "Luquinhas";
   camp.turn_phase = "COMPANION_TURN";
-  rpgState.status_hint = `${compName} (Gemini) está bolando uma ação criativa...`;
+  rpgState.status_hint = `${compName} está preparando uma resposta para você...`;
   renderAiRpg();
 
   const res = await apiPost("/api/app/rpg/action", {
@@ -5045,7 +5049,7 @@ function renderAiRpg() {
             class="input-dark"
             rows="2"
             maxlength="400"
-            placeholder="${isPlayerTurn ? "O que você faz? (ou fale direto com o robô!)" : "Aguardando resolução do turno..."}"
+            placeholder="${isPlayerTurn ? "O que você faz? (ou chame: 'Luquinhas, me ajuda aqui!')..." : "Aguardando resolução do turno..."}"
             style="flex:1;resize:none;font-size:0.83rem;line-height:1.35;"
             ${!isPlayerTurn ? "disabled" : ""}
           ></textarea>
@@ -5066,7 +5070,7 @@ function renderAiRpg() {
           onclick="passRpgTurnToCompanion()"
           ${!isPlayerTurn ? "disabled" : ""}
         >
-          🤖 Deixar ${escapeHtml(compName)} tomar a iniciativa nesta rodada
+          🤝 Pedir Ajuda ou Opinião de ${escapeHtml(compName)}
         </button>
       </div>
     </div>
