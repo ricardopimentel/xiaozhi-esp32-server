@@ -133,14 +133,14 @@ class GroqMasterClient:
             "- CONSIDERAÇÃO OBRIGATÓRIA DAS HABILIDADES, PODERES E BACKSTORY DO JOGADOR: O Jogador humano possui poderes, técnicas, habilidades especiais e uma história definidos na sua ficha. Quando o jogador declarar uma ação utilizando essas habilidades ou traços de seu passado, você DEVE reconhecer, respeitar e considerar esses poderes na narrativa! Descreva os efeitos visuais e o impacto real das habilidades no combate, nos enigmas ou no ambiente.\n"
             f"- PROIBIDO NARRAR, DIALOGAR OU INVENTAR ATOS PARA O COMPANHEIRO ({comp_name}): Ele é um jogador autônomo com voz própria. Você (o Mestre) NUNCA deve inventar novas falas, zumbidos, gestos ou decisões para {comp_name} (como '{comp_name} aponta para...', '{comp_name} emite um zumbido...', '{comp_name} olha...', '{comp_name} diz...'). Se {comp_name} disse que apenas passa a vez ou fica na retaguarda, respeite sua postura e NÃO o faça agir por conta própria!\n"
             "- Concentre-se estritamente em narrar o ambiente, os inimigos, os obstáculos, o resultado das ações já declaradas por ambos e o suspense dos acontecimentos.\n"
-            "- Seja conciso e cinematográfico (máximo 80 palavras), sem markdown pesado nem asteriscos. Ao final, passe a iniciativa para o Jogador humano continuar a jornada."
+            "- Desenvolva a narrativa de forma rica, cinematográfica e completa (cerca de 130 a 180 palavras), sem markdown pesado nem asteriscos. NUNCA corte frases ou pensamentos pela metade; termine sua narração com clareza, passando a iniciativa para a próxima ação do Jogador humano."
         )
 
     async def chat_completion(
         self,
         messages: List[Dict[str, str]],
         temperature: float = 0.75,
-        max_tokens: int = 420,
+        max_tokens: int = 900,
         preserve_roll_tag: bool = True,
     ) -> str:
         candidates = self._get_candidates()
@@ -285,35 +285,43 @@ class GeminiCompanionClient:
         theme: str = "medieval",
     ) -> Dict[str, Any]:
         sys_prompt = (
-            "Você é um designer de RPG criativo que gera fichas completas e balanceadas de personagens em formato JSON puro (sem markdown) em Português do Brasil."
+            "Você é um designer de RPG de fantasia medieval clássica criativo que gera fichas completas e balanceadas de personagens em formato JSON puro (sem markdown) em Português do Brasil."
         )
         usr_prompt = (
             f"Crie a ficha de personagem de RPG para '{pet_name}', o leal companheiro de aventuras do jogador '{player_sheet.get('name', 'Líder')}' "
             f"({player_sheet.get('archetype', 'Aventureiro')}).\n"
             f"Cenário da campanha ({theme}): {world_context}\n\n"
-            "DIRETRIZ IMPORTANTE:\n"
-            "- O companheiro NÃO precisa ser um robô! Ele tem liberdade criativa total para ser um humano, um elfo, um anão, um animal leal ou mágico (ex: lobo inteligente, falcão, cão de caça), uma fera mística, um ser elemental ou qualquer arquétipo marcante que combine com o cenário!\n"
-            "- Escolha com criatividade a raça/tipo e classe adequados ao mundo.\n\n"
+            "REGRA ABSOLUTA E OBRIGATÓRIA:\n"
+            "- Luquinhas NUNCA PODE SER UM ROBÔ, AUTÔMATO, MÁQUINA OU CIBORGUE! Este é um RPG de fantasia medieval clássica épica.\n"
+            "- Luquinhas DEVE SER OBRIGATORIAMENTE um ser vivo da fantasia: pode ser um Elfo, Anão, Humano (escudeiro, ladino, aprendiz de mago), Halfling/Hobbit, Gnomo, ou um Animal leal/místico com inteligência própria (ex: Lobo sábio, Cão de caça fiel, Falcão arcano, Corvo místico, Urso protetor).\n"
+            "- Seja muito criativo e detalhado com a raça/espécie, classe medieval, habilidade especial única e inventário útil.\n\n"
             "Retorne ESTRITAMENTE um objeto JSON válido com estas chaves:\n"
             '{\n'
             f'  "name": "{pet_name}",\n'
-            '  "character_type": "Raça ou tipo do personagem (ex: Elfo, Humano, Lobo Místico, Anão, etc.)",\n'
-            '  "archetype": "Classe/papel temático criativo (ex: Arqueiro Rastreador, Guerreiro Guardião, Mago Curandeiro)",\n'
+            '  "character_type": "Raça ou espécie viva (ex: Elfo Patrulheiro, Lobo Místico, Humano Escudeiro, Anão Guerreiro)",\n'
+            '  "archetype": "Classe/papel temático criativo (ex: Arqueiro Rastreador, Guardião Fiel, Curandeiro Natural)",\n'
             '  "hp": 18,\n'
             '  "max_hp": 18,\n'
-            '  "special_ability": "Uma habilidade única e divertida",\n'
-            '  "inventory": ["Item 1", "Item 2"],\n'
-            '  "personality": "Leal, corajoso, bem-humorado e parceiro inseparável do líder"\n'
+            '  "special_ability": "Descrição rica e detalhada da habilidade especial mágica ou de combate",\n'
+            '  "inventory": ["Item 1", "Item 2", "Item 3", "Item 4"],\n'
+            '  "personality": "Traços marcantes de personalidade (leal, bem-humorado, perspicaz e protetor do líder)"\n'
             '}'
         )
         try:
-            raw = await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=340)
+            raw = await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=768)
             m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
             if m:
                 parsed = json.loads(m.group(0))
                 if isinstance(parsed, dict) and parsed.get("archetype"):
                     parsed.setdefault("name", pet_name)
-                    parsed.setdefault("character_type", "Aventureiro Leal")
+                    # Sanitiza para impedir qualquer resquício de robô/autômato
+                    ctype = str(parsed.get("character_type", "")).strip()
+                    carch = str(parsed.get("archetype", "")).strip()
+                    banned_words = ("robô", "robo", "autômato", "automato", "máquina", "maquina", "ciborgue", "androide", "bot")
+                    if not ctype or any(b in ctype.lower() for b in banned_words):
+                        parsed["character_type"] = "Elfo Patrulheiro"
+                    if not carch or any(b in carch.lower() for b in banned_words):
+                        parsed["archetype"] = "Arqueiro e Rastreador da Floresta"
                     parsed.setdefault("hp", 18)
                     parsed.setdefault("max_hp", 18)
                     return parsed
@@ -384,7 +392,7 @@ class GeminiCompanionClient:
             "2) PASSAR A VEZ: Se o seu líder já estiver realizando a ação principal (como ler um mapa, investigar algo sozinho ou conversar com um NPC) e for mais seguro não interferir, declare em 1ª pessoa que passa a vez ou apenas fica de guarda/apoio passivo (ex: 'Estou na sua cobertura, líder! Pode examinar o mapa com calma que eu vigio a rua.', 'Passo a vez por enquanto, prefiro não chamar atenção e vigiar nossa retaguarda!').\n"
             "- NUNCA fique mudo. Fale SEMPRE em 1ª pessoa no alto-falante com a sua voz normal de companheiro leal.\n"
             "- NUNCA resolva o resultado final nem narre pelo Mestre (apenas declare sua fala e intenção de ação).\n"
-            "- Seja conciso e direto para falar no robô: no máximo 2 frases curtas (máximo 35 palavras), sem markdown nem asteriscos."
+            "- Fale de forma expressiva, completa e natural (cerca de 40 a 70 palavras), sem markdown nem asteriscos. Conclua sua fala com clareza sem cortar palavras nem pensamentos no meio!"
         )
 
         history_lines = []
@@ -406,7 +414,7 @@ class GeminiCompanionClient:
             + f"\n\n[{context_line}]\n"
             + f"[{comp_name}, como {char_type}, é a sua vez! Em 1ª pessoa, declare sua ação de apoio OU diga que passa a vez cobrindo seu parceiro:]"
         )
-        return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=220)
+        return await self._call_gemini(sys_prompt, usr_prompt, temperature=0.75, max_output_tokens=512)
 
     async def generate_companion_intro(self, campaign: CampaignState, gm_intro: str = "") -> str:
         comp_sheet = campaign.companion_sheet or {}

@@ -4863,13 +4863,13 @@ function renderAiRpg() {
 
           <div style="margin-bottom:10px;">
             <label class="rpg-field-label">✨ Poderes & Habilidades Especiais do Personagem:</label>
-            <textarea id="rpg-hero-skills" class="input-dark" rows="3" maxlength="800" placeholder="Ex: Lâmina Flamejante (conjura fogo na arma), Teletransporte curto nas sombras, Olhar Verdadeiro (detecta mentiras e ilusões), Tiro Preciso Perfurante..." style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
+            <textarea id="rpg-hero-skills" class="input-dark" rows="4" maxlength="1500" placeholder="Ex: Lâmina Flamejante (conjura fogo na arma), Teletransporte curto nas sombras, Olhar Verdadeiro (detecta mentiras e ilusões), Tiro Preciso Perfurante..." style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
             <div style="font-size:0.65rem;color:#94a3b8;margin-top:2px;">Esses poderes e habilidades serão levados em conta pelo Mestre e pelo Luquinhas durante toda a campanha.</div>
           </div>
 
           <div style="margin-bottom:14px;">
             <label class="rpg-field-label">📖 História & Origem do Personagem (Backstory detalhado):</label>
-            <textarea id="rpg-hero-backstory" class="input-dark" rows="5" maxlength="1500" placeholder="Conte com detalhes de onde veio seu personagem, seus feitos marcantes, motivações, segredos ou juramentos... Quanto mais detalhes, mais rica e personalizada será a narrativa do Mestre!" style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
+            <textarea id="rpg-hero-backstory" class="input-dark" rows="6" maxlength="3000" placeholder="Conte com detalhes de onde veio seu personagem, seus feitos marcantes, motivações, segredos ou juramentos... Quanto mais detalhes, mais rica e personalizada será a narrativa do Mestre!" style="width:100%;resize:vertical;font-size:0.8rem;line-height:1.45;"></textarea>
           </div>
 
           <button type="button" class="btn btn-purple btn-block" style="height:46px;font-weight:800;font-size:0.9rem;" onclick="createNewRpgCampaign()">

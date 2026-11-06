@@ -776,7 +776,7 @@ class CompanionService:
         # Robô físico offline: simula tempo de reprodução no app
         if not robot_online:
             if wait_finish:
-                simulated_time = min(10.0, max(2.2, len(text) * 0.055))
+                simulated_time = min(40.0, max(3.0, len(text) * 0.075))
                 await asyncio.sleep(simulated_time)
             await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
             return True
@@ -850,7 +850,7 @@ class CompanionService:
 
             if wait_finish:
                 await asyncio.sleep(0.4)
-                timeout_play = max(7.5, len(text) * 0.14 + 4.0)
+                timeout_play = max(18.0, len(text) * 0.22 + 8.0)
                 start_play = time.time()
                 while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
                     await asyncio.sleep(0.1)

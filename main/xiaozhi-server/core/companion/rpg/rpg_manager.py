@@ -144,8 +144,8 @@ class RPGSessionManager:
             world_ctx = (custom_world or "").strip() or preset["world_context"]
             clean_hero = (hero_name or speaker_name or "Aventureiro").strip()[:32]
             clean_class = (hero_class or preset["default_class"]).strip()[:40]
-            clean_bg = (hero_backstory or "Líder destemido em busca de glória e descobertas.").strip()[:1500]
-            clean_skills = (hero_skills or "Perícias de combate, percepção tática e sobrevivência.").strip()[:800]
+            clean_bg = (hero_backstory or "Líder destemido em busca de glória e descobertas.").strip()[:3000]
+            clean_skills = (hero_skills or "Perícias de combate, percepção tática e sobrevivência.").strip()[:1500]
             camp_title = (title or f"{preset['emoji']} {preset['name']}").strip()[:60]
 
             prof = self.service.get_profile(user_id=uid)
@@ -455,7 +455,7 @@ class RPGSessionManager:
         raw_gm = await self.groq_master.chat_completion(
             messages=messages,
             temperature=0.75,
-            max_tokens=400,
+            max_tokens=900,
             preserve_roll_tag=allow_dice,
         )
 
@@ -528,7 +528,7 @@ class RPGSessionManager:
             post_narration = await self.groq_master.chat_completion(
                 messages=followup_messages,
                 temperature=0.75,
-                max_tokens=380,
+                max_tokens=850,
                 preserve_roll_tag=False,
             )
 
