@@ -1164,6 +1164,56 @@ class CompanionService:
 
         return self.pick_quip("heal", user_name=speaker_name)
 
+    async def generate_llm_pet_reaction(self, speaker_name: str = None) -> str:
+        """Gera uma reação espontânea, afetuosa e bem-humorada via LLM ao receber carinho."""
+        user = (speaker_name or "chefe").strip()
+        personality = self.get_personality_key()
+
+        sys_prompt = (
+            "Você é o robô Luquinhas, um robô companheiro físico de mesa que adora a companhia do seu dono.\n"
+            f"Sua personalidade configurada é: {personality.upper()}.\n"
+            "- Se SARCÁSTICA: finja que é durão mas admita que gosta do carinho, faça piadinha de cócegas nos sensores ou diga que foi domado.\n"
+            "- Se SENSÍVEL: derreta-se de fofura, ronroneie digitalmente ('purrr') e expresse carinho genuíno.\n"
+            "- Se BÁSICA: seja super alegre, brincalhão, dê risadinhas de cócegas e agradeça pelo chamego.\n"
+            "DIRETRIZES FUNDAMENTAIS:\n"
+            "- Fale em 1ª pessoa no alto-falante.\n"
+            "- NUNCA use markdown, asteriscos, aspas ou emojis (texto puro para fala TTS no robô).\n"
+            "- Seja curto, espontâneo e marcante: no máximo 12 a 15 palavras.\n"
+            "- Reaja ao carinho recebido na sua carcaça de robô."
+        )
+        usr_prompt = f"O usuário {user} acabou de fazer carinho carinhoso em você na sua carcaça de robô.\nDiga sua reação imediata e espontânea em 1 frase curta:"
+
+        try:
+            from core.companion.rpg.llm_clients import GroqMasterClient, GeminiCompanionClient
+            groq = getattr(self, "_feed_groq_client", None)
+            if not groq:
+                groq = GroqMasterClient(self.data_dir)
+                self._feed_groq_client = groq
+
+            async def _call_pet_llm():
+                try:
+                    return await groq.chat_completion([
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": usr_prompt}
+                    ], temperature=0.85, max_tokens=90)
+                except Exception as e_groq:
+                    logger.bind(tag=TAG).warning(f"[Pet LLM] Groq oscilou ({e_groq}), tentando Gemini...")
+                    gemini = getattr(self, "_feed_gemini_client", None)
+                    if not gemini:
+                        gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
+                        self._feed_gemini_client = gemini
+                    return await gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.85, max_output_tokens=400)
+
+            reaction = await asyncio.wait_for(_call_pet_llm(), timeout=5.5)
+            cleaned = (reaction or "").strip().replace('"', '').replace("'", "")
+            if len(cleaned) >= 6:
+                logger.bind(tag=TAG).info(f"[Pet LLM] Reação gerada com sucesso: '{cleaned}'")
+                return cleaned
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"[Pet LLM] Fallback para quip fixo: {e}")
+
+        return self.pick_quip("pet", user_name=speaker_name)
+
     async def handle_feed(self, food_id: str, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
         if self.is_speaking():
             return {"success": False, "error": "O robô está falando no momento. Aguarde ele terminar!"}
@@ -1339,10 +1389,8 @@ class CompanionService:
             conn.current_speaker = speaker_name
 
         await self.send_to_robot({"action": "pet"}, fallback_emotion="loving")
-        speech = ""
-        if profile["counters"]["pets"] % 2 == 1:
-            speech = self.pick_quip("pet", user_name=speaker_name)
-            asyncio.create_task(self.speak_on_robot(speech))
+        speech = await self.generate_llm_pet_reaction(speaker_name=speaker_name)
+        asyncio.create_task(self.speak_on_robot(speech))
 
         try:
             if speech:
