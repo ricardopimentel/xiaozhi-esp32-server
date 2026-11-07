@@ -1090,20 +1090,29 @@ class CompanionService:
             if not groq:
                 groq = GroqMasterClient(self.data_dir)
                 self._feed_groq_client = groq
-            gemini = getattr(self, "_feed_gemini_client", None)
-            if not gemini:
-                gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
-                self._feed_gemini_client = gemini
 
-            reaction = await asyncio.wait_for(
-                gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.85, max_output_tokens=70),
-                timeout=2.4
-            )
+            async def _call_feed_llm():
+                try:
+                    # Tenta primeiro via Groq (resposta ultrarrápida em ~1.5s e sem gasto de thinking tokens)
+                    return await groq.chat_completion([
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": usr_prompt}
+                    ], temperature=0.85, max_tokens=100)
+                except Exception as e_groq:
+                    logger.bind(tag=TAG).warning(f"[Feed LLM] Groq oscilou ({e_groq}), tentando Gemini...")
+                    gemini = getattr(self, "_feed_gemini_client", None)
+                    if not gemini:
+                        gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
+                        self._feed_gemini_client = gemini
+                    return await gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.85, max_output_tokens=400)
+
+            reaction = await asyncio.wait_for(_call_feed_llm(), timeout=5.5)
             cleaned = (reaction or "").strip().replace('"', '').replace("'", "")
             if len(cleaned) >= 8:
+                logger.bind(tag=TAG).info(f"[Feed LLM] Reação gerada com sucesso: '{cleaned}'")
                 return cleaned
         except Exception as e:
-            logger.bind(tag=TAG).debug(f"[Feed LLM] Fallback para quip fixo: {e}")
+            logger.bind(tag=TAG).warning(f"[Feed LLM] Fallback para quip fixo: {e}")
 
         valid_food_quips = [
             "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee",
@@ -1132,20 +1141,26 @@ class CompanionService:
             if not groq:
                 groq = GroqMasterClient(self.data_dir)
                 self._feed_groq_client = groq
-            gemini = getattr(self, "_feed_gemini_client", None)
-            if not gemini:
-                gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
-                self._feed_gemini_client = gemini
 
-            reaction = await asyncio.wait_for(
-                gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.8, max_output_tokens=60),
-                timeout=2.4
-            )
+            async def _call_heal_llm():
+                try:
+                    return await groq.chat_completion([
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": usr_prompt}
+                    ], temperature=0.8, max_tokens=100)
+                except Exception:
+                    gemini = getattr(self, "_feed_gemini_client", None)
+                    if not gemini:
+                        gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
+                        self._feed_gemini_client = gemini
+                    return await gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.8, max_output_tokens=400)
+
+            reaction = await asyncio.wait_for(_call_heal_llm(), timeout=5.5)
             cleaned = (reaction or "").strip().replace('"', '').replace("'", "")
             if len(cleaned) >= 8:
                 return cleaned
-        except Exception:
-            pass
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"[Heal LLM] Fallback para quip fixo: {e}")
 
         return self.pick_quip("heal", user_name=speaker_name)
 
