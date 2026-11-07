@@ -1048,6 +1048,107 @@ class CompanionService:
                     chosen = f"{clean}! {chosen}"
         return chosen
 
+    async def generate_llm_feed_reaction(self, food_id: str, food_name: str, speaker_name: str = None) -> str:
+        """Gera uma reação espontânea, contextual e divertida via LLM ao alimentar o robô."""
+        user = (speaker_name or "chefe").strip()
+        personality = self.get_personality_key()
+
+        food_flavor = {
+            "pepper": "uma pimenta malagueta ultrassuperpicante e ardida. Seus circuitos começam a superaquecer e queimar de forma cômica!",
+            "coffee": "uma caneca fumegante de café forte espresso. Seu processador entra em overclock acelerado a 1000%!",
+            "ice_cream": "um sorvete bem geladinho. Você tem congelamento de cérebro digital!",
+            "burger": "um hambúrguer suculento artesanal bem recheado e quentinho.",
+            "pizza": "uma fatia quentinha de pizza com queijo derretido.",
+            "ramen": "uma tigela deliciosa de lámen oriental fumegante.",
+            "cake": "uma fatia doce de bolo com confeitos saborosos.",
+            "healthy": "um prato saudável de sopa nutritiva e brócolis frescos.",
+            "snack": "um pacote de biscoitos crocantes deliciosos.",
+            "banquet": "um banquete real de luxo com pratos nobres dignos de realeza.",
+        }.get(food_id, f"uma porção deliciosa de {food_name}.")
+
+        sys_prompt = (
+            "Você é o robô Luquinhas, um robô companheiro de mesa com muita personalidade e inteligência.\n"
+            f"Sua personalidade configurada é: {personality.upper()}.\n"
+            "- Se SARCÁSTICA: faça piadinhas sagazes, deboche carinhoso ou ironia leve e divertida.\n"
+            "- Se SENSÍVEL: seja fofo, carinhoso, emotivo e profundamente grato pelo cuidado.\n"
+            "- Se BÁSICA: seja alegre, prático, bem-humorado e parceiro.\n"
+            "DIRETRIZES FUNDAMENTAIS:\n"
+            "- Fale em 1ª pessoa no alto-falante.\n"
+            "- NUNCA use markdown, asteriscos, aspas ou emojis (texto puro para fala TTS no robô).\n"
+            "- Seja curto, espontâneo e marcante: no máximo 15 a 20 palavras.\n"
+            "- Reaja diretamente à comida que acabou de saborear e à sensação que ela causa nos seus circuitos."
+        )
+
+        usr_prompt = (
+            f"O usuário {user} acabou de te alimentar com {food_flavor}\n"
+            "Diga sua reação imediata e espontânea em 1 frase curta:"
+        )
+
+        try:
+            from core.companion.rpg.llm_clients import GroqMasterClient, GeminiCompanionClient
+            groq = getattr(self, "_feed_groq_client", None)
+            if not groq:
+                groq = GroqMasterClient(self.data_dir)
+                self._feed_groq_client = groq
+            gemini = getattr(self, "_feed_gemini_client", None)
+            if not gemini:
+                gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
+                self._feed_gemini_client = gemini
+
+            reaction = await asyncio.wait_for(
+                gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.85, max_output_tokens=70),
+                timeout=2.4
+            )
+            cleaned = (reaction or "").strip().replace('"', '').replace("'", "")
+            if len(cleaned) >= 8:
+                return cleaned
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"[Feed LLM] Fallback para quip fixo: {e}")
+
+        valid_food_quips = [
+            "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee",
+            "feed_healthy", "feed_cake", "feed_snack", "feed_ramen",
+            "feed_pizza", "feed_banquet"
+        ]
+        quip_key = f"feed_{food_id}" if f"feed_{food_id}" in valid_food_quips else "feed_burger"
+        return self.pick_quip(quip_key, user_name=speaker_name)
+
+    async def generate_llm_heal_reaction(self, med_id: str, med_name: str, speaker_name: str = None) -> str:
+        """Gera uma reação espontânea via LLM ao receber remédio ou cuidados de saúde."""
+        user = (speaker_name or "chefe").strip()
+        personality = self.get_personality_key()
+
+        sys_prompt = (
+            "Você é o robô Luquinhas, um robô companheiro expressivo e inteligente.\n"
+            f"Sua personalidade é: {personality.upper()}.\n"
+            "Fale em 1ª pessoa no alto-falante. NUNCA use markdown, asteriscos nem emojis.\n"
+            "Seja curto e divertido: no máximo 15 a 18 palavras, agradecendo ou comentando o alívio nos circuitos."
+        )
+        usr_prompt = f"O usuário {user} acabou de aplicar um cuidado de saúde em você: {med_name}. Diga sua reação imediata:"
+
+        try:
+            from core.companion.rpg.llm_clients import GroqMasterClient, GeminiCompanionClient
+            groq = getattr(self, "_feed_groq_client", None)
+            if not groq:
+                groq = GroqMasterClient(self.data_dir)
+                self._feed_groq_client = groq
+            gemini = getattr(self, "_feed_gemini_client", None)
+            if not gemini:
+                gemini = GeminiCompanionClient(self.data_dir, fallback_groq=groq)
+                self._feed_gemini_client = gemini
+
+            reaction = await asyncio.wait_for(
+                gemini._call_gemini(sys_prompt, usr_prompt, temperature=0.8, max_output_tokens=60),
+                timeout=2.4
+            )
+            cleaned = (reaction or "").strip().replace('"', '').replace("'", "")
+            if len(cleaned) >= 8:
+                return cleaned
+        except Exception:
+            pass
+
+        return self.pick_quip("heal", user_name=speaker_name)
+
     async def handle_feed(self, food_id: str, user_id: str = None, speaker_name: str = None) -> Dict[str, Any]:
         if self.is_speaking():
             return {"success": False, "error": "O robô está falando no momento. Aguarde ele terminar!"}
@@ -1110,13 +1211,7 @@ class CompanionService:
             fallback_emotion=emo,
         )
 
-        valid_food_quips = [
-            "feed_burger", "feed_pepper", "feed_ice_cream", "feed_coffee",
-            "feed_healthy", "feed_cake", "feed_snack", "feed_ramen",
-            "feed_pizza", "feed_banquet"
-        ]
-        quip_key = f"feed_{food_id}" if f"feed_{food_id}" in valid_food_quips else "feed_burger"
-        speech = self.pick_quip(quip_key, user_name=speaker_name)
+        speech = await self.generate_llm_feed_reaction(food_id, food["name"], speaker_name=speaker_name)
         asyncio.create_task(self.speak_on_robot(speech))
 
         try:
@@ -1188,7 +1283,7 @@ class CompanionService:
             },
             fallback_emotion="happy",
         )
-        speech = self.pick_quip("heal", user_name=speaker_name)
+        speech = await self.generate_llm_heal_reaction(med_id, med["name"], speaker_name=speaker_name)
         asyncio.create_task(self.speak_on_robot(speech))
 
         try:
