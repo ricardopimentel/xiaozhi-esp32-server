@@ -315,6 +315,50 @@ html, body {
   box-shadow: 0 0 14px rgba(245, 158, 11, 0.15);
 }
 
+.wallet-pill-combined {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.85), rgba(30, 41, 59, 0.85));
+  border: 1px solid rgba(253, 224, 71, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  color: #fff;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  user-select: none;
+}
+.wallet-pill-combined:hover {
+  border-color: rgba(253, 224, 71, 0.8);
+  box-shadow: 0 0 14px rgba(253, 224, 71, 0.25);
+}
+.wallet-pill-combined:active {
+  transform: scale(0.96);
+  background: rgba(30, 41, 59, 0.95);
+}
+.wallet-part-user, .wallet-part-bot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wallet-part-user {
+  color: #fde68a;
+}
+.wallet-part-bot {
+  color: #e2e8f0;
+}
+.wallet-part-sep {
+  color: rgba(255, 255, 255, 0.25);
+  font-weight: 400;
+  margin: 0 1px;
+}
+
 /* Abas */
 .tab-section {
   display: none;
@@ -4119,8 +4163,8 @@ body.unauthenticated .bottom-nav,
   cursor: pointer;
   height: 22px;
   min-width: 60px;
-  max-width: 156px;
-  padding: 0 7px;
+  max-width: 210px;
+  padding: 0 8px;
   border-radius: 9999px;
   background: rgba(6, 10, 18, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -4248,12 +4292,12 @@ body.unauthenticated .bottom-nav,
 
 /* Marquee / Texto com rolagem contínua suave */
 .pill-marquee-box {
-  max-width: 122px;
+  max-width: 150px;
   overflow: hidden;
   white-space: nowrap;
   position: relative;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, black 5%, black 95%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
 }
 
 .pill-marquee-text {
@@ -4342,18 +4386,9 @@ body.unauthenticated .bottom-nav,
   margin: 0 1px;
 }
 
-/* Notinhas flutuantes estilo display físico (Esquerda e Direita) */
+/* Notinhas flutuantes estilo display físico - desativadas para não poluir o visual */
 .floating-music-note {
-  position: absolute;
-  top: 48px;
-  font-size: 1.35rem;
-  font-weight: 700;
-  color: #34d399;
-  filter: drop-shadow(0 0 8px rgba(52, 211, 153, 0.8));
-  z-index: 6;
-  pointer-events: none;
-  user-select: none;
-  transition: opacity 0.3s ease;
+  display: none !important;
 }
 
 .floating-music-note-left {

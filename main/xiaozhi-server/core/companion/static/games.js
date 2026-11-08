@@ -5253,32 +5253,33 @@ let _phForceHouseView = false; // Permite espiar a casinha mesmo quando ele est�
 let _phReturnFaceTimer = null;
 
 const _PH_ROOM_DOORS = {
-  office: { doorX: 40, doorY: 112, entryY: 94, name: "Escritório" },
-  living_room: { doorX: 120, doorY: 112, entryY: 94, name: "Sala de Estar" },
-  kitchen: { doorX: 200, doorY: 112, entryY: 94, name: "Cozinha" },
-  bedroom: { doorX: 70, doorY: 112, entryY: 136, name: "Quarto" },
-  bathroom: { doorX: 188, doorY: 112, entryY: 136, name: "Banheiro" },
+  office: { doorX: 54, doorY: 138, entryY: 118, name: "Escritório" },
+  living_room: { doorX: 178, doorY: 138, entryY: 118, name: "Sala de Estar" },
+  kitchen: { doorX: 100, doorY: 208, entryY: 208, name: "Cozinha" },
+  bedroom: { doorX: 54, doorY: 280, entryY: 304, name: "Quarto" },
+  bathroom: { doorX: 138, doorY: 352, entryY: 352, name: "Banheiro" },
 };
 
 const _PH_PET_SPOTS = [
-  { x: 20, y: 88, room: "office" },
-  { x: 58, y: 86, room: "office" },
-  { x: 94, y: 86, room: "living_room" },
-  { x: 140, y: 86, room: "living_room" },
-  { x: 120, y: 60, room: "living_room" },
-  { x: 174, y: 86, room: "kitchen" },
-  { x: 214, y: 86, room: "kitchen" },
-  { x: 66, y: 176, room: "bedroom" },
-  { x: 96, y: 174, room: "bedroom" },
-  { x: 174, y: 174, room: "bathroom" },
+  { x: 34, y: 94, room: "office" },
+  { x: 80, y: 94, room: "office" },
+  { x: 146, y: 96, room: "living_room" },
+  { x: 206, y: 96, room: "living_room" },
+  { x: 50, y: 190, room: "corridor" },
+  { x: 50, y: 240, room: "corridor" },
+  { x: 130, y: 234, room: "kitchen" },
+  { x: 204, y: 234, room: "kitchen" },
+  { x: 78, y: 380, room: "bedroom" },
+  { x: 110, y: 380, room: "bedroom" },
+  { x: 188, y: 356, room: "bathroom" },
 ];
 
 let _phBotPos = {
-  x: 40,
-  y: 64,
+  x: 58,
+  y: 72,
   room: "office",
-  targetX: 40,
-  targetY: 64,
+  targetX: 58,
+  targetY: 72,
   targetRoom: "office",
   waypoints: [],
   dir: "up",
@@ -5286,8 +5287,8 @@ let _phBotPos = {
 };
 
 let _phCatPos = {
-  x: 94,
-  y: 86,
+  x: 146,
+  y: 96,
   room: "living_room",
   waypoints: [],
   dir: "right",
@@ -5296,8 +5297,8 @@ let _phCatPos = {
 };
 
 let _phDogPos = {
-  x: 66,
-  y: 176,
+  x: 78,
+  y: 380,
   room: "bedroom",
   waypoints: [],
   dir: "left",
@@ -5306,20 +5307,20 @@ let _phDogPos = {
 };
 
 const _PH_ROOM_CENTERS = {
-  office: { x: 42, y: 56 },
-  living_room: { x: 120, y: 56 },
-  kitchen: { x: 200, y: 56 },
-  bedroom: { x: 65, y: 154 },
-  bathroom: { x: 185, y: 154 },
+  office: { x: 60, y: 70 },
+  living_room: { x: 178, y: 70 },
+  kitchen: { x: 168, y: 208 },
+  bedroom: { x: 70, y: 350 },
+  bathroom: { x: 188, y: 350 },
 };
 
 let _phCamera = {
   zoom: 1.85,
   targetZoom: 1.85,
-  x: 42,
-  y: 56,
-  targetX: 42,
-  targetY: 56,
+  x: 60,
+  y: 70,
+  targetX: 60,
+  targetY: 70,
   isDragging: false,
   dragDistance: 0,
   initialPinchDist: 0,
@@ -5350,8 +5351,8 @@ function _updatePixelHouseCamera(dt) {
   const minX = Math.min(120, halfW);
   const maxX = Math.max(120, 240 - halfW);
   _phCamera.x = Math.max(minX, Math.min(maxX, _phCamera.x));
-  const minY = Math.min(100, halfH);
-  const maxY = Math.max(100, 200 - halfH);
+  const minY = Math.min(213, halfH);
+  const maxY = Math.max(213, 426 - halfH);
   _phCamera.y = Math.max(minY, Math.min(maxY, _phCamera.y));
 }
 
@@ -5489,16 +5490,17 @@ window.togglePixelHouseZoom = function () {
 };
 
 function _detectRoomAtCoord(x, y) {
-  if (y < 106) {
-    if (x < 80) return "office";
-    if (x < 160) return "living_room";
+  if (y < 140) {
+    if (x < 118) return "office";
+    return "living_room";
+  }
+  if (y >= 140 && y < 278) {
+    if (x < 98) return "corridor";
     return "kitchen";
   }
-  if (y > 122) {
-    if (x < 138) return "bedroom";
-    return "bathroom";
-  }
-  return "corridor";
+  // Piso 3: Suíte (Quarto e Banheiro Conjugado)
+  if (x < 138) return "bedroom";
+  return "bathroom";
 }
 
 function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
@@ -5511,38 +5513,41 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
     return pts;
   }
 
-  // Atalho pelas portas laterais da fileira superior (y = 82)
-  const topRow = ["office", "living_room", "kitchen"];
-  if (topRow.includes(startRoom) && topRow.includes(endRoom)) {
-    if (
-      (startRoom === "office" && endRoom === "living_room") ||
-      (startRoom === "living_room" && endRoom === "office")
-    ) {
-      pts.push({ x: startRoom === "office" ? 68 : 90, y: 82 });
-      pts.push({ x: startRoom === "office" ? 90 : 68, y: 82 });
-      pts.push({ x: toX, y: toY });
-      return pts;
-    }
-    if (
-      (startRoom === "living_room" && endRoom === "kitchen") ||
-      (startRoom === "kitchen" && endRoom === "living_room")
-    ) {
-      pts.push({ x: startRoom === "living_room" ? 148 : 170, y: 82 });
-      pts.push({ x: startRoom === "living_room" ? 170 : 148, y: 82 });
-      pts.push({ x: toX, y: toY });
-      return pts;
-    }
+  // 1. Passagem lateral entre Escritório e Sala de Estar no Piso 1
+  if (
+    (startRoom === "office" && endRoom === "living_room") ||
+    (startRoom === "living_room" && endRoom === "office")
+  ) {
+    pts.push({ x: startRoom === "office" ? 104 : 132, y: 82 });
+    pts.push({ x: startRoom === "office" ? 132 : 104, y: 82 });
+    pts.push({ x: toX, y: toY });
+    return pts;
   }
 
-  // Caminho padrão pelo Corredor Central (y = 112) sem atravessar paredes!
+  // 2. Passagem DIRETA DA SUÍTE entre Quarto e Banheiro no Piso 3 (porta interna privativa!)
+  if (
+    (startRoom === "bedroom" && endRoom === "bathroom") ||
+    (startRoom === "bathroom" && endRoom === "bedroom")
+  ) {
+    pts.push({ x: startRoom === "bedroom" ? 126 : 148, y: 352 });
+    pts.push({ x: startRoom === "bedroom" ? 148 : 126, y: 352 });
+    pts.push({ x: toX, y: toY });
+    return pts;
+  }
+
+  // 3. Circulação pelos andares através do Hall / Corredor Central (x = 54)
   const dFrom = _PH_ROOM_DOORS[startRoom];
   const dTo = _PH_ROOM_DOORS[endRoom];
   if (dFrom) {
     pts.push({ x: dFrom.doorX, y: dFrom.entryY });
     pts.push({ x: dFrom.doorX, y: dFrom.doorY });
   } else {
-    pts.push({ x: fromX, y: 112 });
+    pts.push({ x: 54, y: fromY });
   }
+
+  // Ponto de transição do corredor central
+  pts.push({ x: 54, y: 208 });
+
   if (dTo) {
     pts.push({ x: dTo.doorX, y: dTo.doorY });
     pts.push({ x: dTo.doorX, y: dTo.entryY });
@@ -5967,14 +5972,9 @@ function renderPixelHouseUI() {
           <div class="ph-bubble-header-title">
             LUQUINHAS (${(curRoom.name || "CASA").toUpperCase()}) • 🐱 BITCAT & 🐶 BITDOG
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button type="button" class="ph-wallet-badge" onclick="openBotWalletModal()" title="Ver carteira e mesada do Luquinhas">
-              🪙 <strong id="ph-wallet-val">${botCoins}</strong>
-            </button>
-            <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()" title="Nova Fala">
-              💭 Nova Fala
-            </button>
-          </div>
+          <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()" title="Nova Fala">
+            💭 Nova Fala
+          </button>
         </div>
         <div id="ph-bubble-text" class="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
       </div>
@@ -6468,14 +6468,18 @@ window.transferBotCoins = async function (amount) {
       if (modal) modal.remove();
 
       // Sincroniza saldos locais
+      const newUCoins = data.user_botcoins ?? Math.max(0, userCoins - amount);
+      const newBCoins = data.bot_wallet ?? ((window.APP_STATE.house?.state?.bot_wallet || 0) + amount);
       if (window.APP_STATE.profile) {
-        window.APP_STATE.profile.botcoins = data.user_botcoins ?? Math.max(0, userCoins - amount);
+        window.APP_STATE.profile.botcoins = newUCoins;
       }
+      const uEl = document.getElementById("botcoins-val");
+      if (uEl) uEl.textContent = newUCoins;
       if (window.APP_STATE.house && window.APP_STATE.house.state) {
-        window.APP_STATE.house.state.bot_wallet = data.bot_wallet ?? ((window.APP_STATE.house.state.bot_wallet || 0) + amount);
-        const wEl = document.getElementById("ph-wallet-val");
-        if (wEl) wEl.textContent = window.APP_STATE.house.state.bot_wallet;
+        window.APP_STATE.house.state.bot_wallet = newBCoins;
       }
+      const bEl = document.getElementById("header-bot-wallet-val");
+      if (bEl) bEl.textContent = newBCoins;
 
       if (typeof fetchCompanionData === "function") fetchCompanionData();
     } else {
@@ -6733,8 +6737,8 @@ function drawPixelHouseScene(ctx, t) {
   const isHw = theme === "halloween";
   const activeRoom = st.current_room || "office";
 
-  // Fundo base das paredes divisórias (planta 240x200)
-  _pxRect(ctx, 0, 0, 240, 200, isHw ? "#12071f" : "#1e293b");
+  // Fundo base das paredes divisórias (planta 9:16 vertical 240x426)
+  _pxRect(ctx, 0, 0, 240, 426, isHw ? "#12071f" : "#1e293b");
 
   // Paleta de Tapetes (Roxo/Laranja no Halloween, Vermelho/Dourado nos demais)
   const rugMain = isHw ? "#4c1d95" : "#991b1b";
@@ -6743,121 +6747,122 @@ function drawPixelHouseScene(ctx, t) {
   const topWallTrim = isHw ? "#f97316" : "#64748b";
 
   // ==========================================================================
-  // 1. PISOS QUADRICULADOS TOP-DOWN (Com Paleta Assombrada no Halloween!)
+  // 1. PISOS QUADRICULADOS TOP-DOWN (Planta 9:16 Vertical em 3 Pisos)
   // ==========================================================================
-  // Escritório (Top-Left: x 4..78, y 4..104)
+  // PISO 1 (Topo): Escritório (x: 4..116, y: 4..134)
   _drawTiledFloor(
     ctx,
     4,
     20,
-    74,
-    84,
+    112,
+    114,
     isHw ? "#2a1b3d" : "#8fa2b4",
     isHw ? "#221533" : "#8295a7"
   );
-  _pxRect(ctx, 4, 4, 74, 16, topWallCol);
-  _pxRect(ctx, 4, 18, 74, 2, topWallTrim);
+  _pxRect(ctx, 4, 4, 112, 16, topWallCol);
+  _pxRect(ctx, 4, 18, 112, 2, topWallTrim);
 
-  // Sala de Estar (Top-Center: x 82..158, y 4..104)
+  // PISO 1 (Topo): Sala de Estar (x: 120..236, y: 4..134)
   _drawTiledFloor(
     ctx,
-    82,
+    120,
     20,
-    76,
-    84,
+    116,
+    114,
     isHw ? "#1f2924" : "#92afa5",
     isHw ? "#18211d" : "#85a298"
   );
-  _pxRect(ctx, 82, 4, 76, 16, topWallCol);
-  _pxRect(ctx, 82, 18, 76, 2, topWallTrim);
+  _pxRect(ctx, 120, 4, 116, 16, topWallCol);
+  _pxRect(ctx, 120, 18, 116, 2, topWallTrim);
 
-  // Cozinha (Top-Right: x 162..236, y 4..104)
+  // PISO 2 (Meio): Corredor & Hall de Circulação (x: 4..96, y: 140..274)
   _drawTiledFloor(
     ctx,
-    162,
-    20,
-    74,
-    84,
+    4,
+    140,
+    92,
+    134,
+    isHw ? "#1e1b2e" : "#57667a",
+    isHw ? "#161324" : "#475569"
+  );
+  _drawCarpet(ctx, 42, 150, 22, 114, rugMain, rugBorder);
+
+  // PISO 2 (Meio): Cozinha Gourmet & Copa (x: 100..236, y: 140..274)
+  _drawTiledFloor(
+    ctx,
+    100,
+    156,
+    136,
+    118,
     isHw ? "#361f14" : "#b8ab96",
     isHw ? "#2b180f" : "#ab9e89"
   );
-  _pxRect(ctx, 162, 4, 74, 16, topWallCol);
-  _pxRect(ctx, 162, 18, 74, 2, topWallTrim);
+  _pxRect(ctx, 100, 140, 136, 16, topWallCol);
+  _pxRect(ctx, 100, 154, 136, 2, topWallTrim);
 
-  // Corredor Central (Meio: x 4..236, y 106..120)
+  // PISO 3 (Inferior): Quarto do Luquinhas / Suíte (x: 4..136, y: 280..422)
   _drawTiledFloor(
     ctx,
     4,
-    106,
-    232,
-    14,
-    isHw ? "#1e1b2e" : "#64748b",
-    isHw ? "#161324" : "#57667a"
-  );
-
-  // Quarto (Bottom-Left: x 4..136, y 124..196)
-  _drawTiledFloor(
-    ctx,
-    4,
-    136,
+    296,
     132,
-    60,
+    126,
     isHw ? "#2d122b" : "#7c5841",
     isHw ? "#230d21" : "#6f4d38"
   );
-  _pxRect(ctx, 4, 124, 132, 12, topWallCol);
-  _pxRect(ctx, 4, 135, 132, 2, topWallTrim);
+  _pxRect(ctx, 4, 280, 132, 16, topWallCol);
+  _pxRect(ctx, 4, 294, 132, 2, topWallTrim);
 
-  // Banheiro (Bottom-Right: x 140..236, y 124..196)
+  // PISO 3 (Inferior): Banheiro da Suíte (x: 140..236, y: 280..422)
   _drawTiledFloor(
     ctx,
     140,
-    136,
+    296,
     96,
-    60,
+    126,
     isHw ? "#133337" : "#78b0be",
     isHw ? "#0e272a" : "#6ba3b1"
   );
-  _pxRect(ctx, 140, 124, 96, 12, topWallCol);
-  _pxRect(ctx, 140, 135, 96, 2, topWallTrim);
+  _pxRect(ctx, 140, 280, 96, 16, topWallCol);
+  _pxRect(ctx, 140, 294, 96, 2, topWallTrim);
 
   // ==========================================================================
-  // 2. PAREDES INTERNAS E ABERTURAS DE PORTAS
+  // 2. PAREDES INTERNAS, ESCADAS E ABERTURAS DE PORTAS
   // ==========================================================================
   const wallFill = isHw ? "#090412" : "#0f172a";
   const doorSill = isHw ? "#581c87" : "#94a3b8";
 
-  // Parede entre Escritório e Sala (x = 78..82), porta lateral em y = 74..90
-  _pxRect(ctx, 78, 4, 4, 70, wallFill);
-  _pxRect(ctx, 78, 74, 4, 16, doorSill);
-  _pxRect(ctx, 78, 90, 4, 16, wallFill);
+  // Parede entre Escritório e Sala (x = 116..120) com porta lateral em y = 74..92
+  _pxRect(ctx, 116, 4, 4, 70, wallFill);
+  _pxRect(ctx, 116, 74, 4, 18, doorSill);
+  _pxRect(ctx, 116, 92, 4, 42, wallFill);
 
-  // Parede entre Sala e Cozinha (x = 158..162), porta lateral em y = 74..90
-  _pxRect(ctx, 158, 4, 4, 70, wallFill);
-  _pxRect(ctx, 158, 74, 4, 16, doorSill);
-  _pxRect(ctx, 158, 90, 4, 16, wallFill);
+  // Parede divisória do Piso 1 (y = 134..140) com portas/escadas para o Piso 2
+  _pxRect(ctx, 4, 134, 232, 6, wallFill);
+  _pxRect(ctx, 44, 134, 20, 6, doorSill);
+  _pxRect(ctx, 168, 134, 20, 6, doorSill);
 
-  // Parede superior do Corredor (y = 104..106) com portas em x=40, x=120, x=200
-  _pxRect(ctx, 4, 104, 232, 3, wallFill);
-  _pxRect(ctx, 32, 104, 16, 3, doorSill);
-  _pxRect(ctx, 112, 104, 16, 3, doorSill);
-  _pxRect(ctx, 192, 104, 16, 3, doorSill);
+  // Parede entre Corredor e Cozinha (x = 96..100) com porta de acesso em y = 196..220
+  _pxRect(ctx, 96, 140, 4, 56, wallFill);
+  _pxRect(ctx, 96, 196, 4, 24, doorSill);
+  _pxRect(ctx, 96, 220, 4, 54, wallFill);
 
-  // Parede inferior do Corredor (y = 120..124) com portas em x=70 (Quarto) e x=188 (Banheiro)
-  _pxRect(ctx, 4, 120, 232, 4, wallFill);
-  _pxRect(ctx, 62, 120, 16, 17, doorSill);
-  _pxRect(ctx, 180, 120, 16, 17, doorSill);
+  // Parede divisória do Piso 2 (y = 274..280) com descida para a Suíte
+  _pxRect(ctx, 4, 274, 232, 6, wallFill);
+  _pxRect(ctx, 44, 274, 20, 6, doorSill);
 
-  // Parede entre Quarto e Banheiro (x = 136..140)
-  _pxRect(ctx, 136, 124, 4, 72, wallFill);
+  // Parede interna da SUÍTE entre Quarto e Banheiro (x = 136..140) com PORTA DIRETA DA SUÍTE em y = 340..364!
+  _pxRect(ctx, 136, 280, 4, 60, wallFill);
+  _pxRect(ctx, 136, 340, 4, 24, doorSill);
+  _pxRect(ctx, 136, 364, 4, 58, wallFill);
 
   // Destaque luminoso no cômodo ativo
   const roomBounds = {
-    office: [4, 4, 74, 100],
-    living_room: [82, 4, 76, 100],
-    kitchen: [162, 4, 74, 100],
-    bedroom: [4, 124, 132, 72],
-    bathroom: [140, 124, 96, 72],
+    office: [4, 4, 112, 130],
+    living_room: [120, 4, 116, 130],
+    kitchen: [100, 140, 136, 134],
+    bedroom: [4, 280, 132, 142],
+    bathroom: [140, 280, 96, 142],
   }[activeRoom];
   if (roomBounds) {
     ctx.strokeStyle = isHw ? "rgba(249, 115, 22, 0.65)" : "rgba(56, 189, 248, 0.55)";
@@ -6865,398 +6870,330 @@ function drawPixelHouseScene(ctx, t) {
     ctx.strokeRect(roomBounds[0] + 0.5, roomBounds[1] + 0.5, roomBounds[2] - 1, roomBounds[3] - 1);
   }
 
-  // Placas decorativas nas paredes superiores
-  _drawWallPlaque(ctx, 22, 5, 36, isHw ? "#f97316" : "#38bdf8", isHw ? "#1e1b4b" : "#1e293b");
-  _drawWallPlaque(ctx, 102, 5, 36, isHw ? "#a855f7" : "#fbbf24", isHw ? "#1e1b4b" : "#1e293b");
-  _drawWallPlaque(ctx, 180, 5, 36, isHw ? "#22c55e" : "#f87171", isHw ? "#1e1b4b" : "#1e293b");
+  // Placas decorativas nas paredes superiores dos pisos
+  _drawWallPlaque(ctx, 40, 5, 38, isHw ? "#f97316" : "#38bdf8", isHw ? "#1e1b4b" : "#1e293b");
+  _drawWallPlaque(ctx, 158, 5, 38, isHw ? "#a855f7" : "#fbbf24", isHw ? "#1e1b4b" : "#1e293b");
+  _drawWallPlaque(ctx, 150, 141, 38, isHw ? "#22c55e" : "#f87171", isHw ? "#1e1b4b" : "#1e293b");
 
-  // Luzinhas de Natal, Bandeirinhas ou Luzes Assombradas de Halloween nas paredes!
+  // Luzinhas ou Pisca-piscas nas paredes
   if (theme === "christmas") {
     const bulbCols = ["#ef4444", "#22c55e", "#fbbf24", "#38bdf8"];
     for (let lx = 8; lx < 232; lx += 9) {
       const col = bulbCols[(((lx / 9) | 0) + Math.floor(t * 3)) % bulbCols.length];
       _pxRect(ctx, lx, 18, 2, 2, col);
+      _pxRect(ctx, lx, 154, 2, 2, col);
+      _pxRect(ctx, lx, 294, 2, 2, col);
     }
   } else if (isHw) {
-    // Cordão de mini-abóboras e luzes roxas/verdes piscando!
     const hwCols = ["#f97316", "#a855f7", "#22c55e", "#fde047"];
     for (let lx = 8; lx < 232; lx += 8) {
       const col = hwCols[(((lx / 8) | 0) + Math.floor(t * 4)) % hwCols.length];
       _pxRect(ctx, lx, 18, 3, 2, col);
+      _pxRect(ctx, lx, 154, 3, 2, col);
+      _pxRect(ctx, lx, 294, 3, 2, col);
     }
-    // Teias de aranha nos cantos dos cômodos!
     _drawSpiderWeb(ctx, 4, 20, false);
-    _drawSpiderWeb(ctx, 77, 20, true);
-    _drawSpiderWeb(ctx, 82, 20, false);
+    _drawSpiderWeb(ctx, 115, 20, true);
+    _drawSpiderWeb(ctx, 120, 20, false);
     _drawSpiderWeb(ctx, 235, 20, true);
-    _drawSpiderWeb(ctx, 4, 136, false);
-    _drawSpiderWeb(ctx, 235, 136, true);
-  } else if (theme === "carnival" || theme === "easter") {
-    const flagCols = ["#ec4899", "#facc15", "#22d3ee", "#a855f7"];
-    for (let fx = 8; fx < 232; fx += 10) {
-      _pxRect(ctx, fx, 18, 4, 2, flagCols[((fx / 10) | 0) % flagCols.length]);
-    }
+    _drawSpiderWeb(ctx, 4, 296, false);
+    _drawSpiderWeb(ctx, 235, 296, true);
   }
 
   // ==========================================================================
-  // 3. CÔMODO 1: ESCRITÓRIO (Top-Left: x 4..78, y 4..104)
-  //    Computador Super Detalhado (Monitor + Teclado + Mouse + Gabinete + Cadeira)
+  // 3. CÔMODO 1: ESCRITÓRIO (Piso 1 Top-Left: x 4..116, y 4..134)
   // ==========================================================================
-  _drawCarpet(ctx, 20, 42, 42, 34, rugMain, rugBorder);
+  _drawCarpet(ctx, 36, 50, 46, 42, rugMain, rugBorder);
 
-  // Estante de Livros na parede esquerda (x: 7..25, y: 20..36)
-  _pxRect(ctx, 7, 20, 18, 16, "#451a03");
-  _pxRect(ctx, 8, 21, 16, 14, "#78350f");
-  _pxRect(ctx, 9, 22, 14, 5, "#271202");
-  _pxRect(ctx, 10, 23, 3, 4, "#ef4444");
-  _pxRect(ctx, 14, 23, 3, 4, "#3b82f6");
-  _pxRect(ctx, 18, 23, 4, 4, "#10b981");
-  _pxRect(ctx, 9, 29, 14, 5, "#271202");
-  _pxRect(ctx, 10, 30, 4, 4, "#f59e0b");
-  _pxRect(ctx, 15, 30, 5, 4, "#a855f7");
-  if (isHw) _drawPixelSkull(ctx, 18, 15);
+  // Estante de Livros na parede esquerda (x: 8..34, y: 20..38)
+  _pxRect(ctx, 8, 20, 24, 18, "#451a03");
+  _pxRect(ctx, 9, 21, 22, 16, "#78350f");
+  _pxRect(ctx, 10, 22, 20, 6, "#271202");
+  _pxRect(ctx, 11, 23, 4, 5, "#ef4444");
+  _pxRect(ctx, 16, 23, 4, 5, "#3b82f6");
+  _pxRect(ctx, 21, 23, 4, 5, "#10b981");
+  _pxRect(ctx, 26, 23, 3, 5, "#fbbf24");
+  _pxRect(ctx, 10, 30, 20, 6, "#271202");
+  _pxRect(ctx, 11, 31, 5, 5, "#f59e0b");
+  _pxRect(ctx, 17, 31, 6, 5, "#a855f7");
+  _pxRect(ctx, 24, 31, 5, 5, "#06b6d4");
+  if (isHw) _drawPixelSkull(ctx, 22, 15);
 
-  // Rack Servidor IA na parede direita do escritório (x: 56..73, y: 20..38)
-  _pxRect(ctx, 56, 20, 17, 18, "#0f172a");
-  _pxRect(ctx, 58, 22, 13, 14, "#1e293b");
+  // Rack Servidor IA na parede direita do escritório (x: 84..112, y: 20..38)
+  _pxRect(ctx, 84, 20, 26, 18, "#0f172a");
+  _pxRect(ctx, 86, 22, 22, 14, "#1e293b");
   for (let sy = 23; sy <= 31; sy += 4) {
     const blink = ((sy + Math.floor(t * 6)) % 2) === 0;
-    _pxRect(ctx, 59, sy, 11, 3, "#090d16");
-    _pxRect(ctx, 60, sy + 1, 3, 1, blink ? "#22c55e" : "#06b6d4");
-    _pxRect(ctx, 65, sy + 1, 4, 1, !blink ? "#f59e0b" : "#ef4444");
+    _pxRect(ctx, 87, sy, 20, 3, "#090d16");
+    _pxRect(ctx, 89, sy + 1, 5, 1, blink ? "#22c55e" : "#06b6d4");
+    _pxRect(ctx, 97, sy + 1, 6, 1, !blink ? "#f59e0b" : "#ef4444");
   }
 
-  // MESA DO COMPUTADOR COMPLETA (x: 22..58, y: 45..59)
-  _pxRect(ctx, 22, 45, 36, 14, "#451a03"); // Contorno escuro 3D da mesa
-  _pxRect(ctx, 23, 46, 34, 11, "#d97706"); // Tampo de madeira clara
-  _pxRect(ctx, 23, 57, 34, 2, "#92400e"); // Borda frontal da mesa
+  // MESA DO COMPUTADOR GAMER COMPLETA (x: 38..78, y: 52..68)
+  _pxRect(ctx, 38, 52, 40, 16, "#451a03");
+  _pxRect(ctx, 39, 53, 38, 13, "#d97706");
+  _pxRect(ctx, 39, 66, 38, 2, "#92400e");
 
-  // Gabinete PC Gamer com LED RGB à esquerda da mesa (x: 24..29, y: 41..51)
-  _pxRect(ctx, 24, 41, 6, 10, "#0f172a");
-  _pxRect(ctx, 25, 42, 4, 8, "#1e293b");
-  _pxRect(ctx, 26, 43, 2, 6, isHw ? "#f97316" : "#22d3ee"); // Fita RGB do gabinete
+  // Gabinete PC Gamer com LED RGB (x: 40..46, y: 46..58)
+  _pxRect(ctx, 40, 46, 7, 12, "#0f172a");
+  _pxRect(ctx, 41, 47, 5, 10, "#1e293b");
+  _pxRect(ctx, 42, 48, 3, 8, isHw ? "#f97316" : "#22d3ee");
 
-  // Monitor Widescreen Grande com Base (x: 31..49, y: 36..48)
-  _pxRect(ctx, 38, 46, 4, 3, "#64748b"); // Pedestal do monitor
-  _pxRect(ctx, 35, 48, 10, 1, "#94a3b8"); // Base apoiada na mesa
-  _pxRect(ctx, 31, 36, 18, 11, "#e2e8f0"); // Moldura prateada clara do monitor
-  _pxRect(ctx, 32, 37, 16, 9, "#090d16"); // Tela escura do monitor
-  // Linhas de código coloridas animadas na tela do PC
+  // Monitor Ultrawide com Base (x: 49..71, y: 42..55)
+  _pxRect(ctx, 58, 53, 4, 3, "#64748b");
+  _pxRect(ctx, 55, 55, 10, 1, "#94a3b8");
+  _pxRect(ctx, 49, 42, 22, 12, "#e2e8f0");
+  _pxRect(ctx, 50, 43, 20, 10, "#090d16");
   const cLine = Math.floor(t * 5) % 3;
-  _pxRect(ctx, 34, 39, 7, 1, "#22c55e");
-  _pxRect(ctx, 34, 41, 11, 1, "#38bdf8");
-  _pxRect(ctx, 34, 43, 5 + cLine * 2, 1, "#f43f5e");
-  // Webcam piscando no topo do monitor
-  _pxRect(ctx, 39, 35, 2, 1, Math.floor(t * 2) % 2 === 0 ? "#ef4444" : "#22c55e");
+  _pxRect(ctx, 52, 45, 9, 1, "#22c55e");
+  _pxRect(ctx, 52, 47, 14, 1, "#38bdf8");
+  _pxRect(ctx, 52, 49, 7 + cLine * 2, 1, "#f43f5e");
+  _pxRect(ctx, 59, 41, 2, 1, Math.floor(t * 2) % 2 === 0 ? "#ef4444" : "#22c55e");
 
-  // Teclado Mecânico Detalhado sobre a mesa (x: 32..46, y: 51..56)
-  _pxRect(ctx, 32, 51, 14, 5, "#1e293b");
-  for (let kx = 33; kx <= 44; kx += 2) {
-    _pxRect(ctx, kx, 52, 1, 1, "#e2e8f0");
-    _pxRect(ctx, kx, 54, 1, 1, "#94a3b8");
+  // Teclado Mecânico (x: 50..66, y: 58..63)
+  _pxRect(ctx, 50, 58, 16, 5, "#1e293b");
+  for (let kx = 51; kx <= 64; kx += 2) {
+    _pxRect(ctx, kx, 59, 1, 1, "#e2e8f0");
+    _pxRect(ctx, kx, 61, 1, 1, "#94a3b8");
   }
-  _pxRect(ctx, 36, 55, 6, 1, "#38bdf8"); // Barra de espaço iluminada
+  _pxRect(ctx, 55, 62, 6, 1, "#38bdf8");
 
-  // Mousepad + Mouse sem fio à direita do teclado (x: 48..55, y: 50..56)
-  _pxRect(ctx, 48, 50, 7, 6, "#0f172a"); // Mousepad
-  _pxRect(ctx, 50, 51, 3, 4, "#f8fafc"); // Mouse branco
-  _pxRect(ctx, 51, 51, 1, 2, "#38bdf8"); // Scroll do mouse
+  // Mouse e Mousepad (x: 69..76, y: 57..63)
+  _pxRect(ctx, 69, 57, 7, 6, "#0f172a");
+  _pxRect(ctx, 71, 58, 3, 4, "#f8fafc");
+  _pxRect(ctx, 72, 58, 1, 2, "#38bdf8");
 
-  // Cadeira Giratória de Escritório em frente à mesa (x: 34..46, y: 60..71)
-  _pxRect(ctx, 35, 60, 10, 8, "#16a34a"); // Assento estofado verde
-  _pxRect(ctx, 33, 61, 2, 6, "#14532d"); // Braço esquerdo da cadeira
-  _pxRect(ctx, 45, 61, 2, 6, "#14532d"); // Braço direito da cadeira
-  _pxRect(ctx, 34, 67, 12, 4, "#15803d"); // Encosto curvado traseiro
+  // Cadeira Giratória Gamer (x: 52..66, y: 68..80)
+  _pxRect(ctx, 53, 68, 12, 9, "#16a34a");
+  _pxRect(ctx, 51, 69, 2, 7, "#14532d");
+  _pxRect(ctx, 65, 69, 2, 7, "#14532d");
+  _pxRect(ctx, 52, 76, 14, 4, "#15803d");
 
-  // Lixeirinha de escritório ao lado da mesa (x: 63..69, y: 52..59)
-  _pxRect(ctx, 63, 52, 6, 7, "#cbd5e1");
-  _pxRect(ctx, 64, 53, 4, 2, "#475569");
-
-  // Poltrona / Cantinho do Café no Escritório (x: 12..30, y: 76..92)
-  _drawCarpet(ctx, 12, 76, 20, 16, isHw ? "#311042" : "#1e3a8a", isHw ? "#a855f7" : "#38bdf8");
-  _pxRect(ctx, 15, 78, 14, 11, "#0284c7");
-  _pxRect(ctx, 17, 80, 10, 7, "#38bdf8");
-
-  _drawPottedPlant(ctx, 6, 90, 0, isHw);
-  if (isHw) {
-    _drawJackOLantern(ctx, 63, 86, t);
-  } else {
-    _drawPottedPlant(ctx, 64, 90, 1, false);
-  }
+  // Cantinho Auxiliar do Café no Escritório (x: 12..34, y: 84..104)
+  _drawCarpet(ctx, 12, 84, 24, 20, isHw ? "#311042" : "#1e3a8a", isHw ? "#a855f7" : "#38bdf8");
+  _pxRect(ctx, 16, 88, 16, 12, "#0284c7");
+  _pxRect(ctx, 18, 90, 12, 8, "#38bdf8");
+  _drawPottedPlant(ctx, 8, 116, 0, isHw);
+  _drawPottedPlant(ctx, 96, 116, 1, isHw);
 
   // ==========================================================================
-  // 4. CÔMODO 2: SALA DE ESTAR (Top-Center: x 82..158, y 4..104)
-  //    Sofá de 3 Lugares Bem Definido + Mesinha de Centro + TV Widescreen
+  // 4. CÔMODO 2: SALA DE ESTAR (Piso 1 Top-Right: x 120..236, y 4..134)
   // ==========================================================================
-  _drawCarpet(ctx, 98, 42, 44, 45, rugMain, rugBorder);
+  _drawCarpet(ctx, 150, 48, 56, 52, rugMain, rugBorder);
 
-  // RACK DE MADEIRA + CAIXAS DE SOM + TV WIDESCREEN + VIDEOGAME (x: 100..140, y: 19..37)
-  _pxRect(ctx, 100, 27, 40, 10, "#451a03"); // Moldura do Rack
-  _pxRect(ctx, 101, 28, 38, 8, "#92400e");
-  // Caixas de som estéreo nas laterais do rack
-  _pxRect(ctx, 102, 21, 5, 13, "#0f172a");
-  _pxRect(ctx, 103, 23, 3, 3, "#64748b");
-  _pxRect(ctx, 103, 28, 3, 4, "#94a3b8");
-  _pxRect(ctx, 133, 21, 5, 13, "#0f172a");
-  _pxRect(ctx, 134, 23, 3, 3, "#64748b");
-  _pxRect(ctx, 134, 28, 3, 4, "#94a3b8");
+  // Rack + Caixas de Som + Smart TV Widescreen (x: 154..202, y: 20..38)
+  _pxRect(ctx, 154, 27, 48, 11, "#451a03");
+  _pxRect(ctx, 155, 28, 46, 9, "#92400e");
+  _pxRect(ctx, 156, 21, 6, 15, "#0f172a");
+  _pxRect(ctx, 157, 23, 4, 4, "#64748b");
+  _pxRect(ctx, 194, 21, 6, 15, "#0f172a");
+  _pxRect(ctx, 195, 23, 4, 4, "#64748b");
 
-  // TV Widescreen Grande no centro (x: 108..132, y: 18..31)
-  _pxRect(ctx, 108, 18, 24, 13, "#0f172a"); // Moldura preta da TV
-  _pxRect(ctx, 109, 19, 22, 10, isHw ? "#3b0764" : "#0284c7"); // Tela da TV
-  _pxRect(ctx, 109, 26, 22, 3, isHw ? "#4c1d95" : "#16a34a"); // Chão do jogo na TV
-  // Personagem / Ação animada passando na TV
-  const tvHeroX = 111 + (Math.floor(t * 8) % 16);
+  // TV Widescreen Grande (x: 164..192, y: 18..32)
+  _pxRect(ctx, 164, 18, 28, 14, "#0f172a");
+  _pxRect(ctx, 165, 19, 26, 11, isHw ? "#3b0764" : "#0284c7");
+  _pxRect(ctx, 165, 27, 26, 3, isHw ? "#4c1d95" : "#16a34a");
+  const tvHeroX = 168 + (Math.floor(t * 8) % 18);
   _pxRect(ctx, tvHeroX, 23, 3, 3, isHw ? "#f97316" : "#facc15");
-  // Console 16-Bits embaixo da TV + 2 Controles
-  _pxRect(ctx, 116, 32, 8, 4, "#334155");
-  _pxRect(ctx, 117, 33, 2, 1, "#ef4444");
-  _pxRect(ctx, 111, 35, 3, 2, "#e2e8f0"); // Controle 1
-  _pxRect(ctx, 126, 35, 3, 2, "#e2e8f0"); // Controle 2
+  _pxRect(ctx, 174, 33, 8, 4, "#334155");
 
-  // Mesinha de Centro entre o Sofá e a TV (x: 109..131, y: 50..58)
-  _pxRect(ctx, 109, 50, 22, 8, "#451a03");
-  _pxRect(ctx, 110, 51, 20, 6, "#b45309");
-  _pxRect(ctx, 113, 52, 5, 4, "#fef08a"); // Balde de pipoca
-  _pxRect(ctx, 114, 52, 3, 2, "#ef4444");
-  _pxRect(ctx, 123, 53, 4, 2, "#1e293b"); // Controle remoto da TV
+  // Mesinha de Centro com Pipoca e Controle (x: 166..190, y: 56..64)
+  _pxRect(ctx, 166, 56, 24, 8, "#451a03");
+  _pxRect(ctx, 167, 57, 22, 6, "#b45309");
+  _pxRect(ctx, 170, 58, 5, 4, "#fef08a");
+  _pxRect(ctx, 181, 59, 4, 2, "#1e293b");
 
-  // SOFÁ DE 3 LUGARES SUPER DETALHADO (x: 98..142, y: 65..84)
+  // SOFÁ DE 3 LUGARES (x: 154..202, y: 72..92)
   const sofaDark = isHw ? "#3b0764" : "#7f1d1d";
   const sofaMain = isHw ? "#6b21a8" : "#dc2626";
   const sofaCushion = isHw ? "#9333ea" : "#ef4444";
   const pillowCol = isHw ? "#f97316" : "#fde047";
 
-  // Contorno externo do sofá
-  _pxRect(ctx, 98, 65, 44, 19, "#1e1b4b");
-  // 3 Almofadas de Assento (divididas por costuras escuras)
-  _pxRect(ctx, 104, 66, 32, 12, sofaCushion);
-  _pxRect(ctx, 114, 66, 1, 12, sofaDark); // Costura assento 1-2
-  _pxRect(ctx, 125, 66, 1, 12, sofaDark); // Costura assento 2-3
-  // Braços largos acolchoados na esquerda e na direita
-  _pxRect(ctx, 99, 65, 5, 17, sofaMain);
-  _pxRect(ctx, 100, 66, 3, 14, sofaCushion);
-  _pxRect(ctx, 136, 65, 5, 17, sofaMain);
-  _pxRect(ctx, 137, 66, 3, 14, sofaCushion);
-  // Encosto traseiro fofinho na parte inferior (pois o sofá olha para a TV acima!)
-  _pxRect(ctx, 99, 78, 42, 5, sofaDark);
-  _pxRect(ctx, 101, 79, 38, 3, sofaMain);
-  // Duas almofadinhas decorativas nos cantos do sofá
-  _pxRect(ctx, 105, 73, 5, 4, pillowCol);
-  _pxRect(ctx, 130, 73, 5, 4, pillowCol);
+  _pxRect(ctx, 154, 72, 48, 20, "#1e1b4b");
+  _pxRect(ctx, 160, 73, 36, 13, sofaCushion);
+  _pxRect(ctx, 172, 73, 1, 13, sofaDark);
+  _pxRect(ctx, 184, 73, 1, 13, sofaDark);
+  _pxRect(ctx, 155, 72, 5, 18, sofaMain);
+  _pxRect(ctx, 156, 73, 3, 15, sofaCushion);
+  _pxRect(ctx, 196, 72, 5, 18, sofaMain);
+  _pxRect(ctx, 197, 73, 3, 15, sofaCushion);
+  _pxRect(ctx, 155, 86, 46, 5, sofaDark);
+  _pxRect(ctx, 157, 87, 42, 3, sofaMain);
+  _pxRect(ctx, 161, 81, 5, 4, pillowCol);
+  _pxRect(ctx, 190, 81, 5, 4, pillowCol);
 
-  // MESINHA LATERAL DA SALA (x: 88..96, y: 70..80)
-  _pxRect(ctx, 88, 70, 9, 10, "#451a03"); // Madeira da mesinha lateral
-  _pxRect(ctx, 89, 71, 7, 8, "#b45309");
-  _pxRect(ctx, 91, 73, 3, 4, "#0284c7"); // Livro / Objeto decorativo na mesinha
-
-  // Decoração Sazonal Principal à esquerda da Sala (x: 84..98, y: 28..54)
+  // Decoração Sazonal (Árvore de Natal ou Caldeirão Halloween) na esquerda (x: 126..144, y: 28..56)
   if (theme === "christmas") {
-    _pxRect(ctx, 85, 36, 14, 14, "#15803d");
-    _pxRect(ctx, 87, 32, 10, 12, "#16a34a");
-    _pxRect(ctx, 89, 29, 6, 8, "#22c55e");
-    _pxRect(ctx, 91, 26, 3, 3, "#facc15");
+    _pxRect(ctx, 128, 36, 16, 16, "#15803d");
+    _pxRect(ctx, 130, 31, 12, 13, "#16a34a");
+    _pxRect(ctx, 133, 27, 6, 8, "#22c55e");
+    _pxRect(ctx, 135, 24, 3, 3, "#facc15");
     const bOn = Math.floor(t * 3) % 2 === 0;
-    _pxRect(ctx, 88, 39, 2, 2, bOn ? "#ef4444" : "#fde047");
-    _pxRect(ctx, 94, 37, 2, 2, bOn ? "#38bdf8" : "#ef4444");
-    _pxRect(ctx, 86, 49, 5, 4, "#ef4444");
-    _pxRect(ctx, 93, 50, 4, 4, "#3b82f6");
+    _pxRect(ctx, 131, 39, 2, 2, bOn ? "#ef4444" : "#fde047");
+    _pxRect(ctx, 139, 37, 2, 2, bOn ? "#38bdf8" : "#ef4444");
+    _pxRect(ctx, 129, 50, 6, 5, "#ef4444");
+    _pxRect(ctx, 137, 51, 5, 4, "#3b82f6");
   } else if (isHw) {
-    // CALDEIRÃO DE BRUXA BORBULHANDO POÇÃO VERDE NEON + ABÓBORA!
-    _pxRect(ctx, 86, 36, 12, 3, "#ef4444"); // Brasa de fogo roxo/laranja embaixo
-    _pxRect(ctx, 88, 37, 8, 2, "#fde047");
-    _pxRect(ctx, 85, 27, 14, 10, "#1e293b"); // Corpo do caldeirão de ferro
-    _pxRect(ctx, 84, 26, 16, 2, "#334155"); // Borda do caldeirão
-    _pxRect(ctx, 86, 26, 12, 3, "#22c55e"); // Poção verde brilhante no topo!
+    _pxRect(ctx, 128, 36, 14, 3, "#ef4444");
+    _pxRect(ctx, 127, 27, 16, 10, "#1e293b");
+    _pxRect(ctx, 126, 26, 18, 2, "#334155");
+    _pxRect(ctx, 128, 26, 14, 3, "#22c55e");
     const bubY = 23 - (Math.floor(t * 5) % 4);
-    _pxRect(ctx, 88, bubY, 2, 2, "#4ade80"); // Bolhas mágicas verdes subindo
-    _pxRect(ctx, 93, bubY - 1, 2, 2, "#86efac");
-    // Abóbora Jack-o'-Lantern ao lado do caldeirão
-    _drawJackOLantern(ctx, 86, 44, t);
-  } else if (theme === "easter") {
-    _pxRect(ctx, 86, 38, 12, 9, "#b45309");
-    _pxRect(ctx, 88, 35, 3, 4, "#f472b6");
-    _pxRect(ctx, 92, 35, 3, 4, "#fde047");
+    _pxRect(ctx, 131, bubY, 2, 2, "#4ade80");
+    _drawJackOLantern(ctx, 128, 44, t);
   } else {
-    _pxRect(ctx, 87, 32, 10, 16, "#1e293b");
-    _pxRect(ctx, 89, 35, 6, 10, "#22d3ee");
+    _pxRect(ctx, 129, 32, 12, 18, "#1e293b");
+    _pxRect(ctx, 131, 35, 8, 12, "#22d3ee");
   }
 
-  // Jukebox / Vitrola à direita da Sala (x: 143..155, y: 32..48)
-  _pxRect(ctx, 143, 32, 12, 16, isHw ? "#4c1d95" : "#b45309");
-  _pxRect(ctx, 145, 34, 8, 6, isHw ? "#22c55e" : "#fde047");
-  _pxRect(ctx, 145, 42, 8, 4, "#1e1b4b");
+  // Vitrola / Jukebox na direita da Sala (x: 210..228, y: 32..50)
+  _pxRect(ctx, 210, 32, 18, 18, isHw ? "#4c1d95" : "#b45309");
+  _pxRect(ctx, 213, 34, 12, 8, isHw ? "#22c55e" : "#fde047");
+  _pxRect(ctx, 213, 43, 12, 5, "#1e1b4b");
 
-  _drawPottedPlant(ctx, 85, 90, 0, isHw);
-  _drawPottedPlant(ctx, 145, 90, 1, isHw);
+  _drawPottedPlant(ctx, 124, 116, 0, isHw);
+  _drawPottedPlant(ctx, 222, 116, 1, isHw);
 
   // ==========================================================================
-  // 5. CÔMODO 3: COZINHA (Top-Right: x 162..236, y 4..104)
+  // 5. CÔMODO 3: COZINHA GOURMET & COPA (Piso 2 Meio-Right: x 100..236, y 140..274)
   // ==========================================================================
-  // Geladeira Duplex (x: 165..181, y: 19..38)
-  _pxRect(ctx, 165, 19, 16, 19, "#334155");
-  _pxRect(ctx, 166, 20, 14, 17, isHw ? "#cbd5e1" : "#f8fafc");
-  _pxRect(ctx, 166, 27, 14, 1, "#64748b"); // Divisória freezer
-  _pxRect(ctx, 177, 22, 2, 4, "#475569"); // Puxador superior
-  _pxRect(ctx, 177, 29, 2, 6, "#475569"); // Puxador inferior
+  // Geladeira Duplex Miami Nights (x: 112..136, y: 156..186)
+  _pxRect(ctx, 112, 156, 24, 30, "#334155");
+  _pxRect(ctx, 114, 158, 20, 26, isHw ? "#cbd5e1" : "#f8fafc");
+  _pxRect(ctx, 114, 169, 20, 2, "#64748b");
+  _pxRect(ctx, 130, 161, 2, 5, "#475569");
+  _pxRect(ctx, 130, 173, 2, 8, "#475569");
 
-  // Bancada + Pia + Cafeteira Expresso (x: 183..214, y: 21..36)
-  _pxRect(ctx, 183, 21, 31, 15, "#451a03");
-  _pxRect(ctx, 184, 22, 29, 13, "#d97706");
-  _pxRect(ctx, 186, 24, 8, 8, "#cbd5e1"); // Cuba da pia
-  _pxRect(ctx, 187, 25, 6, 6, "#38bdf8");
-  // Cafeteira Expresso
-  _pxRect(ctx, 198, 23, 10, 10, "#dc2626");
-  _pxRect(ctx, 200, 26, 6, 6, "#0f172a");
+  // Bancada com Pia e Cafeteira Expresso (x: 144..180, y: 158..182)
+  _pxRect(ctx, 144, 158, 36, 24, "#451a03");
+  _pxRect(ctx, 145, 159, 34, 21, "#d97706");
+  _pxRect(ctx, 147, 162, 10, 10, "#cbd5e1");
+  _pxRect(ctx, 149, 164, 7, 7, "#38bdf8");
+  _pxRect(ctx, 162, 162, 14, 14, "#dc2626");
+  _pxRect(ctx, 165, 166, 8, 8, "#0f172a");
   const steamOff = Math.floor(t * 5) % 4;
-  _pxRect(ctx, 202, 20 - steamOff, 2, 2, "rgba(255,255,255,0.85)");
+  _pxRect(ctx, 168, 156 - steamOff, 2, 2, "rgba(255,255,255,0.85)");
 
-  // Fogão 4 Bocas + Panela (x: 216..233, y: 21..36)
-  _pxRect(ctx, 216, 21, 17, 15, "#475569");
-  _pxRect(ctx, 217, 22, 15, 13, "#e2e8f0");
-  _pxRect(ctx, 219, 24, 4, 4, "#0f172a");
-  _pxRect(ctx, 226, 24, 4, 4, "#0f172a");
-  _pxRect(ctx, 219, 30, 4, 4, "#0f172a");
-  _pxRect(ctx, 226, 30, 4, 4, "#0f172a");
-  _pxRect(ctx, 218, 23, 6, 6, isHw ? "#22c55e" : "#ef4444"); // Panela / Poção
+  // Fogão 4 Bocas com Panela Especial (x: 202..230, y: 158..182)
+  _pxRect(ctx, 202, 158, 28, 24, "#475569");
+  _pxRect(ctx, 204, 160, 24, 20, "#e2e8f0");
+  _pxRect(ctx, 207, 163, 6, 6, "#0f172a");
+  _pxRect(ctx, 218, 163, 6, 6, "#0f172a");
+  _pxRect(ctx, 207, 171, 6, 6, "#0f172a");
+  _pxRect(ctx, 218, 171, 6, 6, "#0f172a");
+  _pxRect(ctx, 206, 162, 8, 8, isHw ? "#22c55e" : "#ef4444");
 
-  // Mesa de Jantar da Cozinha sobre tapete (x: 178..222, y: 58..88)
-  _drawCarpet(ctx, 178, 58, 44, 28, rugMain, rugBorder);
-  _pxRect(ctx, 181, 66, 6, 11, "#15803d"); // Cadeira esquerda
-  _pxRect(ctx, 213, 66, 6, 11, "#15803d"); // Cadeira direita
-  _pxRect(ctx, 187, 62, 26, 18, "#451a03"); // Moldura da Mesa
-  _pxRect(ctx, 188, 63, 24, 16, "#d97706");
-  // Prato + Pizza/Lanche + Caneca em cima da mesa
-  _pxRect(ctx, 193, 67, 7, 7, "#f8fafc");
-  _pxRect(ctx, 195, 69, 3, 3, "#f59e0b");
-  _pxRect(ctx, 204, 68, 4, 5, "#ef4444");
-  if (isHw) _drawJackOLantern(ctx, 195, 65, t);
+  // Mesa de Jantar da Cozinha / Copa (x: 144..196, y: 214..252)
+  _drawCarpet(ctx, 144, 214, 52, 38, rugMain, rugBorder);
+  _pxRect(ctx, 146, 224, 8, 16, "#15803d");
+  _pxRect(ctx, 186, 224, 8, 16, "#15803d");
+  _pxRect(ctx, 152, 218, 36, 26, "#451a03");
+  _pxRect(ctx, 154, 220, 32, 22, "#d97706");
+  _pxRect(ctx, 162, 226, 9, 9, "#f8fafc");
+  _pxRect(ctx, 164, 228, 5, 5, "#f59e0b");
+  _pxRect(ctx, 175, 227, 6, 7, "#ef4444");
+  if (isHw) _drawJackOLantern(ctx, 165, 224, t);
 
-  _drawPottedPlant(ctx, 224, 90, 0, isHw);
+  _drawPottedPlant(ctx, 222, 254, 0, isHw);
+
+  // Decorações no Hall do Corredor (x: 4..96, y: 140..274)
+  _drawPottedPlant(ctx, 8, 150, 0, isHw);
+  _drawPottedPlant(ctx, 8, 252, 1, isHw);
 
   // ==========================================================================
-  // 6. CÔMODO 4: QUARTO (Bottom-Left: x 4..136, y 124..196)
+  // 6. CÔMODO 4: QUARTO DO LUQUINHAS (Piso 3 Inferior-Left: x 4..136, y 280..422)
   // ==========================================================================
-  // Criado-mudo com Abajur Quente (x: 9..21, y: 140..152)
-  _pxRect(ctx, 9, 141, 12, 12, "#451a03");
-  _pxRect(ctx, 11, 143, 8, 8, "#fde047");
-  _pxRect(ctx, 13, 145, 4, 4, "#fef08a");
+  // Cama King de Casal & Recarga (x: 30..74, y: 334..384)
+  _drawCarpet(ctx, 24, 332, 58, 56, isHw ? "#3b0764" : "#312e81", rugBorder);
+  _pxRect(ctx, 30, 334, 46, 50, "#451a03");
+  _pxRect(ctx, 32, 336, 42, 5, "#78350f");
+  _pxRect(ctx, 33, 341, 40, 13, "#f8fafc");
+  _pxRect(ctx, 35, 343, 16, 8, "#cbd5e1");
+  _pxRect(ctx, 36, 344, 14, 6, "#ffffff");
+  _pxRect(ctx, 55, 343, 16, 8, "#cbd5e1");
+  _pxRect(ctx, 56, 344, 14, 6, "#ffffff");
+  const quiltCol = theme === "christmas" ? "#dc2626" : isHw ? "#7e22ce" : theme === "easter" ? "#ec4899" : "#0284c7";
+  _pxRect(ctx, 33, 352, 40, 30, quiltCol);
+  _pxRect(ctx, 33, 352, 40, 5, isHw ? "#f97316" : "#fbbf24");
 
-  // Cama de Casal Aconchegante com Cabeceira, 2 Travesseiros e Edredom (x: 24..62, y: 138..184)
-  _drawCarpet(ctx, 20, 142, 46, 46, isHw ? "#3b0764" : "#312e81", rugBorder);
-  _pxRect(ctx, 24, 138, 38, 44, "#451a03"); // Estrutura de madeira da cama
-  _pxRect(ctx, 25, 139, 36, 4, "#78350f"); // Cabeceira superior
-  _pxRect(ctx, 26, 143, 34, 11, "#f8fafc"); // Lençol branco
-  // 2 Travesseiros fofinhos com contorno
-  _pxRect(ctx, 28, 144, 13, 7, "#cbd5e1");
-  _pxRect(ctx, 29, 145, 11, 5, "#ffffff");
-  _pxRect(ctx, 45, 144, 13, 7, "#cbd5e1");
-  _pxRect(ctx, 46, 145, 11, 5, "#ffffff");
-  // Edredom colorido com dobra dourada/laranja
-  const quiltCol =
-    theme === "christmas"
-      ? "#dc2626"
-      : isHw
-      ? "#7e22ce"
-      : theme === "easter"
-      ? "#ec4899"
-      : "#0284c7";
-  _pxRect(ctx, 26, 153, 34, 27, quiltCol);
-  _pxRect(ctx, 26, 153, 34, 4, isHw ? "#f97316" : "#fbbf24");
+  // Criado-mudo com Abajur e Diário Secreto (x: 10..26, y: 346..366)
+  _pxRect(ctx, 10, 346, 16, 18, "#451a03");
+  _pxRect(ctx, 12, 348, 12, 14, "#fde047");
+  _pxRect(ctx, 15, 351, 6, 6, "#fef08a");
 
-  // Guarda-Roupa & Espelho (x: 76..100, y: 136..152)
-  _pxRect(ctx, 76, 136, 22, 16, "#451a03");
-  _pxRect(ctx, 77, 138, 9, 12, "#78350f");
-  _pxRect(ctx, 87, 138, 9, 12, "#38bdf8");
-  _pxRect(ctx, 89, 140, 2, 8, "#e0f2fe");
+  // Guarda-Roupa & Espelho no Quarto (x: 90..118, y: 294..318)
+  _pxRect(ctx, 90, 294, 28, 22, "#451a03");
+  _pxRect(ctx, 92, 296, 12, 17, "#78350f");
+  _pxRect(ctx, 105, 296, 11, 17, "#38bdf8");
+  _pxRect(ctx, 107, 298, 3, 12, "#e0f2fe");
 
-  // CRIADO-MUDO E ABAJUR AO LADO DO ARMÁRIO (x: 90..98, y: 148..160)
-  _pxRect(ctx, 90, 148, 9, 12, "#451a03");
-  _pxRect(ctx, 91, 149, 7, 10, "#b45309");
-  _pxRect(ctx, 93, 144, 3, 5, "#fde047");
-  _pxRect(ctx, 92, 143, 5, 2, "#fef08a");
-
-  // AR-CONDICIONADO SPLIT & TERMOSTATO DIGITAL NA PAREDE DO QUARTO (x: 102..126, y: 122..134)
-  _pxRect(ctx, 102, 122, 22, 9, "#334155"); // Sombra/borda
-  _pxRect(ctx, 103, 123, 20, 7, "#f8fafc"); // Painel frontal branco
-  _pxRect(ctx, 105, 128, 16, 1, "#94a3b8"); // Aleta de ventilação inferior
-  _pxRect(ctx, 118, 124, 4, 3, "#0f172a"); // Visorzinho digital
-  _pxRect(ctx, 119, 125, 2, 1, "#22d3ee"); // Luz do display 22°C
+  // Ar-Condicionado Split & Termostato na parede superior do Quarto (x: 38..66, y: 284..296)
+  _pxRect(ctx, 38, 284, 28, 11, "#334155");
+  _pxRect(ctx, 39, 285, 26, 9, "#f8fafc");
+  _pxRect(ctx, 42, 291, 20, 2, "#94a3b8");
+  _pxRect(ctx, 58, 286, 5, 4, "#0f172a");
+  _pxRect(ctx, 59, 287, 3, 2, "#22d3ee");
   const acBreeze = Math.floor(t * 4) % 3;
-  _pxRect(ctx, 107 + acBreeze * 3, 130, 2, 2, "rgba(56, 189, 248, 0.7)");
+  _pxRect(ctx, 44 + acBreeze * 4, 294, 3, 2, "rgba(56, 189, 248, 0.7)");
 
-  // Termostato Digital de Parede ao lado (x: 126..134, y: 123..132)
-  _pxRect(ctx, 126, 123, 8, 9, "#1e293b"); // Moldura do termostato
-  _pxRect(ctx, 127, 124, 6, 7, "#0f172a"); // Visor de vidro
-  _pxRect(ctx, 128, 125, 4, 2, "#38bdf8"); // Dígitos de temperatura (22°)
-  _pxRect(ctx, 128, 128, 2, 2, "#22c55e"); // LED Power verde
+  // GOOGLE HOME SPEAKER no Quarto (x: 104..128, y: 342..370)
+  _pxRect(ctx, 104, 350, 24, 18, "#451a03");
+  _pxRect(ctx, 106, 352, 20, 14, "#78350f");
+  _pxRect(ctx, 108, 354, 16, 10, "#b45309");
 
-  // ========================================================================
-  // GOOGLE HOME SPEAKER NO QUARTO (Substitui o carregador de bateria!)
-  // Formato cônico icônico, base acústica cinza e os 4 LEDs coloridos do Google!
-  // ========================================================================
-  // Mesa de suporte em madeira nobre
-  _pxRect(ctx, 106, 148, 22, 16, "#451a03");
-  _pxRect(ctx, 107, 149, 20, 14, "#78350f");
-  _pxRect(ctx, 109, 151, 16, 10, "#b45309");
+  // Base acústica cinza + corpo branco cônico do Google Home
+  _pxRect(ctx, 110, 348, 12, 8, "#334155");
+  _pxRect(ctx, 111, 349, 10, 6, "#1e293b");
+  _pxRect(ctx, 110, 338, 12, 10, "#f8fafc");
+  _pxRect(ctx, 111, 336, 10, 4, "#ffffff");
 
-  // Base de tecido acústico cinza escuro do Google Home
-  _pxRect(ctx, 111, 148, 12, 7, "#334155");
-  _pxRect(ctx, 112, 149, 10, 5, "#1e293b");
-
-  // Corpo cilíndrico superior branco fosco com topo chanfrado do Google
-  _pxRect(ctx, 111, 140, 12, 8, "#f8fafc");
-  _pxRect(ctx, 112, 138, 10, 3, "#ffffff");
-
-  // Os 4 LEDs característicos do Google brilhando no topo (Azul, Vermelho, Amarelo, Verde)
+  // 4 LEDs Google (Azul, Vermelho, Amarelo, Verde)
   const ghGlow = Math.floor(t * 4) % 4;
-  _pxRect(ctx, 113, 139, 2, 2, ghGlow === 0 ? "#60a5fa" : "#3b82f6"); // Azul Google
-  _pxRect(ctx, 115, 139, 2, 2, ghGlow === 1 ? "#f87171" : "#ef4444"); // Vermelho Google
-  _pxRect(ctx, 117, 139, 2, 2, ghGlow === 2 ? "#fde047" : "#fbbc05"); // Amarelo Google
-  _pxRect(ctx, 119, 139, 2, 2, ghGlow === 3 ? "#4ade80" : "#22c55e"); // Verde Google
+  _pxRect(ctx, 112, 337, 2, 2, ghGlow === 0 ? "#60a5fa" : "#3b82f6");
+  _pxRect(ctx, 114, 337, 2, 2, ghGlow === 1 ? "#f87171" : "#ef4444");
+  _pxRect(ctx, 116, 337, 2, 2, ghGlow === 2 ? "#fde047" : "#fbbc05");
+  _pxRect(ctx, 118, 337, 2, 2, ghGlow === 3 ? "#4ade80" : "#22c55e");
 
-  // Notinhas musicais e ondas sonoras animadas flutuando se houver reprodução ativa
   const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
   if (ghHasMusic) {
-    const ghNoteY = 132 - (Math.floor(t * 4) % 5);
-    _pxRect(ctx, 116, ghNoteY, 3, 3, "#a855f7");
-    _pxRect(ctx, 121, ghNoteY + 2, 2, 2, "#38bdf8");
+    const ghNoteY = 330 - (Math.floor(t * 4) % 5);
+    _pxRect(ctx, 115, ghNoteY, 3, 3, "#a855f7");
+    _pxRect(ctx, 120, ghNoteY + 2, 2, 2, "#38bdf8");
   }
 
-  if (isHw) {
-    _drawJackOLantern(ctx, 66, 178, t);
-  }
-  _drawPottedPlant(ctx, 118, 180, 0, isHw);
+  _drawPottedPlant(ctx, 8, 404, 0, isHw);
+  _drawPottedPlant(ctx, 116, 404, 1, isHw);
 
   // ==========================================================================
-  // 7. CÔMODO 5: BANHEIRO (Bottom-Right: x 140..236, y 124..196)
+  // 7. CÔMODO 5: BANHEIRO DA SUÍTE (Piso 3 Inferior-Right: x 140..236, y 280..422)
   // ==========================================================================
-  // Vaso Sanitário High-Tech (x: 146..162, y: 138..158)
-  _pxRect(ctx, 147, 137, 14, 7, "#94a3b8");
-  _pxRect(ctx, 148, 138, 12, 5, "#f8fafc"); // Caixa acoplada
-  _pxRect(ctx, 148, 144, 12, 13, "#cbd5e1");
-  _pxRect(ctx, 149, 145, 10, 11, "#ffffff"); // Assento oval
-  _pxRect(ctx, 151, 147, 6, 7, isHw ? "#4ade80" : "#bae6fd");
+  // Pia de Mármore com Espelho iluminado (x: 154..186, y: 294..322)
+  _pxRect(ctx, 158, 292, 20, 14, "#0284c7");
+  _pxRect(ctx, 160, 294, 16, 10, "#bae6fd");
+  _pxRect(ctx, 156, 306, 24, 16, "#f8fafc");
+  _pxRect(ctx, 160, 310, 16, 9, "#38bdf8");
 
-  // Pia com Espelho na parede (x: 174..194, y: 126..150)
-  _pxRect(ctx, 176, 125, 16, 10, "#0284c7");
-  _pxRect(ctx, 177, 126, 14, 8, "#bae6fd");
-  _pxRect(ctx, 174, 137, 20, 11, "#f8fafc");
-  _pxRect(ctx, 177, 139, 14, 7, "#38bdf8");
+  // Vaso Sanitário High-Tech (x: 154..176, y: 380..408)
+  _pxRect(ctx, 156, 380, 18, 9, "#94a3b8");
+  _pxRect(ctx, 158, 381, 14, 7, "#f8fafc");
+  _pxRect(ctx, 157, 389, 16, 16, "#cbd5e1");
+  _pxRect(ctx, 158, 390, 14, 14, "#ffffff");
+  _pxRect(ctx, 161, 393, 8, 9, isHw ? "#4ade80" : "#bae6fd");
 
-  // Banheira de Espuma com Patinho de Borracha (x: 204..232, y: 144..186)
-  _pxRect(ctx, 203, 143, 30, 42, "#64748b");
-  _pxRect(ctx, 204, 144, 28, 40, "#f8fafc");
-  _pxRect(ctx, 207, 147, 22, 34, isHw ? "#a855f7" : "#38bdf8");
-  for (let by = 149; by < 176; by += 7) {
-    _pxRect(ctx, 209, by, 7, 5, "#ffffff");
-    _pxRect(ctx, 219, by + 2, 8, 5, "#ffffff");
+  // Banheira de Espuma com Patinho de Borracha (x: 196..230, y: 336..386)
+  _pxRect(ctx, 196, 336, 34, 48, "#64748b");
+  _pxRect(ctx, 198, 338, 30, 44, "#f8fafc");
+  _pxRect(ctx, 201, 341, 24, 38, isHw ? "#a855f7" : "#38bdf8");
+  for (let by = 344; by < 375; by += 8) {
+    _pxRect(ctx, 203, by, 8, 6, "#ffffff");
+    _pxRect(ctx, 213, by + 2, 9, 6, "#ffffff");
   }
-  const duckY = 160 + Math.floor(Math.sin(t * 2.5) * 2);
-  _pxRect(ctx, 215, duckY, 5, 4, "#facc15");
-  _pxRect(ctx, 219, duckY + 1, 2, 2, "#f97316");
+  const duckY = 356 + Math.floor(Math.sin(t * 2.5) * 2);
+  _pxRect(ctx, 210, duckY, 6, 5, "#facc15");
+  _pxRect(ctx, 214, duckY + 1, 2, 2, "#f97316");
 
-  _drawCarpet(ctx, 168, 166, 26, 16, isHw ? "#4c1d95" : "#0284c7", isHw ? "#f97316" : "#e0f2fe");
+  // Tapete felpudo antiderrapante do banheiro
+  _drawCarpet(ctx, 152, 344, 32, 20, isHw ? "#4c1d95" : "#0284c7", isHw ? "#f97316" : "#e0f2fe");
 
   // Extras de Halloween pelo Corredor (Abóboras, Fantasminha Flutuante e Morcegos!)
   if (isHw) {
@@ -7326,7 +7263,7 @@ function drawPixelHouseScene(ctx, t) {
   const robotLive = (window.APP_STATE && window.APP_STATE.robot) || {};
   const lightPct = Number(robotLive.light_percent ?? 50);
   if (lightPct > 0 && lightPct < 15) {
-    _pxRect(ctx, 0, 0, 240, 200, "rgba(6, 11, 28, 0.58)");
+    _pxRect(ctx, 0, 0, 240, 426, "rgba(6, 11, 28, 0.58)");
     _pxRect(ctx, 6, 138, 22, 20, "rgba(253, 224, 71, 0.18)");
     _pxRect(ctx, 30, 35, 20, 16, "rgba(56, 189, 248, 0.16)");
     _pxRect(ctx, 106, 18, 28, 16, "rgba(56, 189, 248, 0.16)");

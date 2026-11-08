@@ -234,6 +234,11 @@ function renderSnapshot(snap) {
   // Header
   document.getElementById("pet-name-display").textContent = prof.pet_name || "Luquinhas";
   document.getElementById("botcoins-val").textContent = prof.botcoins ?? 0;
+  const botWalletEl = document.getElementById("header-bot-wallet-val");
+  if (botWalletEl) {
+    const curHw = snap.house?.state?.bot_wallet ?? window.APP_STATE?.house?.state?.bot_wallet ?? 50;
+    botWalletEl.textContent = curHw;
+  }
 
   const dot = document.getElementById("conn-dot");
   const sub = document.getElementById("robot-status-sub");

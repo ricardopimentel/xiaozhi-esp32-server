@@ -152,6 +152,18 @@ class ProactiveService:
             except Exception as e:
                 logger.bind(tag=TAG).debug(f"Erro ao gravar evento proativo: {e}")
 
+    def get_bot_wallet_balance(self) -> int:
+        """Retorna o saldo atual de BotCoins na carteira do robô Luquinhas."""
+        try:
+            from core.companion.companion_service import get_companion_service
+            comp = get_companion_service(self.data_dir)
+            hm = getattr(comp, "house_manager", None)
+            if hm:
+                return int(hm.state.get("bot_wallet", 0))
+        except Exception:
+            pass
+        return 0
+
     def mark_user_interaction(self):
         """Chamado sempre que o usuário fala com o robô ou envia mensagem pelo console."""
         self.last_interaction_time = time.time()
@@ -423,9 +435,13 @@ class ProactiveService:
             )
 
         elif event_type == "pet_needs":
+            bot_wallet = self.get_bot_wallet_balance()
             needs = []
             if fome <= 25:
-                needs.append(f"muita fome (barriga roncando em {fome}%) — peça o cartão RFID de comida")
+                if bot_wallet >= 10:
+                    needs.append(f"fome ({fome}%), mas você tem {bot_wallet} BotCoins na sua carteira — comente com o {speaker} que vai até a cozinha lanchar na geladeira por conta própria com suas próprias moedas!")
+                else:
+                    needs.append(f"muita fome crítica ({fome}%) e sua carteira está ZERADA ({bot_wallet} BotCoins) — peça para o {speaker} transferir uma mesada em BotCoins ou dar comida!")
             if diversao <= 25:
                 needs.append(f"muito tédio ({diversao}% de diversão) — peça para brincar ou conversar")
             if doente:
@@ -755,7 +771,11 @@ class ProactiveService:
                                 hunger = self.robot_state.get("hunger", 100)
                                 play = self.robot_state.get("playfulness", 100)
                                 sick = self.robot_state.get("is_sick", False)
-                                if (hunger <= 20 or play <= 20 or sick) and curr_light >= 12 and self.can_trigger("pet_needs", cfg):
+                                bot_wallet = self.get_bot_wallet_balance()
+                                # Se o único motivo for fome e o robô tiver BotCoins, não dispara pet_needs pedindo comida;
+                                # a autonomia da casa cuida de mandá-lo à cozinha para comer na geladeira!
+                                only_hunger_with_money = (hunger <= 25 and play > 25 and not sick and bot_wallet >= 10)
+                                if (hunger <= 20 or play <= 20 or sick) and not only_hunger_with_money and curr_light >= 12 and self.can_trigger("pet_needs", cfg):
                                     await self.trigger_proactive_event("pet_needs", conn_override=active_conn)
                                     await asyncio.sleep(20)
                                     continue
