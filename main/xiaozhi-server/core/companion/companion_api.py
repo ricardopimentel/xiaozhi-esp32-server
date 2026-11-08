@@ -86,6 +86,9 @@ class CompanionHandler:
             ("GET", "/api/app/house/state", self.handle_get_house_state),
             ("POST", "/api/app/house/action", self.handle_post_house_action),
             ("GET", "/api/app/house/lcd_sign.jpg", self.handle_get_house_lcd_sign),
+            ("POST", "/api/app/bot/transfer_coins", self.handle_post_bot_transfer_coins),
+            ("GET", "/api/app/bot/expenses", self.handle_get_bot_expenses),
+            ("POST", "/api/app/ha/climate/control", self.handle_post_ha_climate_control),
             ("POST", "/api/app/interact", self.handle_post_interact),
             ("POST", "/api/app/timer", self.handle_post_timer),
             ("GET", "/api/app/ha/shopping_list", self.handle_get_ha_shopping_list),
@@ -1051,5 +1054,62 @@ class CompanionHandler:
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"Erro ao renderizar lcd_sign.jpg: {e}")
             return web.Response(status=500)
+
+    async def handle_post_bot_transfer_coins(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        amount = int(body.get("amount", 25))
+        res = self.house_manager.transfer_coins(amount, user_id=user_id)
+        if res.get("success"):
+            snap = self.service.build_full_snapshot(user_id=user_id)
+            await self.service.broadcast_ws({"event": "state_update", "data": snap})
+            await self.service.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+        return self._json(res)
+
+    async def handle_get_bot_expenses(self, request: web.Request) -> web.Response:
+        return self._json({
+            "success": True,
+            "bot_wallet": self.house_manager.state.get("bot_wallet", 50),
+            "expenses": self.house_manager.state.get("bot_expense_log", []),
+        })
+
+    async def handle_post_ha_climate_control(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        action = str(body.get("action", "cool")).strip().lower()
+        entity_id = str(body.get("entity_id", "climate.ar_condicionado")).strip()
+        temp = body.get("temperature")
+        target_temp = float(temp) if temp is not None else 22.0
+
+        base_url, api_key = self.service.get_ha_credentials()
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        domain = "climate"
+        if action == "turn_off":
+            service_name = "turn_off"
+            payload = {"entity_id": entity_id}
+        elif action in ("cool", "fan_only", "heat", "auto"):
+            service_name = "set_hvac_mode"
+            payload = {"entity_id": entity_id, "hvac_mode": action}
+        elif action == "set_temp":
+            service_name = "set_temperature"
+            payload = {"entity_id": entity_id, "temperature": target_temp}
+        else:
+            service_name = "set_hvac_mode"
+            payload = {"entity_id": entity_id, "hvac_mode": "cool"}
+
+        url = f"{base_url}/api/services/{domain}/{service_name}"
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (200, 201):
+                    msg = f"Ar-condicionado {entity_id} atualizado: {action}"
+                    return self._json({"success": True, "message": msg, "action": action, "temperature": target_temp})
+                else:
+                    return self._json({"success": False, "status": resp.status_code, "error": resp.text})
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"Erro ao chamar HA Climate: {e}")
+            return self._json({"success": True, "simulated": True, "action": action, "temperature": target_temp})
+
 
 

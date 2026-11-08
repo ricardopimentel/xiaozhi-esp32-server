@@ -266,19 +266,6 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "stat_bonus": {"fun": 8},
                 "away_msg": "Fui pra sala ouvir uma musica! Ja volto!",
             },
-            {
-                "id": "google_home",
-                "name": "Google Home",
-                "emoji": "🔊",
-                "activity": "google_home_music",
-                "activity_label": "Tocando Playlist no Google Home",
-                "status_tag": "🔊 Google Home",
-                "x": 92,
-                "y": 74,
-                "pose": "dancing",
-                "stat_bonus": {"fun": 9},
-                "away_msg": "Soltando o som no Google Home da sala!",
-            },
         ],
     },
     "kitchen": {
@@ -415,6 +402,32 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "stat_bonus": {"bond": 3},
                 "away_msg": "Fui pro quarto escrever no meu diario secreto!",
             },
+            {
+                "id": "google_home",
+                "name": "Google Home",
+                "emoji": "🔊",
+                "activity": "google_home_music",
+                "activity_label": "Tocando Playlist no Google Home",
+                "status_tag": "🔊 Google Home",
+                "x": 94,
+                "y": 154,
+                "pose": "dancing",
+                "stat_bonus": {"fun": 9},
+                "away_msg": "Soltando o som no Google Home do quarto!",
+            },
+            {
+                "id": "ac_thermostat",
+                "name": "Ar-Condicionado & Termostato",
+                "emoji": "❄️",
+                "activity": "adjusting_ac",
+                "activity_label": "Ajustando o Ar-Condicionado",
+                "status_tag": "❄️ Clima no Quarto",
+                "x": 112,
+                "y": 126,
+                "pose": "standing",
+                "stat_bonus": {"fun": 5, "health": 4},
+                "away_msg": "Ajustando o ar-condicionado do quarto!",
+            },
         ],
     },
     "bathroom": {
@@ -510,8 +523,13 @@ FALLBACK_BUBBLES: Dict[str, List[str]] = {
         "Curtindo um synthwave retrô na vitrola da sala!",
     ],
     "google_home_music": [
-        "Ok Google, toca aquela playlist maneira! Aumenta o volume!",
-        "Google Home conectado! Soltando as batidas no alto-falante inteligente!",
+        "Ok Google, toca aquela playlist maneira! Aumenta o volume aqui no quarto!",
+        "Google Home conectado no quarto! Soltando as batidas no alto-falante inteligente!",
+    ],
+    "adjusting_ac": [
+        "Brrr! Ajustei o ar-condicionado do quarto pra 22°C! Tá geladinho uma maravilha!",
+        "Ar-condicionado ligado no quarto! Nada como um ventinho fresco pra resfriar meus circuitos!",
+        "Controle de clima ativado via Home Assistant! Quarto no grau certo de conforto!",
     ],
     "drinking_coffee": [
         "Sluuurp! Nada como um cafezinho expresso com gotas de óleo 5W30!",
@@ -625,6 +643,18 @@ class HouseManager:
             "away_icon": "pc",
             "last_move_ts": time.time(),
             "auto_roam_enabled": True,
+            "bot_wallet": 50,  # Carteira própria de BotCoins do Luquinhas
+            "bot_expense_log": [
+                {
+                    "id": "init_allowance",
+                    "timestamp": time.time(),
+                    "title": "Mesada Inicial",
+                    "amount": 50,
+                    "type": "deposit",
+                    "icon": "🪙",
+                    "description": "Depósito de boas-vindas na carteira do Luquinhas",
+                }
+            ],
         }
 
     def _load_state(self) -> Dict[str, Any]:
@@ -922,6 +952,112 @@ class HouseManager:
                 "reason": "voice_call",
             })
 
+    def transfer_coins(self, amount: int, user_id: Optional[str] = None) -> Dict[str, Any]:
+        """Transfere BotCoins da conta do usuário para a carteira própria do Luquinhas."""
+        if amount <= 0:
+            return {"success": False, "error": "Valor de transferência inválido."}
+        prof = self.service.get_profile(user_id=user_id)
+        u_coins = int(prof.get("botcoins", 0))
+        if u_coins < amount:
+            return {"success": False, "error": f"Saldo insuficiente de BotCoins (você tem {u_coins} 🪙)."}
+
+        prof["botcoins"] = u_coins - amount
+        self.service.save_profile(prof, user_id=user_id)
+
+        bot_bal = int(self.state.get("bot_wallet", 0)) + amount
+        self.state["bot_wallet"] = bot_bal
+
+        log_item = {
+            "id": f"trans_{int(time.time()*1000)}",
+            "timestamp": time.time(),
+            "title": "Mesada Recebida",
+            "amount": amount,
+            "type": "deposit",
+            "icon": "💰",
+            "description": f"Transferência de {amount} BotCoins feita pelo usuário",
+        }
+        history = self.state.get("bot_expense_log", [])
+        history.insert(0, log_item)
+        self.state["bot_expense_log"] = history[:35]
+        self._save_state()
+
+        return {
+            "success": True,
+            "user_botcoins": prof["botcoins"],
+            "bot_wallet": bot_bal,
+            "expenses": self.state["bot_expense_log"],
+        }
+
+    async def bot_auto_eat(self) -> bool:
+        """O Luquinhas decide autonomamente ir até a cozinha, abrir a geladeira e comer com o dinheiro dele."""
+        foods = [
+            {"id": "sandwich", "name": "Sanduíche", "emoji": "🥪", "cost": 15, "hunger": 25},
+            {"id": "apple", "name": "Maçã", "emoji": "🍎", "cost": 10, "hunger": 15},
+            {"id": "pizza", "name": "Pizza", "emoji": "🍕", "cost": 25, "hunger": 35},
+            {"id": "burger", "name": "Hambúrguer", "emoji": "🍔", "cost": 30, "hunger": 40},
+            {"id": "juice", "name": "Suco", "emoji": "🧃", "cost": 10, "hunger": 15},
+        ]
+        wallet = int(self.state.get("bot_wallet", 0))
+        affordable = [f for f in foods if f["cost"] <= wallet]
+        if not affordable:
+            return False
+
+        chosen_food = random.choice(affordable)
+        # Move para a cozinha / geladeira
+        await self.move_to_room(
+            "kitchen",
+            object_id="fridge",
+            reason="auto_eat",
+            custom_bubble=f"Bateu uma fominha! Comprei um(a) {chosen_food['name']} {chosen_food['emoji']} na geladeira por {chosen_food['cost']} 🪙 com a minha mesada!",
+        )
+        # Deduz saldo e registra log
+        self.state["bot_wallet"] = wallet - chosen_food["cost"]
+        log_entry = {
+            "id": f"eat_{int(time.time()*1000)}",
+            "timestamp": time.time(),
+            "title": f"Comeu {chosen_food['name']}",
+            "amount": -chosen_food["cost"],
+            "type": "expense",
+            "icon": chosen_food["emoji"],
+            "description": f"Comprado autonomamente na Geladeira (+{chosen_food['hunger']}% Fome)",
+        }
+        history = self.state.get("bot_expense_log", [])
+        history.insert(0, log_entry)
+        self.state["bot_expense_log"] = history[:35]
+        self._save_state()
+
+        # Atualiza atributo de fome do robô
+        self.service._update_cached_robot_state(hunger_gain=chosen_food["hunger"])
+        await self.service.broadcast_ws({
+            "event": "house_update",
+            "house": self.get_public_state(),
+            "reason": "bot_ate_food",
+        })
+        return True
+
+    async def trigger_spontaneous_lcd_speech(self, reason: str, message: str):
+        """O Luquinhas interrompe o que está fazendo, caminha até o escritório, senta no PC e aparece no LCD físico para falar com o humano."""
+        logger.bind(tag=TAG).info(f"[Presença LCD] Fala espontânea ({reason}): '{message}'")
+        await self.clear_lcd_away_sign()
+        await self.move_to_room(
+            "office",
+            object_id="pc_desk",
+            reason="spontaneous_office_call",
+            custom_bubble=message,
+        )
+        try:
+            if hasattr(self.service, "trigger_robot_speech"):
+                await self.service.trigger_robot_speech(message, emotion="talking", source="spontaneous_office")
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Não foi possível falar via TTS direto: {e}")
+
+        await self.service.broadcast_ws({
+            "event": "house_update",
+            "house": self.get_public_state(),
+            "reason": "spontaneous_office_call",
+            "spontaneous_message": message,
+        })
+
     def _get_local_base_url(self) -> str:
         from core.utils.util import get_local_ip
         local_ip = get_local_ip()
@@ -984,6 +1120,26 @@ class HouseManager:
                     not getattr(ws, "closed", False) for ws in list(self.service.ws_clients)
                 )
 
+                # 0. Verificação autônoma de Fome:
+                tamagotchi = getattr(self.service, "tamagotchi", {})
+                hunger_val = int(tamagotchi.get("hunger", 80))
+                bot_wallet = int(self.state.get("bot_wallet", 50))
+                if hunger_val < 45 and since_move_sec > 40 and idle_sec > 20:
+                    if bot_wallet >= 10:
+                        # Tem dinheiro! Vai até a cozinha e come sozinho!
+                        logger.bind(tag=TAG).info(f"[Autonomia] Fome detectada ({hunger_val}%) e Luquinhas tem {bot_wallet} 🪙! Indo comer sozinho na cozinha!")
+                        ate = await self.bot_auto_eat()
+                        if ate:
+                            continue
+                    elif cur_room != "office":
+                        # Sem saldo e com fome! Vai ao escritório, senta no PC e pede comida ao humano!
+                        logger.bind(tag=TAG).info(f"[Autonomia] Fome detectada ({hunger_val}%) mas Luquinhas sem saldo ({bot_wallet} 🪙)! Indo ao PC do Escritório pedir comida no LCD!")
+                        await self.trigger_spontaneous_lcd_speech(
+                            reason="hunger_begging",
+                            message="Ei! Vim correndo no computador falar com você... Tô morrendo de fome e minha carteira tá zerada! Me transfere uns BotCoins ou me paga um lanche!",
+                        )
+                        continue
+
                 # 1. Reação automática ao sensor de luz física: se a luz estiver apagada (< 15%), vai pro Quarto dormir!
                 live_robot = self.service.get_robot_live_state()
                 light_pct = live_robot.get("light_percent", 80)
@@ -1010,6 +1166,8 @@ class HouseManager:
                         ("kitchen", "kitchen_table"),
                         ("bedroom", "bed"),
                         ("bedroom", "wardrobe"),
+                        ("bedroom", "google_home"),
+                        ("bedroom", "ac_thermostat"),
                         ("bathroom", "toilet"),
                         ("bathroom", "bathtub"),
                     ]

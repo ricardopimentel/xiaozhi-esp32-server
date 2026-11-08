@@ -5305,6 +5305,182 @@ let _phDogPos = {
   waitTimer: 1.5,
 };
 
+const _PH_ROOM_CENTERS = {
+  office: { x: 42, y: 56 },
+  living_room: { x: 120, y: 56 },
+  kitchen: { x: 200, y: 56 },
+  bedroom: { x: 65, y: 154 },
+  bathroom: { x: 185, y: 154 },
+};
+
+let _phCamera = {
+  zoom: 1.85,
+  targetZoom: 1.85,
+  x: 42,
+  y: 56,
+  targetX: 42,
+  targetY: 56,
+  isDragging: false,
+  dragDistance: 0,
+  initialPinchDist: 0,
+  initialPinchZoom: 1.85,
+  userInteracted: false,
+  userInteractedTimer: null,
+};
+
+function _updatePixelHouseCamera(dt) {
+  if (!_phCamera.userInteracted && !_phCamera.isDragging) {
+    const curR = _phBotPos.room || "office";
+    const center = _PH_ROOM_CENTERS[curR] || { x: _phBotPos.x, y: _phBotPos.y };
+    _phCamera.targetX = center.x;
+    _phCamera.targetY = center.y;
+  }
+
+  const panSpeed = Math.min(1.0, dt * 5.0);
+  _phCamera.x += (_phCamera.targetX - _phCamera.x) * panSpeed;
+  _phCamera.y += (_phCamera.targetY - _phCamera.y) * panSpeed;
+
+  const zoomSpeed = Math.min(1.0, dt * 6.0);
+  _phCamera.zoom += (_phCamera.targetZoom - _phCamera.zoom) * zoomSpeed;
+  _phCamera.zoom = Math.max(1.0, Math.min(3.0, _phCamera.zoom));
+
+  const halfW = 120 / _phCamera.zoom;
+  const halfH = 100 / _phCamera.zoom;
+  _phCamera.x = Math.max(halfW, Math.min(240 - halfW, _phCamera.x));
+  _phCamera.y = Math.max(halfH, Math.min(200 - halfH, _phCamera.y));
+}
+
+function _bindPixelHouseCameraEvents(canvas) {
+  if (!canvas || canvas._cameraBound) return;
+  canvas._cameraBound = true;
+
+  let dragStartClientX = 0;
+  let dragStartClientY = 0;
+  let dragStartCamX = 0;
+  let dragStartCamY = 0;
+
+  // Touch Events (1 dedo = pan arrastar / 2 dedos = pinch zoom)
+  canvas.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 1) {
+      _phCamera.isDragging = true;
+      _phCamera.dragDistance = 0;
+      dragStartClientX = e.touches[0].clientX;
+      dragStartClientY = e.touches[0].clientY;
+      dragStartCamX = _phCamera.targetX;
+      dragStartCamY = _phCamera.targetY;
+      _phCamera.userInteracted = true;
+      clearTimeout(_phCamera.userInteractedTimer);
+    } else if (e.touches.length === 2) {
+      _phCamera.isDragging = false;
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      _phCamera.initialPinchDist = Math.hypot(dx, dy);
+      _phCamera.initialPinchZoom = _phCamera.zoom;
+      _phCamera.userInteracted = true;
+      clearTimeout(_phCamera.userInteractedTimer);
+    }
+  }, { passive: true });
+
+  canvas.addEventListener("touchmove", (e) => {
+    if (_phCamera.isDragging && e.touches.length === 1) {
+      const deltaX = e.touches[0].clientX - dragStartClientX;
+      const deltaY = e.touches[0].clientY - dragStartClientY;
+      _phCamera.dragDistance += Math.hypot(deltaX, deltaY);
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = (240 / rect.width) / _phCamera.zoom;
+      const scaleY = (200 / rect.height) / _phCamera.zoom;
+      _phCamera.targetX = dragStartCamX - deltaX * scaleX;
+      _phCamera.targetY = dragStartCamY - deltaY * scaleY;
+    } else if (e.touches.length === 2 && _phCamera.initialPinchDist > 0) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const factor = dist / _phCamera.initialPinchDist;
+      _phCamera.targetZoom = Math.max(1.0, Math.min(3.0, _phCamera.initialPinchZoom * factor));
+    }
+  }, { passive: true });
+
+  canvas.addEventListener("touchend", () => {
+    _phCamera.isDragging = false;
+    _phCamera.initialPinchDist = 0;
+    _phCamera.userInteractedTimer = setTimeout(() => {
+      _phCamera.userInteracted = false;
+    }, 18000);
+  });
+
+  // Mouse Drag Events
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    _phCamera.isDragging = true;
+    _phCamera.dragDistance = 0;
+    dragStartClientX = e.clientX;
+    dragStartClientY = e.clientY;
+    dragStartCamX = _phCamera.targetX;
+    dragStartCamY = _phCamera.targetY;
+    _phCamera.userInteracted = true;
+    clearTimeout(_phCamera.userInteractedTimer);
+    canvas.style.cursor = "grabbing";
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!_phCamera.isDragging) return;
+    const deltaX = e.clientX - dragStartClientX;
+    const deltaY = e.clientY - dragStartClientY;
+    _phCamera.dragDistance += Math.hypot(deltaX, deltaY);
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = (240 / rect.width) / _phCamera.zoom;
+    const scaleY = (200 / rect.height) / _phCamera.zoom;
+    _phCamera.targetX = dragStartCamX - deltaX * scaleX;
+    _phCamera.targetY = dragStartCamY - deltaY * scaleY;
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (_phCamera.isDragging) {
+      _phCamera.isDragging = false;
+      canvas.style.cursor = "grab";
+      _phCamera.userInteractedTimer = setTimeout(() => {
+        _phCamera.userInteracted = false;
+      }, 18000);
+    }
+  });
+
+  // Mouse Wheel Zoom (Ctrl + Scroll ou Scroll normal)
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    _phCamera.userInteracted = true;
+    clearTimeout(_phCamera.userInteractedTimer);
+    const zoomDelta = e.deltaY > 0 ? -0.2 : 0.2;
+    _phCamera.targetZoom = Math.max(1.0, Math.min(3.0, _phCamera.targetZoom + zoomDelta));
+    const zBtn = document.getElementById("ph-zoom-toggle-btn");
+    if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
+    _phCamera.userInteractedTimer = setTimeout(() => {
+      _phCamera.userInteracted = false;
+    }, 18000);
+  }, { passive: false });
+}
+
+window.togglePixelHouseZoom = function () {
+  haptic(20);
+  _phCamera.userInteracted = true;
+  clearTimeout(_phCamera.userInteractedTimer);
+  if (_phCamera.targetZoom > 1.4) {
+    _phCamera.targetZoom = 1.0;
+    _phCamera.targetX = 120;
+    _phCamera.targetY = 100;
+  } else {
+    const curR = _phBotPos.room || "office";
+    const center = _PH_ROOM_CENTERS[curR] || { x: _phBotPos.x, y: _phBotPos.y };
+    _phCamera.targetZoom = 1.85;
+    _phCamera.targetX = center.x;
+    _phCamera.targetY = center.y;
+  }
+  const zBtn = document.getElementById("ph-zoom-toggle-btn");
+  if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
+  _phCamera.userInteractedTimer = setTimeout(() => {
+    _phCamera.userInteracted = false;
+  }, 18000);
+};
+
 function _detectRoomAtCoord(x, y) {
   if (y < 106) {
     if (x < 80) return "office";
@@ -5438,10 +5614,12 @@ window.syncMainStageHouseView = function () {
   // Mostra a Casinha Top-Down no lugar da carinha OLED sempre que o robô NÃO estiver no escritório,
   // ou enquanto estiver caminhando de volta, ou se o usuário clicou para espiar a casinha!
   const shouldShowHouse = curRoom !== "office" || _phForceHouseView || _phBotPos.walking;
+  const speechBubble = document.querySelector(".speech-bubble");
 
   if (shouldShowHouse) {
     const wasHidden = mainStage.style.display === "none";
     oledBezel.style.display = "none";
+    if (speechBubble) speechBubble.style.display = "none";
     mainStage.style.display = "block";
     if (wasHidden) {
       _setPixelHouseTarget(st.x || 40, st.y || 64, curRoom, !_phBotPos.walking);
@@ -5458,6 +5636,7 @@ window.syncMainStageHouseView = function () {
   } else {
     mainStage.style.display = "none";
     oledBezel.style.display = "";
+    if (speechBubble) speechBubble.style.display = "";
     syncOledStatusBarLocation(false);
     if (CURRENT_GAME !== "pixel_house") {
       stopPixelHouseLoop();
@@ -5699,9 +5878,8 @@ function renderPixelHouseUI() {
     status_tag: "💻 Trabalhando no PC",
     active_theme: "christmas",
     bubble_text: "Bem-vindo à minha casinha Top-Down em Pixel Art!",
-    away_title: "NO ESCRITORIO",
-    away_message: "Conectado ao visor LCD!",
     auto_roam: true,
+    bot_wallet: 50,
     x: 40,
     y: 64,
   };
@@ -5719,60 +5897,6 @@ function renderPixelHouseUI() {
   const lightPct = Number(robotLive.light_percent ?? 50);
   const isDarkRoom = lightPct > 0 && lightPct < 15;
 
-  const inOffice = st.current_room === "office";
-  const signThumbUrl = `/api/app/house/lcd_sign.jpg?t=${st.bubble_updated_at || Date.now()}`;
-
-  const lcdBannerHtml = inOffice
-    ? `
-      <div class="ph-lcd-banner in-office">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;flex-wrap:wrap;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <div style="font-size:1.35rem;line-height:1;">🖥️</div>
-            <div>
-              <div style="font-size:0.72rem;font-weight:900;color:#6ee7b7;letter-spacing:0.02em;">
-                NO ESCRITÓRIO • SENTADO NO PC
-              </div>
-              <div style="font-size:0.67rem;color:#cbd5e1;margin-top:1px;">
-                Ele está no PC! Toque em "Ver Rosto OLED" para voltar à carinha ou mande ele passear.
-              </div>
-            </div>
-          </div>
-          <div style="display:flex;gap:5px;">
-            <button type="button" class="btn btn-cyan" style="padding:4px 9px;font-size:0.67rem;font-weight:900;" onclick="closePeekHouseToFace()">
-              🤖 Ver Rosto OLED
-            </button>
-            <button type="button" class="btn btn-ghost" style="padding:4px 8px;font-size:0.67rem;font-weight:800;" onclick="triggerPixelHouseRoamNow()">
-              🚶 Passear
-            </button>
-          </div>
-        </div>
-      </div>
-    `
-    : `
-      <div class="ph-lcd-banner away-sign">
-        <img src="${signThumbUrl}" class="ph-lcd-preview-thumb" alt="Plaquinha LCD" title="Plaquinha exibida no LCD TFT físico" onclick="pushAwaySignToLcdNow()">
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:0.71rem;font-weight:900;color:#fde047;display:flex;align-items:center;gap:4px;">
-            <span>🪧 NO LCD TFT: ${escapeHtml(st.away_title || "VOLTO LOGO!")}</span>
-          </div>
-          <div style="font-size:0.68rem;color:#fef3c7;margin-top:1px;line-height:1.22;">
-            "${escapeHtml(st.away_message || "Saí rapidinho!")}"
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">
-            <button type="button" class="btn btn-cyan" style="padding:3px 8px;font-size:0.66rem;font-weight:900;" onclick="callLuquinhasToOffice()">
-              🖥️ Chamar pro Escritório
-            </button>
-            <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.66rem;" onclick="triggerPixelHouseRoamNow()">
-              🚶 Mudar Cômodo
-            </button>
-            <button type="button" class="btn btn-ghost" style="padding:3px 7px;font-size:0.64rem;" onclick="pushAwaySignToLcdNow()" title="Reenviar plaquinha para o visor LCD">
-              🔄 LCD
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-
   const themesBarHtml = themes
     .map((t) => {
       const isAct = t.id === st.active_theme;
@@ -5785,57 +5909,15 @@ function renderPixelHouseUI() {
     })
     .join("");
 
-  const roomsNavHtml = rooms
-    .map((r) => {
-      const isAct = r.id === st.current_room;
-      return `
-        <button type="button" class="ph-room-btn ${isAct ? "active" : ""}" onclick="movePixelHouseRoom('${r.id}')">
-          <span class="room-emoji">${r.emoji}</span>
-          <span>${escapeHtml(r.name.split(" ")[0])}</span>
-        </button>
-      `;
-    })
-    .join("");
-
-  const objectsHtml = (curRoom.objects || [])
-    .map((o) => {
-      const isAct = o.id === st.current_object;
-      const sb = o.stat_bonus || {};
-      const badges = [];
-      if (sb.hunger) badges.push(`+${sb.hunger}% Fome`);
-      if (sb.fun) badges.push(`+${sb.fun}% Brinc.`);
-      if (sb.health) badges.push(`+${sb.health}% Saúde`);
-      if (sb.bond) badges.push(`+${sb.bond} Vínculo`);
-      if (o.coin_bonus) badges.push(`+${o.coin_bonus} 🪙`);
-
-      return `
-        <div class="ph-obj-card ${isAct ? "active" : ""}" onclick="onPixelHouseObjectClicked('${curRoom.id}', '${o.id}')">
-          <div style="font-size:1.25rem;flex-shrink:0;">${o.emoji}</div>
-          <div style="min-width:0;flex:1;">
-            <div style="font-size:0.72rem;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-              ${escapeHtml(o.name)}
-            </div>
-            <div style="font-size:0.62rem;color:${isAct ? "#6ee7b7" : "#94a3b8"};margin-top:1px;">
-              ${isAct ? "✨ Aqui agora" : badges.join(" • ") || "Toque para ir"}
-            </div>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-
   const autoRoamOn = st.auto_roam !== false;
   const lightBadge = isDarkRoom
     ? `🌙 Luz Apagada (${lightPct}%)`
     : `☀️ Luz: ${lightPct}%`;
+  const botCoins = st.bot_wallet ?? 50;
 
   // Se o canvas da casinha já está montado no DOM, atualizamos apenas o conteúdo dinâmico
-  // evitando recriar o canvas e impedindo qualquer pulo/glitch no balão da cabeça do robô!
   const existingCanvas = container.querySelector("#pixel-house-canvas");
   if (existingCanvas) {
-    const bannerSlot = container.querySelector(".ph-lcd-banner-slot");
-    if (bannerSlot) bannerSlot.innerHTML = lcdBannerHtml;
-
     const themesBar = container.querySelector(".ph-themes-bar");
     if (themesBar) themesBar.innerHTML = themesBarHtml;
 
@@ -5857,22 +5939,17 @@ function renderPixelHouseUI() {
       stCont.className = `ph-stage-container theme-${escapeHtml(st.active_theme)}`;
     }
 
-    const bHead = container.querySelector(".ph-bubble-header span");
-    if (bHead) bHead.textContent = `💬 Luquinhas (${curRoom.name}) • 🐱 BitCat & 🐶 BitDog`;
+    const bHead = container.querySelector(".ph-bubble-header-title");
+    if (bHead) bHead.textContent = `LUQUINHAS (${(curRoom.name || "CASA").toUpperCase()}) • 🐱 BITCAT & 🐶 BITDOG`;
 
     const bText = container.querySelector("#ph-bubble-text");
     if (bText) bText.textContent = st.bubble_text || "Bip bop!";
 
-    const roomsNav = container.querySelector(".ph-rooms-nav");
-    if (roomsNav) roomsNav.innerHTML = roomsNavHtml;
+    const wVal = container.querySelector("#ph-wallet-val");
+    if (wVal) wVal.textContent = botCoins;
 
-    const objGrid = container.querySelector(".ph-objects-grid");
-    if (objGrid) objGrid.innerHTML = objectsHtml;
-
-    const curRoomHeader = container.querySelector(".ph-cur-room-header");
-    if (curRoomHeader) {
-      curRoomHeader.textContent = `${curRoom.emoji} ${curRoom.name} • Toque no mapa ou num móvel:`;
-    }
+    const zBtn = container.querySelector("#ph-zoom-toggle-btn");
+    if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
 
     if (st.bubble_text) {
       const spk = document.getElementById("robot-speech-text");
@@ -5882,19 +5959,32 @@ function renderPixelHouseUI() {
     return;
   }
 
-  // Posição inicial precisa para a Tag Flutuante do robô no primeiro render (nunca reseta para valores fixos)
+  // Posição inicial para a Tag Flutuante do robô
   const initPctX = Math.max(14, Math.min(86, ((_phBotPos.x || 40) / 240) * 100));
   const initPctY = Math.max(14, Math.min(90, (((_phBotPos.y || 64) - 15) / 200) * 100));
 
   container.innerHTML = `
     <div class="pixel-house-wrap">
-      <!-- Status do Visor LCD Físico -->
-      <div class="ph-lcd-banner-slot">
-        ${lcdBannerHtml}
+      <!-- Card Amarelo de Fala de Luquinhas no Topo (Substitui o antigo card do TFT) -->
+      <div class="ph-speech-bubble top-yellow-card" id="ph-speech-bubble">
+        <div class="ph-bubble-header">
+          <div class="ph-bubble-header-title">
+            LUQUINHAS (${(curRoom.name || "CASA").toUpperCase()}) • 🐱 BITCAT & 🐶 BITDOG
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="ph-wallet-badge" onclick="openBotWalletModal()" title="Ver carteira e mesada do Luquinhas">
+              🪙 <strong id="ph-wallet-val">${botCoins}</strong>
+            </button>
+            <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()" title="Nova Fala">
+              💭 Nova Fala
+            </button>
+          </div>
+        </div>
+        <div id="ph-bubble-text" class="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
       </div>
 
-      <!-- Barra Superior: Temas + Controle de Passeio & Sensor de Luz -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+      <!-- Barra de Temas e Sensores -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:4px 0 8px 0;">
         <div class="ph-themes-bar" style="flex:1;min-width:170px;">
           ${themesBarHtml}
         </div>
@@ -5908,8 +5998,13 @@ function renderPixelHouseUI() {
         </div>
       </div>
 
-      <!-- Palco Pixel Art Top-Down (Planta Completa 240x200) -->
+      <!-- Palco Pixel Art Top-Down (Planta com Câmera Dinâmica e Zoom) -->
       <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
+        <!-- Botão Flutuante de Zoom -->
+        <button type="button" id="ph-zoom-toggle-btn" class="ph-zoom-floating-btn" onclick="togglePixelHouseZoom()" title="Alternar entre Zoom no Cômodo e Visão Geral">
+          🔍 ${_phCamera.targetZoom > 1.4 ? "1.0x" : "1.8x"}
+        </button>
+
         <!-- Tag Flutuante Estilo AI-Agent Office em cima do Robô -->
         <div class="ph-agent-tag" id="ph-agent-tag" style="left:${initPctX}%;top:${initPctY}%;">
           <div class="ph-agent-tag-status" id="ph-agent-tag-status">
@@ -5920,38 +6015,7 @@ function renderPixelHouseUI() {
           </div>
         </div>
 
-        <canvas id="pixel-house-canvas" width="240" height="200" title="Toque em qualquer cômodo ou móvel da planta para o Luquinhas andar até lá!"></canvas>
-      </div>
-
-      <!-- Balãozinho de Pensamento / Fala do Luquinhas na Casa -->
-      <div class="ph-speech-bubble" id="ph-speech-bubble">
-        <div class="ph-bubble-header">
-          <span>💬 Luquinhas (${escapeHtml(curRoom.name)}) • 🐱 BitCat & 🐶 BitDog</span>
-          <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()">
-            💭 Nova Fala
-          </button>
-        </div>
-        <div id="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
-      </div>
-
-      <!-- Barra de Navegação Rápida (5 Cômodos) -->
-      <div class="ph-rooms-nav">
-        ${roomsNavHtml}
-      </div>
-
-      <!-- Móveis e Atividades do Cômodo Selecionado -->
-      <div style="background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:8px 10px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-          <div class="ph-cur-room-header" style="font-weight:800;font-size:0.75rem;color:#e2e8f0;">
-            ${curRoom.emoji} ${escapeHtml(curRoom.name)} • Toque no mapa ou num móvel:
-          </div>
-          <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.65rem;" onclick="triggerPixelHouseRoamNow()">
-            🎲 Passear
-          </button>
-        </div>
-        <div class="ph-objects-grid">
-          ${objectsHtml}
-        </div>
+        <canvas id="pixel-house-canvas" width="240" height="200" title="Toque diretamente nos móveis da planta para interagir!"></canvas>
       </div>
     </div>
   `;
@@ -5965,11 +6029,23 @@ function renderPixelHouseUI() {
 
   const canvas = document.getElementById("pixel-house-canvas");
   if (canvas) {
+    _bindPixelHouseCameraEvents(canvas);
     canvas.onclick = (ev) => {
+      // Se estava arrastando a tela para mover a câmera, não considera clique
+      if (_phCamera.dragDistance > 8) {
+        return;
+      }
+
       const rect = canvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
-      const mapX = ((ev.clientX - rect.left) / rect.width) * 240;
-      const mapY = ((ev.clientY - rect.top) / rect.height) * 200;
+
+      // Converte coordenadas do clique para a tela virtual 240x200
+      const screenX = ((ev.clientX - rect.left) / rect.width) * 240;
+      const screenY = ((ev.clientY - rect.top) / rect.height) * 200;
+
+      // Inversão da transformação da câmera para achar coordenadas no mapa
+      const mapX = ((screenX - 120) / _phCamera.zoom) + _phCamera.x;
+      const mapY = ((screenY - 100) / _phCamera.zoom) + _phCamera.y;
 
       let bestRoomId = null;
       let bestObjId = null;
@@ -6004,7 +6080,7 @@ function renderPixelHouseUI() {
 window.onPixelHouseObjectClicked = function (roomId, objId) {
   haptic(20);
   movePixelHouseRoom(roomId, objId);
-  if (["fridge", "sink_mirror", "cabinet", "console_tv", "google_home"].includes(objId)) {
+  if (["fridge", "sink_mirror", "cabinet", "console_tv", "google_home", "ac_thermostat"].includes(objId)) {
     setTimeout(() => {
       window.openMiamiNightsMenu(objId);
     }, 150);
@@ -6166,6 +6242,53 @@ window.openMiamiNightsMenu = function (targetType) {
       </button>
     `;
     itemsHtml = plButtons + ctrlButtons;
+  } else if (targetType === "ac_thermostat") {
+    titleHtml = `<span>❄️ Ar-Condicionado & Clima</span>`;
+    subHint = "Controle o clima do quarto pelo Home Assistant:";
+    itemsHtml = `
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('set_hvac_mode', null, 'cool'); window.closeMiamiNightsMenu();" title="Ligar Ar no Modo Frio">
+        <div class="miami-circle-icon climate">
+          <span>❄️</span>
+          <span class="miami-item-cost">Cool</span>
+        </div>
+        <span class="miami-item-label">Ligar Frio</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('set_temperature', 22); window.closeMiamiNightsMenu();" title="Ajustar para 22°C Agradável">
+        <div class="miami-circle-icon climate">
+          <span>🌡️</span>
+          <span class="miami-item-cost">22°C</span>
+        </div>
+        <span class="miami-item-label">22°C Normal</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('set_temperature', 20); window.closeMiamiNightsMenu();" title="Ajustar para 20°C Mais Gelado">
+        <div class="miami-circle-icon climate">
+          <span>🧊</span>
+          <span class="miami-item-cost">20°C</span>
+        </div>
+        <span class="miami-item-label">20°C Gelado</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('set_temperature', 24); window.closeMiamiNightsMenu();" title="Ajustar para 24°C Econômico">
+        <div class="miami-circle-icon climate">
+          <span>🍃</span>
+          <span class="miami-item-cost">24°C</span>
+        </div>
+        <span class="miami-item-label">24°C Suave</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('set_hvac_mode', null, 'fan_only'); window.closeMiamiNightsMenu();" title="Modo Ventilação">
+        <div class="miami-circle-icon climate">
+          <span>💨</span>
+          <span class="miami-item-cost">Vent</span>
+        </div>
+        <span class="miami-item-label">Ventilar</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaClimateAction('turn_off'); window.closeMiamiNightsMenu();" title="Desligar Ar-Condicionado">
+        <div class="miami-circle-icon climate">
+          <span>⭕</span>
+          <span class="miami-item-cost">Off</span>
+        </div>
+        <span class="miami-item-label">Desligar</span>
+      </button>
+    `;
   }
 
   overlay.innerHTML = `
@@ -6200,6 +6323,145 @@ window.playPlaylistOnTarget = async function (url, entityId) {
     await apiPost("/api/app/ha/media/play", { entity_id: entityId, url: url });
   } catch (err) {
     console.warn("Erro ao enviar playlist:", err);
+  }
+};
+
+window.sendHaClimateAction = async function (action, temperature = null, hvac_mode = null) {
+  haptic(25);
+  if (typeof showToast === "function") {
+    showToast("❄️ Enviando comando para o Ar-Condicionado...");
+  }
+  try {
+    const res = await fetch("/api/app/ha/climate/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: action,
+        temperature: temperature,
+        hvac_mode: hvac_mode,
+        entity_id: "climate.ar_condicionado_quarto"
+      })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      if (typeof showToast === "function") {
+        showToast(data.message || "❄️ Clima atualizado no Home Assistant!");
+      }
+    } else {
+      if (typeof showToast === "function") {
+        showToast("⚠️ " + (data.error || "Não foi possível enviar comando ao HA"), "warning");
+      }
+    }
+  } catch (err) {
+    console.error("sendHaClimateAction erro:", err);
+    if (typeof showToast === "function") {
+      showToast("⚠️ Erro de rede ao comunicar com Home Assistant", "error");
+    }
+  }
+};
+
+window.openBotWalletModal = async function () {
+  haptic(20);
+  let expenses = [];
+  try {
+    const res = await fetch("/api/app/bot/expenses");
+    const data = await res.json();
+    if (data.ok) expenses = data.expenses || [];
+  } catch (e) {
+    console.error("Erro ao carregar extrato do robô:", e);
+  }
+
+  const hData = window.APP_STATE.house || {};
+  const botCoins = hData.state?.bot_wallet ?? 50;
+  const userCoins = window.APP_STATE.profile?.coins ?? 100;
+
+  const expListHtml = expenses.length > 0
+    ? expenses.map(e => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:0.73rem;">
+          <div>
+            <div style="color:#f8fafc;font-weight:700;">${escapeHtml(e.description || "Gasto")}</div>
+            <div style="color:#64748b;font-size:0.62rem;margin-top:1px;">${new Date(e.timestamp * 1000).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</div>
+          </div>
+          <span style="color:${e.amount < 0 ? '#ef4444' : '#22c55e'};font-weight:800;font-size:0.8rem;">
+            ${e.amount < 0 ? '' : '+'}${e.amount} 🪙
+          </span>
+        </div>
+      `).join("")
+    : `<div style="text-align:center;color:#94a3b8;font-size:0.72rem;padding:12px 0;">Nenhum gasto registrado ainda.</div>`;
+
+  const existing = document.getElementById("bot-wallet-modal");
+  if (existing) existing.remove();
+
+  const modalHtml = `
+    <div class="modal-overlay active" id="bot-wallet-modal" onclick="if(event.target===this) this.remove()">
+      <div class="modal-card" style="max-width:370px;background:rgba(15,23,42,0.96);backdrop-filter:blur(24px);border:1px solid rgba(253,224,71,0.35);box-shadow:0 16px 45px rgba(0,0,0,0.7);border-radius:20px;padding:18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:1.5rem;">🪙</span>
+            <div>
+              <div style="font-size:0.92rem;font-weight:900;color:#fde047;letter-spacing:0.02em;">Carteira do Luquinhas</div>
+              <div style="font-size:0.66rem;color:#cbd5e1;">Autonomia financeira para comer e gastar</div>
+            </div>
+          </div>
+          <button type="button" class="btn btn-ghost" style="padding:2px 8px;font-size:0.85rem;" onclick="document.getElementById('bot-wallet-modal').remove()">✕</button>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-bottom:14px;">
+          <div style="flex:1;background:rgba(254,240,138,0.12);border:1px solid rgba(253,224,71,0.3);border-radius:14px;padding:10px;text-align:center;">
+            <div style="font-size:0.64rem;color:#fde047;font-weight:800;text-transform:uppercase;">Saldo do Robô</div>
+            <div style="font-size:1.35rem;font-weight:900;color:#fef08a;margin-top:2px;">${botCoins} <span style="font-size:0.8rem;">🪙</span></div>
+          </div>
+          <div style="flex:1;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:10px;text-align:center;">
+            <div style="font-size:0.64rem;color:#94a3b8;font-weight:800;text-transform:uppercase;">Seu Saldo</div>
+            <div style="font-size:1.35rem;font-weight:900;color:#f8fafc;margin-top:2px;">${userCoins} <span style="font-size:0.8rem;">🪙</span></div>
+          </div>
+        </div>
+
+        <div style="font-size:0.72rem;font-weight:800;color:#e2e8f0;margin-bottom:6px;">Transferir Mesada para o Robô:</div>
+        <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:6px;margin-bottom:14px;">
+          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(10)">+10 🪙</button>
+          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(25)">+25 🪙</button>
+          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(50)">+50 🪙</button>
+        </div>
+
+        <div style="font-size:0.72rem;font-weight:800;color:#cbd5e1;margin-bottom:6px;display:flex;align-items:center;gap:4px;">
+          <span>📋 Extrato de Gastos do Luquinhas:</span>
+        </div>
+        <div style="max-height:140px;overflow-y:auto;background:rgba(0,0,0,0.35);border-radius:10px;padding:6px 10px;">
+          ${expListHtml}
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.insertAdjacentHTML("beforeend", modalHtml);
+};
+
+window.transferBotCoins = async function (amount) {
+  haptic(25);
+  try {
+    const res = await fetch("/api/app/bot/transfer_coins", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: amount })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      if (typeof showToast === "function") {
+        showToast(data.message || `Transferido ${amount} 🪙 para o Luquinhas!`);
+      }
+      const modal = document.getElementById("bot-wallet-modal");
+      if (modal) modal.remove();
+      if (typeof fetchCompanionData === "function") fetchCompanionData();
+    } else {
+      if (typeof showToast === "function") {
+        showToast("⚠️ " + (data.error || "Não foi possível transferir moedas"), "warning");
+      }
+    }
+  } catch (err) {
+    console.error("transferBotCoins erro:", err);
+    if (typeof showToast === "function") {
+      showToast("⚠️ Erro ao transferir moedas", "error");
+    }
   }
 };
 
@@ -6409,6 +6671,17 @@ function _drawPixelSkull(ctx, x, y) {
 function drawPixelHouseScene(ctx, t) {
   const W = 240;
   const H = 200;
+
+  // Atualiza interpolação suave da câmera (zoom dinâmico e arrasto)
+  _updatePixelHouseCamera(0.016);
+
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+  // Aplica transformação da câmera para visualização ampliada do cômodo
+  ctx.translate(W / 2, H / 2);
+  ctx.scale(_phCamera.zoom, _phCamera.zoom);
+  ctx.translate(-_phCamera.x, -_phCamera.y);
+
   const hData = window.APP_STATE.house || {};
   const st = hData.state || {
     current_room: "office",
@@ -6734,24 +7007,10 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 105, 73, 5, 4, pillowCol);
   _pxRect(ctx, 130, 73, 5, 4, pillowCol);
 
-  // MESINHA LATERAL E ALTO-FALANTE GOOGLE HOME (x: 88..96, y: 70..80)
+  // MESINHA LATERAL DA SALA (x: 88..96, y: 70..80)
   _pxRect(ctx, 88, 70, 9, 10, "#451a03"); // Madeira da mesinha lateral
   _pxRect(ctx, 89, 71, 7, 8, "#b45309");
-  // Alto-falante Google Home (Cilindro elegante de topo branco e base cinza acústica)
-  _pxRect(ctx, 90, 72, 5, 3, "#f8fafc"); // Topo branco
-  _pxRect(ctx, 90, 75, 5, 3, "#475569"); // Base acústica cinza
-  // 4 LEDs coloridos do Google (Azul, Vermelho, Amarelo, Verde) pulsando no topo
-  const gLedCycle = Math.floor(t * 4) % 4;
-  _pxRect(ctx, 90, 73, 1, 1, gLedCycle === 0 ? "#60a5fa" : "#3b82f6");
-  _pxRect(ctx, 91, 73, 1, 1, gLedCycle === 1 ? "#f87171" : "#ef4444");
-  _pxRect(ctx, 92, 73, 1, 1, gLedCycle === 2 ? "#fde047" : "#eab308");
-  _pxRect(ctx, 93, 73, 1, 1, gLedCycle === 3 ? "#4ade80" : "#22c55e");
-  // Pequena notinha musical violeta flutuando se houver som tocando no Google Home
-  const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
-  if (ghHasMusic) {
-    const ghNoteY = 67 - (Math.floor(t * 3) % 4);
-    _pxRect(ctx, 92, ghNoteY, 2, 2, "#a855f7");
-  }
+  _pxRect(ctx, 91, 73, 3, 4, "#0284c7"); // Livro / Objeto decorativo na mesinha
 
   // Decoração Sazonal Principal à esquerda da Sala (x: 84..98, y: 28..54)
   if (theme === "christmas") {
@@ -6867,18 +7126,51 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 26, 153, 34, 27, quiltCol);
   _pxRect(ctx, 26, 153, 34, 4, isHw ? "#f97316" : "#fbbf24");
 
-  // Guarda-Roupa & Espelho (x: 76..102, y: 136..152)
-  _pxRect(ctx, 76, 136, 24, 16, "#451a03");
-  _pxRect(ctx, 78, 138, 9, 12, "#78350f");
-  _pxRect(ctx, 89, 138, 9, 12, "#38bdf8");
-  _pxRect(ctx, 91, 140, 2, 8, "#e0f2fe");
+  // Guarda-Roupa & Espelho (x: 76..100, y: 136..152)
+  _pxRect(ctx, 76, 136, 22, 16, "#451a03");
+  _pxRect(ctx, 77, 138, 9, 12, "#78350f");
+  _pxRect(ctx, 87, 138, 9, 12, "#38bdf8");
+  _pxRect(ctx, 89, 140, 2, 8, "#e0f2fe");
 
-  // Doca de Supercarga de Bateria (x: 108..130, y: 138..162)
-  _pxRect(ctx, 108, 138, 22, 22, "#0f172a");
-  _pxRect(ctx, 110, 140, 18, 18, "#1e293b");
+  // CRIADO-MUDO E GOOGLE HOME NO QUARTO (x: 90..98, y: 150..160)
+  _pxRect(ctx, 90, 150, 9, 10, "#451a03");
+  _pxRect(ctx, 91, 151, 7, 8, "#b45309");
+  // Alto-falante Google Home (Cilindro elegante de topo branco e base cinza acústica)
+  _pxRect(ctx, 92, 152, 5, 3, "#f8fafc"); // Topo branco
+  _pxRect(ctx, 92, 155, 5, 3, "#475569"); // Base acústica cinza
+  // 4 LEDs coloridos do Google (Azul, Vermelho, Amarelo, Verde) pulsando no topo
+  const gLedCycle = Math.floor(t * 4) % 4;
+  _pxRect(ctx, 92, 153, 1, 1, gLedCycle === 0 ? "#60a5fa" : "#3b82f6");
+  _pxRect(ctx, 93, 153, 1, 1, gLedCycle === 1 ? "#f87171" : "#ef4444");
+  _pxRect(ctx, 94, 153, 1, 1, gLedCycle === 2 ? "#fde047" : "#eab308");
+  _pxRect(ctx, 95, 153, 1, 1, gLedCycle === 3 ? "#4ade80" : "#22c55e");
+  const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
+  if (ghHasMusic) {
+    const ghNoteY = 147 - (Math.floor(t * 3) % 4);
+    _pxRect(ctx, 94, ghNoteY, 2, 2, "#a855f7");
+  }
+
+  // AR-CONDICIONADO SPLIT & TERMOSTATO DIGITAL NA PAREDE DO QUARTO (x: 102..126, y: 122..134)
+  _pxRect(ctx, 102, 122, 22, 9, "#334155"); // Sombra/borda
+  _pxRect(ctx, 103, 123, 20, 7, "#f8fafc"); // Painel frontal branco
+  _pxRect(ctx, 105, 128, 16, 1, "#94a3b8"); // Aleta de ventilação inferior
+  _pxRect(ctx, 118, 124, 4, 3, "#0f172a"); // Visorzinho digital
+  _pxRect(ctx, 119, 125, 2, 1, "#22d3ee"); // Luz do display 22°C
+  const acBreeze = Math.floor(t * 4) % 3;
+  _pxRect(ctx, 107 + acBreeze * 3, 130, 2, 2, "rgba(56, 189, 248, 0.7)");
+
+  // Termostato Digital de Parede ao lado (x: 126..134, y: 123..132)
+  _pxRect(ctx, 126, 123, 8, 9, "#1e293b"); // Moldura do termostato
+  _pxRect(ctx, 127, 124, 6, 7, "#0f172a"); // Visor de vidro
+  _pxRect(ctx, 128, 125, 4, 2, "#38bdf8"); // Dígitos de temperatura (22°)
+  _pxRect(ctx, 128, 128, 2, 2, "#22c55e"); // LED Power verde
+
+  // Doca de Supercarga de Bateria (x: 108..130, y: 142..164)
+  _pxRect(ctx, 108, 142, 22, 20, "#0f172a");
+  _pxRect(ctx, 110, 144, 18, 16, "#1e293b");
   const cBar = (Math.floor(t * 3) % 4) + 1;
   for (let b = 0; b < cBar; b++) {
-    _pxRect(ctx, 113, 153 - b * 4, 12, 3, "#22c55e");
+    _pxRect(ctx, 113, 156 - b * 4, 12, 3, "#22c55e");
   }
 
   if (isHw) {
@@ -6961,6 +7253,7 @@ function drawPixelHouseScene(ctx, t) {
     "charge_dock",
     "sink_mirror",
     "google_home",
+    "ac_thermostat",
   ];
   const isFacingUp = _phBotPos.walking
     ? _phBotPos.dir === "up"
@@ -6988,6 +7281,8 @@ function drawPixelHouseScene(ctx, t) {
     _pxRect(ctx, 30, 35, 20, 16, "rgba(56, 189, 248, 0.16)");
     _pxRect(ctx, 106, 18, 28, 16, "rgba(56, 189, 248, 0.16)");
   }
+
+  ctx.restore();
 }
 
 function drawPixelBitCat(ctx, x, y, cat, t) {

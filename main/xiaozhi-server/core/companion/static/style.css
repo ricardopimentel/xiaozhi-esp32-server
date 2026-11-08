@@ -6932,5 +6932,83 @@ body.unauthenticated .bottom-nav,
   max-width: 58px;
 }
 
+/* Card de fala amarelo no topo da casinha */
+.ph-speech-bubble.top-yellow-card {
+  margin-bottom: 8px;
+  background: linear-gradient(135deg, #fef08a 0%, #fefce8 100%);
+  color: #1e1b4b;
+  border: 2px solid #eab308;
+  box-shadow: 0 4px 18px rgba(234, 179, 8, 0.25), 0 2px 6px rgba(0, 0, 0, 0.3);
+  border-radius: 14px;
+}
+
+.ph-bubble-header-title {
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: #854d0e;
+  letter-spacing: 0.03em;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ph-bubble-text {
+  color: #0f172a;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+/* Badge de moedas / carteira do robô */
+.ph-wallet-badge {
+  background: rgba(254, 240, 138, 0.95);
+  border: 1.5px solid #ca8a04;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font-size: 0.66rem;
+  font-weight: 900;
+  color: #854d0e;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
+  transition: transform 0.15s ease;
+}
+
+.ph-wallet-badge:active {
+  transform: scale(0.94);
+}
+
+/* Botão flutuante de Zoom no canto do canvas */
+.ph-zoom-floating-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 10;
+  background: rgba(15, 23, 42, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(56, 189, 248, 0.5);
+  color: #38bdf8;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  transition: all 0.15s ease;
+}
+
+.ph-zoom-floating-btn:active {
+  transform: scale(0.92);
+}
+
+.miami-circle-icon.climate {
+  background: radial-gradient(circle at 35% 35%, rgba(56, 189, 248, 0.28), rgba(15, 23, 42, 0.85));
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 8px rgba(56, 189, 248, 0.25);
+}
+
 
 
