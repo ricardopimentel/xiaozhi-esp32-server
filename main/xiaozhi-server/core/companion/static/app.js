@@ -216,8 +216,10 @@ function updateSpeechTexts(text) {
   if (!text) return;
   const s1 = document.getElementById("robot-speech-text");
   const s2 = document.getElementById("arena-speech");
+  const s3 = document.getElementById("ph-bubble-text");
   if (s1) s1.textContent = text;
   if (s2) s2.textContent = text;
+  if (s3) s3.textContent = text;
 }
 
 function renderSnapshot(snap) {
@@ -327,6 +329,16 @@ function renderSnapshot(snap) {
     if (hState.current_room && hState.current_room !== "office") {
       document.getElementById("routine-title").textContent = `${hRoom.emoji || "🏠"} Na Casinha: ${hRoom.name || ""}`;
       document.getElementById("routine-desc").textContent = hState.activity_label || hState.away_message || "";
+    }
+    const routBtn = document.getElementById("btn-routine-house-toggle");
+    if (routBtn) {
+      routBtn.innerHTML =
+        hState.current_room && hState.current_room !== "office"
+          ? "🖥️ Chamar pro PC"
+          : "🏠 Passear na Casa";
+    }
+    if (typeof window.syncMainStageHouseView === "function") {
+      window.syncMainStageHouseView();
     }
   }
 

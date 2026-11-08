@@ -9,7 +9,7 @@
   <title>Meu Robô • Companion App</title>
   <meta name="mobile-web-app-capable" content="yes">
   <link rel="manifest" href="/app/manifest.json">
-  <link rel="stylesheet" href="/app/static/style.css?v=65">
+  <link rel="stylesheet" href="/app/static/style.css?v=66">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
   <script src="/app/static/icons.js?v=44"></script>
   <script>
@@ -258,8 +258,14 @@
             ♪
           </div>
 
+          <button type="button" class="house-peek-badge" id="house-peek-badge" onclick="event.stopPropagation(); sendLuquinhasOutOrPeekHouse()" title="Ver a casinha Top-Down ou mandar o Luquinhas passear">
+            🏠 Casinha
+          </button>
           <span class="pet-hint-badge" id="pet-hint-badge" title="Toque para fazer carinho">👋</span>
         </div>
+
+        <!-- Palco Principal da Casinha Top-Down (Substitui a carinha OLED quando o Luquinhas não está no Escritório) -->
+        <div id="main-pixel-house-stage" style="display:none;"></div>
 
         <div class="speech-bubble">
           <span class="spk-icon">
@@ -446,8 +452,8 @@
             <div id="routine-title" style="font-weight:800;font-size:0.9rem;">Companheiro de Bancada</div>
             <div id="routine-desc" style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">Atento na mesa e pronto para interagir.</div>
           </div>
-          <button class="btn btn-amber" style="padding:7px 11px;font-size:0.74rem;white-space:nowrap;" onclick="switchTab('games'); openGame('pixel_house');">
-            🏠 Casinha
+          <button class="btn btn-amber" id="btn-routine-house-toggle" style="padding:7px 11px;font-size:0.74rem;white-space:nowrap;" onclick="toggleOrRoamMainHouse()">
+            🏠 Passear na Casa
           </button>
         </div>
       </div>
@@ -562,19 +568,6 @@
         </div>
 
         <div class="games-hub-grid" style="margin-top:12px;">
-          <div class="game-hub-card pixel-house-hub-featured" onclick="openGame('pixel_house')">
-            <div class="glass-icon-squircle glass-green" style="font-size:1.45rem;display:flex;align-items:center;justify-content:center;">
-              🏠
-            </div>
-            <div class="game-hub-info">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <h3 style="margin:0;">🏠 Casa do Luquinhas • Top-Down</h3>
-                <span id="house-hub-theme-badge" class="mini-badge" style="background:rgba(239,68,68,0.28);color:#fef2f2;border:1px solid rgba(248,113,113,0.55);font-size:0.62rem;padding:2px 6px;">🎄 NATAL • LCD TFT</span>
-              </div>
-              <p>Planta completa vista de cima! Veja o Luquinhas andando entre Escritório, Sala, Cozinha, Quarto e Banheiro, dormindo quando a luz apaga e deixando avisos no LCD!</p>
-            </div>
-          </div>
-
           <div class="game-hub-card rpg-hub-featured" onclick="openGame('ai_rpg')">
             <div class="glass-icon-squircle glass-purple">
               <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><polygon points="12 6 17.5 15.5 6.5 15.5 12 6"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="21" y1="7" x2="17.5" y2="15.5"/><line x1="3" y1="7" x2="6.5" y2="15.5"/><line x1="12" y1="22" x2="17.5" y2="15.5"/><line x1="12" y1="22" x2="6.5" y2="15.5"/></svg>
@@ -1115,7 +1108,7 @@
 
   <script src="/app/static/icons.js?v=44"></script>
   <script src="/app/static/faces_preview.js?v=44"></script>
-  <script src="/app/static/app.js?v=65"></script>
-  <script src="/app/static/games.js?v=65"></script>
+  <script src="/app/static/app.js?v=66"></script>
+  <script src="/app/static/games.js?v=66"></script>
 </body>
 </html>

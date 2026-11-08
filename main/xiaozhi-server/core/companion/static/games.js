@@ -5243,12 +5243,14 @@ function renderAiRpg() {
 }
 
 // ============================================================================
-// 🏠 A CASA DO LUQUINHAS - MOTOR PIXEL ART TOP-DOWN (PLANTA COMPLETA 240x200)
+// 🏠 A CASA DO LUQUINHAS - MOTOR PIXEL ART TOP-DOWN (PALCO PRINCIPAL & CUIDADOS)
 // ============================================================================
 let _phAnimRaf = null;
 let _phBusy = false;
 let _phLastFrameTs = 0;
 let _phAutoWalkTimer = 0;
+let _phForceHouseView = false; // Permite espiar a casinha mesmo quando ele está no Escritório
+let _phReturnFaceTimer = null;
 
 const _PH_ROOM_DOORS = {
   office: { doorX: 40, doorY: 112, entryY: 94, name: "Escritório" },
@@ -5258,6 +5260,19 @@ const _PH_ROOM_DOORS = {
   bathroom: { doorX: 188, doorY: 112, entryY: 136, name: "Banheiro" },
 };
 
+const _PH_PET_SPOTS = [
+  { x: 20, y: 88, room: "office" },
+  { x: 58, y: 86, room: "office" },
+  { x: 94, y: 86, room: "living_room" },
+  { x: 140, y: 86, room: "living_room" },
+  { x: 120, y: 60, room: "living_room" },
+  { x: 174, y: 86, room: "kitchen" },
+  { x: 214, y: 86, room: "kitchen" },
+  { x: 66, y: 176, room: "bedroom" },
+  { x: 96, y: 174, room: "bedroom" },
+  { x: 174, y: 174, room: "bathroom" },
+];
+
 let _phBotPos = {
   x: 40,
   y: 64,
@@ -5266,16 +5281,28 @@ let _phBotPos = {
   targetY: 64,
   targetRoom: "office",
   waypoints: [],
-  dir: "down",
+  dir: "up",
   walking: false,
 };
 
 let _phCatPos = {
-  x: 118,
+  x: 94,
   y: 86,
-  targetX: 136,
-  targetY: 86,
-  waitTimer: 3.5,
+  room: "living_room",
+  waypoints: [],
+  dir: "right",
+  walking: false,
+  waitTimer: 2.5,
+};
+
+let _phDogPos = {
+  x: 66,
+  y: 176,
+  room: "bedroom",
+  waypoints: [],
+  dir: "left",
+  walking: false,
+  waitTimer: 1.5,
 };
 
 function _detectRoomAtCoord(x, y) {
@@ -5296,7 +5323,7 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
   const startRoom = fromRoom || _detectRoomAtCoord(fromX, fromY);
   const endRoom = toRoom || _detectRoomAtCoord(toX, toY);
 
-  if (startRoom === endRoom || Math.hypot(toX - fromX, toY - fromY) < 10) {
+  if (startRoom === endRoom || Math.hypot(toX - fromX, toY - fromY) < 8) {
     pts.push({ x: toX, y: toY });
     return pts;
   }
@@ -5308,8 +5335,8 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
       (startRoom === "office" && endRoom === "living_room") ||
       (startRoom === "living_room" && endRoom === "office")
     ) {
-      pts.push({ x: startRoom === "office" ? 68 : 92, y: 82 });
-      pts.push({ x: startRoom === "office" ? 92 : 68, y: 82 });
+      pts.push({ x: startRoom === "office" ? 68 : 90, y: 82 });
+      pts.push({ x: startRoom === "office" ? 90 : 68, y: 82 });
       pts.push({ x: toX, y: toY });
       return pts;
     }
@@ -5317,14 +5344,14 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
       (startRoom === "living_room" && endRoom === "kitchen") ||
       (startRoom === "kitchen" && endRoom === "living_room")
     ) {
-      pts.push({ x: startRoom === "living_room" ? 148 : 172, y: 82 });
-      pts.push({ x: startRoom === "living_room" ? 172 : 148, y: 82 });
+      pts.push({ x: startRoom === "living_room" ? 148 : 170, y: 82 });
+      pts.push({ x: startRoom === "living_room" ? 170 : 148, y: 82 });
       pts.push({ x: toX, y: toY });
       return pts;
     }
   }
 
-  // Caminho padrão pelo Corredor Central (y = 112)
+  // Caminho padrão pelo Corredor Central (y = 112) sem atravessar paredes!
   const dFrom = _PH_ROOM_DOORS[startRoom];
   const dTo = _PH_ROOM_DOORS[endRoom];
   if (dFrom) {
@@ -5363,13 +5390,87 @@ function _setPixelHouseTarget(tx, ty, tRoom, snap = false) {
   _phBotPos.targetY = ny;
   _phBotPos.targetRoom = nr;
   _phBotPos.waypoints = _buildHousePath(_phBotPos.x, _phBotPos.y, _phBotPos.room, nx, ny, nr);
+  if (_phBotPos.waypoints.length > 0) {
+    _phBotPos.walking = true;
+  }
 }
 
-async function openPixelHouseArena() {
-  const body = document.getElementById("arena-body");
-  if (!body) return;
-  body.innerHTML = `<div class="card" style="text-align:center;padding:24px;">🏠 Abrindo a planta Top-Down da casinha do Luquinhas...</div>`;
+function _getHouseStageContainer() {
+  const mainStage = document.getElementById("main-pixel-house-stage");
+  if (mainStage && mainStage.style.display !== "none") {
+    return mainStage;
+  }
+  const arenaBody = document.getElementById("arena-body");
+  if (arenaBody && CURRENT_GAME === "pixel_house") {
+    return arenaBody;
+  }
+  return mainStage;
+}
 
+window.syncMainStageHouseView = function () {
+  const mainStage = document.getElementById("main-pixel-house-stage");
+  const oledBezel = document.getElementById("oled-bezel");
+  if (!mainStage || !oledBezel) return;
+
+  const hData = (window.APP_STATE && window.APP_STATE.house) || {};
+  const st = hData.state || {};
+  const curRoom = st.current_room || "office";
+
+  // Mostra a Casinha Top-Down no lugar da carinha OLED sempre que o robô NÃO estiver no escritório,
+  // ou enquanto estiver caminhando de volta, ou se o usuário clicou para espiar a casinha!
+  const shouldShowHouse = curRoom !== "office" || _phForceHouseView || _phBotPos.walking;
+
+  if (shouldShowHouse) {
+    const wasHidden = mainStage.style.display === "none";
+    oledBezel.style.display = "none";
+    mainStage.style.display = "block";
+    if (wasHidden) {
+      _setPixelHouseTarget(st.x || 40, st.y || 64, curRoom, !_phBotPos.walking);
+    }
+    renderPixelHouseUI();
+    if (!_phAnimRaf) {
+      startPixelHouseLoop();
+    }
+    if (st.bubble_text) {
+      const spk = document.getElementById("robot-speech-text");
+      if (spk) spk.textContent = st.bubble_text;
+    }
+  } else {
+    mainStage.style.display = "none";
+    oledBezel.style.display = "";
+    if (CURRENT_GAME !== "pixel_house") {
+      stopPixelHouseLoop();
+    }
+  }
+};
+
+window.sendLuquinhasOutOrPeekHouse = async function () {
+  haptic(20);
+  _phForceHouseView = true;
+  window.syncMainStageHouseView();
+  await triggerPixelHouseRoamNow(true);
+};
+
+window.closePeekHouseToFace = function () {
+  haptic(15);
+  _phForceHouseView = false;
+  window.syncMainStageHouseView();
+};
+
+window.toggleOrRoamMainHouse = async function () {
+  const hData = (window.APP_STATE && window.APP_STATE.house) || {};
+  const st = hData.state || {};
+  if (st.current_room && st.current_room !== "office") {
+    await callLuquinhasToOffice();
+  } else {
+    _phForceHouseView = true;
+    window.syncMainStageHouseView();
+    await triggerPixelHouseRoamNow(false);
+  }
+};
+
+async function openPixelHouseArena() {
+  _phForceHouseView = true;
   const res = await apiGet("/api/app/house/state");
   if (res && res.success) {
     window.APP_STATE.house = res;
@@ -5378,6 +5479,7 @@ async function openPixelHouseArena() {
     }
   }
   _phAutoWalkTimer = 0;
+  window.syncMainStageHouseView();
   renderPixelHouseUI();
   startPixelHouseLoop();
 }
@@ -5404,15 +5506,18 @@ window.onHouseServerUpdate = function (msg) {
     spawnParticles("🪙", 6);
     showToast(`🎁 Surpresa na decoração! +${msg.bonus_coins} BotCoins!`);
   }
-  if (CURRENT_GAME === "pixel_house") {
-    renderPixelHouseUI();
-  }
+  window.syncMainStageHouseView();
+  renderPixelHouseUI();
 };
 
 async function movePixelHouseRoom(roomId, objectId = null) {
   if (_phBusy) return;
   _phBusy = true;
   _phAutoWalkTimer = 0;
+  if (_phReturnFaceTimer) {
+    clearTimeout(_phReturnFaceTimer);
+    _phReturnFaceTimer = null;
+  }
   haptic(25);
   try {
     const res = await apiPost("/api/app/house/action", {
@@ -5430,6 +5535,7 @@ async function movePixelHouseRoom(roomId, objectId = null) {
           false
         );
       }
+      window.syncMainStageHouseView();
       renderPixelHouseUI();
     }
   } finally {
@@ -5454,6 +5560,7 @@ async function triggerPixelHouseRoamNow(silent = false) {
           false
         );
       }
+      window.syncMainStageHouseView();
       renderPixelHouseUI();
     }
   } finally {
@@ -5490,6 +5597,7 @@ async function callLuquinhasToOffice() {
   if (_phBusy) return;
   _phBusy = true;
   _phAutoWalkTimer = 0;
+  _phForceHouseView = false;
   haptic([30, 50]);
   try {
     const res = await apiPost("/api/app/house/action", { action: "call_to_office" });
@@ -5498,8 +5606,15 @@ async function callLuquinhasToOffice() {
       if (res.state) {
         _setPixelHouseTarget(res.state.x || 40, res.state.y || 64, "office", false);
       }
-      showToast("🖥️ Luquinhas está indo pro Escritório e aparecerá no Visor LCD!");
+      showToast("🖥️ Luquinhas está voltando pro Escritório!");
       renderPixelHouseUI();
+      // Quando terminar de caminhar até a mesa do PC, volta automaticamente para a carinha OLED
+      if (_phReturnFaceTimer) clearTimeout(_phReturnFaceTimer);
+      _phReturnFaceTimer = setTimeout(() => {
+        _phBotPos.walking = false;
+        _phBotPos.waypoints = [];
+        window.syncMainStageHouseView();
+      }, 2400);
     }
   } finally {
     _phBusy = false;
@@ -5551,8 +5666,8 @@ async function pushAwaySignToLcdNow() {
 }
 
 function renderPixelHouseUI() {
-  const body = document.getElementById("arena-body");
-  if (!body || CURRENT_GAME !== "pixel_house") return;
+  const container = _getHouseStageContainer();
+  if (!container) return;
 
   const hData = window.APP_STATE.house || {};
   const st = hData.state || {
@@ -5589,21 +5704,26 @@ function renderPixelHouseUI() {
   const lcdBannerHtml = inOffice
     ? `
       <div class="ph-lcd-banner in-office">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;">
-          <div style="display:flex;align-items:center;gap:10px;">
-            <div style="font-size:1.45rem;line-height:1;">🟢</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div style="font-size:1.35rem;line-height:1;">🖥️</div>
             <div>
-              <div style="font-size:0.74rem;font-weight:900;color:#6ee7b7;letter-spacing:0.02em;">
-                NO VISOR LCD FÍSICO • ESCRITÓRIO
+              <div style="font-size:0.72rem;font-weight:900;color:#6ee7b7;letter-spacing:0.02em;">
+                NO ESCRITÓRIO • SENTADO NO PC
               </div>
-              <div style="font-size:0.69rem;color:#cbd5e1;margin-top:1px;">
-                Luquinhas está na mesa do PC! O rosto animado está ativo no visor físico.
+              <div style="font-size:0.67rem;color:#cbd5e1;margin-top:1px;">
+                Ele está no PC! Toque em "Ver Rosto OLED" para voltar à carinha ou mande ele passear.
               </div>
             </div>
           </div>
-          <button type="button" class="btn btn-ghost" style="padding:5px 9px;font-size:0.68rem;font-weight:800;white-space:nowrap;" onclick="triggerPixelHouseRoamNow()">
-            🚶 Dar uma Volta
-          </button>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="btn btn-cyan" style="padding:4px 9px;font-size:0.67rem;font-weight:900;" onclick="closePeekHouseToFace()">
+              🤖 Ver Rosto OLED
+            </button>
+            <button type="button" class="btn btn-ghost" style="padding:4px 8px;font-size:0.67rem;font-weight:800;" onclick="triggerPixelHouseRoamNow()">
+              🚶 Passear
+            </button>
+          </div>
         </div>
       </div>
     `
@@ -5611,20 +5731,20 @@ function renderPixelHouseUI() {
       <div class="ph-lcd-banner away-sign">
         <img src="${signThumbUrl}" class="ph-lcd-preview-thumb" alt="Plaquinha LCD" title="Plaquinha exibida no LCD TFT físico" onclick="pushAwaySignToLcdNow()">
         <div style="flex:1;min-width:0;">
-          <div style="font-size:0.72rem;font-weight:900;color:#fde047;display:flex;align-items:center;gap:4px;">
+          <div style="font-size:0.71rem;font-weight:900;color:#fde047;display:flex;align-items:center;gap:4px;">
             <span>🪧 NO LCD TFT: ${escapeHtml(st.away_title || "VOLTO LOGO!")}</span>
           </div>
-          <div style="font-size:0.7rem;color:#fef3c7;margin-top:1px;line-height:1.25;">
+          <div style="font-size:0.68rem;color:#fef3c7;margin-top:1px;line-height:1.22;">
             "${escapeHtml(st.away_message || "Saí rapidinho!")}"
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;">
             <button type="button" class="btn btn-cyan" style="padding:3px 8px;font-size:0.66rem;font-weight:900;" onclick="callLuquinhasToOffice()">
-              📢 Chamar pro PC
+              🖥️ Chamar pro Escritório
             </button>
             <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.66rem;" onclick="triggerPixelHouseRoamNow()">
-              🚶 Ir p/ Outro Cômodo
+              🚶 Mudar Cômodo
             </button>
-            <button type="button" class="btn btn-ghost" style="padding:3px 7px;font-size:0.65rem;" onclick="pushAwaySignToLcdNow()" title="Reenviar plaquinha para o visor LCD">
+            <button type="button" class="btn btn-ghost" style="padding:3px 7px;font-size:0.64rem;" onclick="pushAwaySignToLcdNow()" title="Reenviar plaquinha para o visor LCD">
               🔄 LCD
             </button>
           </div>
@@ -5669,13 +5789,13 @@ function renderPixelHouseUI() {
 
       return `
         <div class="ph-obj-card ${isAct ? "active" : ""}" onclick="movePixelHouseRoom('${curRoom.id}', '${o.id}')">
-          <div style="font-size:1.3rem;flex-shrink:0;">${o.emoji}</div>
+          <div style="font-size:1.25rem;flex-shrink:0;">${o.emoji}</div>
           <div style="min-width:0;flex:1;">
-            <div style="font-size:0.74rem;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            <div style="font-size:0.72rem;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
               ${escapeHtml(o.name)}
             </div>
-            <div style="font-size:0.64rem;color:${isAct ? "#6ee7b7" : "#94a3b8"};margin-top:1px;">
-              ${isAct ? "✨ Aqui agora" : badges.join(" • ") || "Toque para ir até lá"}
+            <div style="font-size:0.62rem;color:${isAct ? "#6ee7b7" : "#94a3b8"};margin-top:1px;">
+              ${isAct ? "✨ Aqui agora" : badges.join(" • ") || "Toque para ir"}
             </div>
           </div>
         </div>
@@ -5683,24 +5803,23 @@ function renderPixelHouseUI() {
     })
     .join("");
 
-  const tailPct = Math.max(18, Math.min(82, ((_phBotPos.x || 40) / 240) * 100));
   const autoRoamOn = st.auto_roam !== false;
   const lightBadge = isDarkRoom
-    ? `🌙 Luz Apagada (${lightPct}%) • Dormindo`
-    : `☀️ Luz Ambiente: ${lightPct}%`;
+    ? `🌙 Luz Apagada (${lightPct}%)`
+    : `☀️ Luz: ${lightPct}%`;
 
-  body.innerHTML = `
+  container.innerHTML = `
     <div class="pixel-house-wrap">
       <!-- Status do Visor LCD Físico -->
       ${lcdBannerHtml}
 
       <!-- Barra Superior: Temas + Controle de Passeio & Sensor de Luz -->
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-        <div class="ph-themes-bar" style="flex:1;min-width:180px;">
+        <div class="ph-themes-bar" style="flex:1;min-width:170px;">
           ${themesBarHtml}
         </div>
         <div style="display:flex;align-items:center;gap:5px;">
-          <span style="font-size:0.64rem;font-weight:800;padding:4px 7px;border-radius:999px;background:${isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)"};color:${isDarkRoom ? "#c7d2fe" : "#fde047"};border:1px solid rgba(255,255,255,0.1);">
+          <span style="font-size:0.62rem;font-weight:800;padding:4px 7px;border-radius:999px;background:${isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)"};color:${isDarkRoom ? "#c7d2fe" : "#fde047"};border:1px solid rgba(255,255,255,0.1);">
             ${lightBadge}
           </span>
           <button type="button" class="ph-theme-pill ${autoRoamOn ? "active" : ""}" onclick="togglePixelHouseAutoRoam()" title="Ativar/Desativar passeio autônomo pela casa">
@@ -5711,17 +5830,6 @@ function renderPixelHouseUI() {
 
       <!-- Palco Pixel Art Top-Down (Planta Completa 240x200) -->
       <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
-        <!-- Balãozinho de Fala sobre a Casa -->
-        <div class="ph-speech-bubble" id="ph-speech-bubble" style="--tail-left:${tailPct}%;">
-          <div class="ph-bubble-header">
-            <span>💬 Luquinhas • ${escapeHtml(curRoom.name)}</span>
-            <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()">
-              💭 Falar
-            </button>
-          </div>
-          <div id="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
-        </div>
-
         <!-- Tag Flutuante Estilo AI-Agent Office em cima do Robô -->
         <div class="ph-agent-tag" id="ph-agent-tag" style="left:18%;top:32%;">
           <div class="ph-agent-tag-status" id="ph-agent-tag-status">
@@ -5735,24 +5843,30 @@ function renderPixelHouseUI() {
         <canvas id="pixel-house-canvas" width="240" height="200" title="Toque em qualquer cômodo ou móvel da planta para o Luquinhas andar até lá!"></canvas>
       </div>
 
+      <!-- Balãozinho de Pensamento / Fala do Luquinhas na Casa -->
+      <div class="ph-speech-bubble" id="ph-speech-bubble">
+        <div class="ph-bubble-header">
+          <span>💬 Luquinhas (${escapeHtml(curRoom.name)}) • 🐱 BitCat & 🐶 BitDog</span>
+          <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()">
+            💭 Nova Fala
+          </button>
+        </div>
+        <div id="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
+      </div>
+
       <!-- Barra de Navegação Rápida (5 Cômodos) -->
       <div class="ph-rooms-nav">
         ${roomsNavHtml}
       </div>
 
       <!-- Móveis e Atividades do Cômodo Selecionado -->
-      <div class="card" style="margin-top:0;padding:10px 12px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;">
-          <div>
-            <div style="font-weight:900;font-size:0.82rem;color:#f8fafc;">
-              ${curRoom.emoji} ${escapeHtml(curRoom.name)} • Toque no mapa ou escolha abaixo:
-            </div>
-            <div style="font-size:0.69rem;color:#94a3b8;">
-              📌 Status: <strong style="color:#38bdf8;">${escapeHtml(st.status_tag || st.activity_label || "")}</strong>
-            </div>
+      <div style="background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:8px 10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <div style="font-weight:800;font-size:0.75rem;color:#e2e8f0;">
+            ${curRoom.emoji} ${escapeHtml(curRoom.name)} • Toque no mapa ou num móvel:
           </div>
-          <button type="button" class="btn btn-ghost" style="padding:4px 8px;font-size:0.68rem;" onclick="triggerPixelHouseRoamNow()">
-            🎲 Passear Agora
+          <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.65rem;" onclick="triggerPixelHouseRoamNow()">
+            🎲 Passear
           </button>
         </div>
         <div class="ph-objects-grid">
@@ -5762,6 +5876,11 @@ function renderPixelHouseUI() {
     </div>
   `;
 
+  if (st.bubble_text) {
+    const spk = document.getElementById("robot-speech-text");
+    if (spk) spk.textContent = st.bubble_text;
+  }
+
   const canvas = document.getElementById("pixel-house-canvas");
   if (canvas) {
     canvas.onclick = (ev) => {
@@ -5770,7 +5889,6 @@ function renderPixelHouseUI() {
       const mapX = ((ev.clientX - rect.left) / rect.width) * 240;
       const mapY = ((ev.clientY - rect.top) / rect.height) * 200;
 
-      // Procura o móvel mais próximo em TODOS os cômodos da planta 240x200
       let bestRoomId = null;
       let bestObjId = null;
       let bestDist = 9999;
@@ -5791,7 +5909,6 @@ function renderPixelHouseUI() {
         return;
       }
 
-      // Se clicou no piso de um cômodo, vai para aquele cômodo
       const clickedRoom = _detectRoomAtCoord(mapX, mapY);
       if (clickedRoom && clickedRoom !== "corridor") {
         movePixelHouseRoom(clickedRoom, null);
@@ -5806,25 +5923,66 @@ function startPixelHouseLoop() {
   stopPixelHouseLoop();
   _phLastFrameTs = performance.now();
   function frame(now) {
-    if (CURRENT_GAME !== "pixel_house") {
+    const canvas = document.getElementById("pixel-house-canvas");
+    if (!canvas) {
       _phAnimRaf = null;
       return;
     }
     const dt = Math.min(0.1, Math.max(0.005, (now - _phLastFrameTs) / 1000));
     _phLastFrameTs = now;
 
-    const canvas = document.getElementById("pixel-house-canvas");
-    if (canvas) {
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.imageSmoothingEnabled = false;
-        updatePixelHouseSimulation(dt, now / 1000);
-        drawPixelHouseScene(ctx, now / 1000);
-      }
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      updatePixelHouseSimulation(dt, now / 1000);
+      drawPixelHouseScene(ctx, now / 1000);
     }
     _phAnimRaf = requestAnimationFrame(frame);
   }
   _phAnimRaf = requestAnimationFrame(frame);
+}
+
+function _stepEntityWaypoints(ent, speed, dt) {
+  if (ent.waypoints && ent.waypoints.length > 0) {
+    const wp = ent.waypoints[0];
+    const dx = wp.x - ent.x;
+    const dy = wp.y - ent.y;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist <= speed * dt) {
+      ent.x = wp.x;
+      ent.y = wp.y;
+      ent.waypoints.shift();
+    } else {
+      ent.x += (dx / dist) * speed * dt;
+      ent.y += (dy / dist) * speed * dt;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        ent.dir = dx > 0 ? "right" : "left";
+      } else {
+        ent.dir = dy > 0 ? "down" : "up";
+      }
+    }
+    ent.walking = true;
+    const curR = _detectRoomAtCoord(ent.x, ent.y);
+    if (curR !== "corridor") ent.room = curR;
+    return true;
+  }
+  ent.walking = false;
+  return false;
+}
+
+function _updatePetPatrol(pet, speed, dt, minWait, maxWait) {
+  if (!_stepEntityWaypoints(pet, speed, dt)) {
+    pet.waitTimer -= dt;
+    if (pet.waitTimer <= 0) {
+      const candidates = _PH_PET_SPOTS.filter(
+        (s) => Math.hypot(s.x - pet.x, s.y - pet.y) > 22
+      );
+      const pick = candidates[Math.floor(Math.random() * candidates.length)] || _PH_PET_SPOTS[0];
+      pet.waypoints = _buildHousePath(pet.x, pet.y, pet.room, pick.x, pick.y, pick.room);
+      pet.waitTimer = minWait + Math.random() * (maxWait - minWait);
+    }
+  }
 }
 
 function updatePixelHouseSimulation(dt, t) {
@@ -5832,71 +5990,21 @@ function updatePixelHouseSimulation(dt, t) {
   const st = hData.state || {};
   const rooms = hData.rooms || [];
 
-  // 1. Movimento por Waypoints (andando pelos corredores e portas)
-  if (_phBotPos.waypoints && _phBotPos.waypoints.length > 0) {
-    const wp = _phBotPos.waypoints[0];
-    const dx = wp.x - _phBotPos.x;
-    const dy = wp.y - _phBotPos.y;
-    const dist = Math.hypot(dx, dy);
-    const speed = 36; // pixels por segundo na planta 240x200
-
-    if (dist <= speed * dt) {
-      _phBotPos.x = wp.x;
-      _phBotPos.y = wp.y;
-      _phBotPos.waypoints.shift();
-    } else {
-      _phBotPos.x += (dx / dist) * speed * dt;
-      _phBotPos.y += (dy / dist) * speed * dt;
-      if (Math.abs(dx) > Math.abs(dy)) {
-        _phBotPos.dir = dx > 0 ? "right" : "left";
-      } else {
-        _phBotPos.dir = dy > 0 ? "down" : "up";
-      }
-    }
-    _phBotPos.walking = true;
-    const curR = _detectRoomAtCoord(_phBotPos.x, _phBotPos.y);
-    if (curR !== "corridor") _phBotPos.room = curR;
-  } else {
-    _phBotPos.walking = false;
+  // 1. Movimento por Waypoints do Robô Luquinhas (pelas portas e corredores)
+  if (!_stepEntityWaypoints(_phBotPos, 36, dt)) {
     _phBotPos.room = st.current_room || _phBotPos.room || "office";
-
-    // Passeio autônomo suave: se auto_roam estiver ativo, a cada ~24s o robô decide ir fazer outra coisa na casa
     if (st.auto_roam !== false && !_phBusy) {
       _phAutoWalkTimer += dt;
-      if (_phAutoWalkTimer > 24) {
+      if (_phAutoWalkTimer > 25) {
         _phAutoWalkTimer = 0;
         triggerPixelHouseRoamNow(true);
       }
     }
   }
 
-  // 2. Movimento do Cyber-Gatinho Pixel Art (BitCat) passeando pela casa
-  const cdx = _phCatPos.targetX - _phCatPos.x;
-  const cdy = _phCatPos.targetY - _phCatPos.y;
-  const cdist = Math.hypot(cdx, cdy);
-  if (cdist > 1.5) {
-    const cspeed = 14;
-    _phCatPos.x += (cdx / cdist) * cspeed * dt;
-    _phCatPos.y += (cdy / cdist) * cspeed * dt;
-  } else {
-    _phCatPos.waitTimer -= dt;
-    if (_phCatPos.waitTimer <= 0) {
-      const catSpots = [
-        { x: 24, y: 88 },
-        { x: 102, y: 86 },
-        { x: 138, y: 86 },
-        { x: 184, y: 86 },
-        { x: 64, y: 112 },
-        { x: 150, y: 112 },
-        { x: 58, y: 178 },
-        { x: 170, y: 178 },
-      ];
-      const pick = catSpots[Math.floor(Math.random() * catSpots.length)];
-      _phCatPos.targetX = pick.x;
-      _phCatPos.targetY = pick.y;
-      _phCatPos.waitTimer = 5 + Math.random() * 6;
-    }
-  }
+  // 2. Movimento com Pathfinding do Gatinho (BitCat) e do Cachorrinho (BitDog) — SEM atravessar paredes!
+  _updatePetPatrol(_phCatPos, 15, dt, 4.0, 9.0);
+  _updatePetPatrol(_phDogPos, 19, dt, 3.0, 7.5);
 
   // 3. Atualiza posição da Tag Estilo AI-Agent acima da cabeça do Luquinhas
   const tagEl = document.getElementById("ph-agent-tag");
@@ -5904,7 +6012,7 @@ function updatePixelHouseSimulation(dt, t) {
   const subEl = document.getElementById("ph-agent-tag-sub");
   if (tagEl) {
     const pctX = Math.max(14, Math.min(86, (_phBotPos.x / 240) * 100));
-    const pctY = Math.max(14, Math.min(90, ((_phBotPos.y - 14) / 200) * 100));
+    const pctY = Math.max(14, Math.min(90, ((_phBotPos.y - 15) / 200) * 100));
     tagEl.style.left = `${pctX}%`;
     tagEl.style.top = `${pctY}%`;
 
@@ -5918,13 +6026,6 @@ function updatePixelHouseSimulation(dt, t) {
       if (statusEl) statusEl.textContent = st.status_tag || st.activity_label || "Ativo";
       if (subEl) subEl.textContent = destRoomName;
     }
-  }
-
-  // 4. Atualiza seta do balão de fala superior
-  const bubbleEl = document.getElementById("ph-speech-bubble");
-  if (bubbleEl) {
-    const tailPct = Math.max(16, Math.min(84, (_phBotPos.x / 240) * 100));
-    bubbleEl.style.setProperty("--tail-left", `${tailPct}%`);
   }
 }
 
@@ -5952,36 +6053,73 @@ function _drawTiledFloor(ctx, rx, ry, rw, rh, colA, colB, gridLineCol = "rgba(0,
 
 function _drawCarpet(ctx, x, y, w, h, mainCol = "#991b1b", borderCol = "#fbbf24") {
   _pxRect(ctx, x, y, w, h, borderCol);
-  _pxRect(ctx, x + 1, y + 1, w - 2, h - 2, "#450a0a");
+  _pxRect(ctx, x + 1, y + 1, w - 2, h - 2, "#1e1b4b");
   _pxRect(ctx, x + 2, y + 2, w - 4, h - 4, mainCol);
 }
 
-function _drawWallPlaque(ctx, x, y, w, accentCol = "#fbbf24") {
+function _drawWallPlaque(ctx, x, y, w, accentCol = "#fbbf24", bgCol = "#1e293b") {
   _pxRect(ctx, x, y, w, 11, "#451a03");
   _pxRect(ctx, x + 1, y + 1, w - 2, 9, "#78350f");
-  _pxRect(ctx, x + 2, y + 2, w - 4, 7, "#1e293b");
-  // Glifos pixelados dourados estilo placa oriental/arcade da imagem de referência
+  _pxRect(ctx, x + 2, y + 2, w - 4, 7, bgCol);
   for (let gx = x + 4; gx < x + w - 5; gx += 5) {
     _pxRect(ctx, gx, y + 4, 3, 1, accentCol);
     _pxRect(ctx, gx + 1, y + 3, 1, 4, accentCol);
   }
 }
 
-function _drawPottedPlant(ctx, x, y, variant = 0) {
-  // Vasinho marrom
-  _pxRect(ctx, x + 2, y + 7, 6, 5, "#78350f");
-  _pxRect(ctx, x + 1, y + 6, 8, 2, "#92400e");
-  if (variant === 1) {
-    // Cacto pixelado
+function _drawPottedPlant(ctx, x, y, variant = 0, isHalloween = false) {
+  _pxRect(ctx, x + 2, y + 7, 6, 5, isHalloween ? "#4c1d95" : "#78350f");
+  _pxRect(ctx, x + 1, y + 6, 8, 2, isHalloween ? "#6d28d9" : "#92400e");
+  if (isHalloween) {
+    // Planta carnívora / galhos roxos de Halloween
+    _pxRect(ctx, x + 2, y + 2, 6, 4, "#581c87");
+    _pxRect(ctx, x + 3, y, 4, 3, "#a855f7");
+    _pxRect(ctx, x + 4, y + 1, 2, 1, "#f97316");
+  } else if (variant === 1) {
     _pxRect(ctx, x + 4, y + 1, 2, 6, "#16a34a");
     _pxRect(ctx, x + 2, y + 3, 2, 2, "#22c55e");
     _pxRect(ctx, x + 6, y + 2, 2, 2, "#22c55e");
   } else {
-    // Folhagem arredondada
     _pxRect(ctx, x + 1, y + 2, 8, 4, "#15803d");
     _pxRect(ctx, x + 2, y, 6, 3, "#22c55e");
     _pxRect(ctx, x + 3, y + 1, 2, 2, "#4ade80");
   }
+}
+
+function _drawSpiderWeb(ctx, x, y, flipX = false) {
+  const c = "rgba(226, 232, 240, 0.55)";
+  const dx = flipX ? -1 : 1;
+  for (let i = 0; i < 9; i++) {
+    _pxRect(ctx, x + i * dx, y, 1, 1, c);
+    _pxRect(ctx, x, y + i, 1, 1, c);
+    if (i < 7) _pxRect(ctx, x + i * dx, y + i, 1, 1, c);
+  }
+  _pxRect(ctx, x + 4 * dx, y + 1, 1, 3, c);
+  _pxRect(ctx, x + 1 * dx, y + 4, 3, 1, c);
+  _pxRect(ctx, x + 7 * dx, y + 2, 1, 4, c);
+  _pxRect(ctx, x + 2 * dx, y + 7, 4, 1, c);
+}
+
+function _drawJackOLantern(ctx, x, y, t) {
+  // Sombra
+  _pxRect(ctx, x + 1, y + 8, 8, 2, "rgba(0,0,0,0.45)");
+  // Corpo da abóbora com gomos
+  _pxRect(ctx, x, y + 1, 10, 7, "#ea580c");
+  _pxRect(ctx, x + 1, y, 8, 8, "#f97316");
+  _pxRect(ctx, x + 4, y - 2, 2, 2, "#15803d"); // Cabinho verde
+  // Olhos e boca iluminados piscando
+  const glow = Math.floor(t * 5 + x) % 2 === 0 ? "#fde047" : "#fef08a";
+  _pxRect(ctx, x + 2, y + 2, 2, 2, glow);
+  _pxRect(ctx, x + 6, y + 2, 2, 2, glow);
+  _pxRect(ctx, x + 2, y + 5, 6, 2, glow);
+  _pxRect(ctx, x + 4, y + 5, 1, 1, "#ea580c"); // Dente da abóbora
+}
+
+function _drawPixelSkull(ctx, x, y) {
+  _pxRect(ctx, x + 1, y, 5, 4, "#f1f5f9");
+  _pxRect(ctx, x + 2, y + 4, 3, 2, "#cbd5e1");
+  _pxRect(ctx, x + 2, y + 2, 1, 1, "#0f172a");
+  _pxRect(ctx, x + 4, y + 2, 1, 1, "#0f172a");
 }
 
 function drawPixelHouseScene(ctx, t) {
@@ -5990,76 +6128,135 @@ function drawPixelHouseScene(ctx, t) {
   const hData = window.APP_STATE.house || {};
   const st = hData.state || {
     current_room: "office",
+    current_object: "pc_desk",
     active_theme: "christmas",
     pose: "typing",
     x: 40,
     y: 64,
   };
   const theme = st.active_theme || "christmas";
+  const isHw = theme === "halloween";
   const activeRoom = st.current_room || "office";
 
   // Fundo base das paredes divisórias
-  _pxRect(ctx, 0, 0, W, H, "#1e293b");
+  _pxRect(ctx, 0, 0, W, H, isHw ? "#12071f" : "#1e293b");
+
+  // Paleta de Tapetes (Roxo/Laranja no Halloween, Vermelho/Dourado nos demais)
+  const rugMain = isHw ? "#4c1d95" : "#991b1b";
+  const rugBorder = isHw ? "#f97316" : "#fbbf24";
+  const topWallCol = isHw ? "#2e1065" : "#cbd5e1";
+  const topWallTrim = isHw ? "#f97316" : "#64748b";
 
   // ==========================================================================
-  // 1. PISOS QUADRICULADOS TOP-DOWN (inspirado na referência AI-Agent Office)
+  // 1. PISOS QUADRICULADOS TOP-DOWN (Com Paleta Assombrada no Halloween!)
   // ==========================================================================
-  // Escritório (Top-Left: x 4..78, y 4..104) - Ladrilho Azul-Acinzentado Frio
-  _drawTiledFloor(ctx, 4, 20, 74, 84, "#8fa2b4", "#8295a7");
-  _pxRect(ctx, 4, 4, 74, 16, "#cbd5e1"); // Parede superior clara
-  _pxRect(ctx, 4, 18, 74, 2, "#64748b");
+  // Escritório (Top-Left: x 4..78, y 4..104)
+  _drawTiledFloor(
+    ctx,
+    4,
+    20,
+    74,
+    84,
+    isHw ? "#2a1b3d" : "#8fa2b4",
+    isHw ? "#221533" : "#8295a7"
+  );
+  _pxRect(ctx, 4, 4, 74, 16, topWallCol);
+  _pxRect(ctx, 4, 18, 74, 2, topWallTrim);
 
-  // Sala de Estar (Top-Center: x 82..158, y 4..104) - Ladrilho Verde-Sálvia Suave
-  _drawTiledFloor(ctx, 82, 20, 76, 84, "#92afa5", "#85a298");
-  _pxRect(ctx, 82, 4, 76, 16, "#cbd5e1");
-  _pxRect(ctx, 82, 18, 76, 2, "#64748b");
+  // Sala de Estar (Top-Center: x 82..158, y 4..104)
+  _drawTiledFloor(
+    ctx,
+    82,
+    20,
+    76,
+    84,
+    isHw ? "#1f2924" : "#92afa5",
+    isHw ? "#18211d" : "#85a298"
+  );
+  _pxRect(ctx, 82, 4, 76, 16, topWallCol);
+  _pxRect(ctx, 82, 18, 76, 2, topWallTrim);
 
-  // Cozinha (Top-Right: x 162..236, y 4..104) - Ladrilho Bege/Creme Quente
-  _drawTiledFloor(ctx, 162, 20, 74, 84, "#b8ab96", "#ab9e89");
-  _pxRect(ctx, 162, 4, 74, 16, "#cbd5e1");
-  _pxRect(ctx, 162, 18, 74, 2, "#64748b");
+  // Cozinha (Top-Right: x 162..236, y 4..104)
+  _drawTiledFloor(
+    ctx,
+    162,
+    20,
+    74,
+    84,
+    isHw ? "#361f14" : "#b8ab96",
+    isHw ? "#2b180f" : "#ab9e89"
+  );
+  _pxRect(ctx, 162, 4, 74, 16, topWallCol);
+  _pxRect(ctx, 162, 18, 74, 2, topWallTrim);
 
   // Corredor Central (Meio: x 4..236, y 106..120)
-  _drawTiledFloor(ctx, 4, 106, 232, 14, "#64748b", "#57667a");
+  _drawTiledFloor(
+    ctx,
+    4,
+    106,
+    232,
+    14,
+    isHw ? "#1e1b2e" : "#64748b",
+    isHw ? "#161324" : "#57667a"
+  );
 
-  // Quarto (Bottom-Left: x 4..136, y 124..196) - Piso Amadeirado Aconchegante
-  _drawTiledFloor(ctx, 4, 136, 132, 60, "#7c5841", "#6f4d38");
-  _pxRect(ctx, 4, 124, 132, 12, "#cbd5e1");
-  _pxRect(ctx, 4, 135, 132, 2, "#64748b");
+  // Quarto (Bottom-Left: x 4..136, y 124..196)
+  _drawTiledFloor(
+    ctx,
+    4,
+    136,
+    132,
+    60,
+    isHw ? "#2d122b" : "#7c5841",
+    isHw ? "#230d21" : "#6f4d38"
+  );
+  _pxRect(ctx, 4, 124, 132, 12, topWallCol);
+  _pxRect(ctx, 4, 135, 132, 2, topWallTrim);
 
-  // Banheiro (Bottom-Right: x 140..236, y 124..196) - Ladrilho Acqua-Ciano
-  _drawTiledFloor(ctx, 140, 136, 96, 60, "#78b0be", "#6ba3b1");
-  _pxRect(ctx, 140, 124, 96, 12, "#cbd5e1");
-  _pxRect(ctx, 140, 135, 96, 2, "#64748b");
+  // Banheiro (Bottom-Right: x 140..236, y 124..196)
+  _drawTiledFloor(
+    ctx,
+    140,
+    136,
+    96,
+    60,
+    isHw ? "#133337" : "#78b0be",
+    isHw ? "#0e272a" : "#6ba3b1"
+  );
+  _pxRect(ctx, 140, 124, 96, 12, topWallCol);
+  _pxRect(ctx, 140, 135, 96, 2, topWallTrim);
 
   // ==========================================================================
-  // 2. PAREDES INTERNAS E ABERTURAS DE PORTAS (Para o Luquinhas passar!)
+  // 2. PAREDES INTERNAS E ABERTURAS DE PORTAS
   // ==========================================================================
-  // Parede entre Escritório e Sala (x = 78..82), com porta lateral em y = 74..90
-  _pxRect(ctx, 78, 4, 4, 70, "#0f172a");
-  _pxRect(ctx, 78, 74, 4, 16, "#94a3b8"); // soleira da porta
-  _pxRect(ctx, 78, 90, 4, 16, "#0f172a");
+  const wallFill = isHw ? "#090412" : "#0f172a";
+  const doorSill = isHw ? "#581c87" : "#94a3b8";
 
-  // Parede entre Sala e Cozinha (x = 158..162), com porta lateral em y = 74..90
-  _pxRect(ctx, 158, 4, 4, 70, "#0f172a");
-  _pxRect(ctx, 158, 74, 4, 16, "#94a3b8");
-  _pxRect(ctx, 158, 90, 4, 16, "#0f172a");
+  // Parede entre Escritório e Sala (x = 78..82), porta lateral em y = 74..90
+  _pxRect(ctx, 78, 4, 4, 70, wallFill);
+  _pxRect(ctx, 78, 74, 4, 16, doorSill);
+  _pxRect(ctx, 78, 90, 4, 16, wallFill);
+
+  // Parede entre Sala e Cozinha (x = 158..162), porta lateral em y = 74..90
+  _pxRect(ctx, 158, 4, 4, 70, wallFill);
+  _pxRect(ctx, 158, 74, 4, 16, doorSill);
+  _pxRect(ctx, 158, 90, 4, 16, wallFill);
 
   // Parede superior do Corredor (y = 104..106) com portas em x=40, x=120, x=200
-  _pxRect(ctx, 4, 104, 232, 3, "#0f172a");
-  _pxRect(ctx, 32, 104, 16, 3, "#94a3b8"); // Porta Escritório
-  _pxRect(ctx, 112, 104, 16, 3, "#94a3b8"); // Porta Sala
-  _pxRect(ctx, 192, 104, 16, 3, "#94a3b8"); // Porta Cozinha
+  _pxRect(ctx, 4, 104, 232, 3, wallFill);
+  _pxRect(ctx, 32, 104, 16, 3, doorSill);
+  _pxRect(ctx, 112, 104, 16, 3, doorSill);
+  _pxRect(ctx, 192, 104, 16, 3, doorSill);
 
   // Parede inferior do Corredor (y = 120..124) com portas em x=70 (Quarto) e x=188 (Banheiro)
-  _pxRect(ctx, 4, 120, 232, 4, "#0f172a");
-  _pxRect(ctx, 62, 120, 16, 17, "#8596a8"); // Abertura Porta Quarto
-  _pxRect(ctx, 180, 120, 16, 17, "#8596a8"); // Abertura Porta Banheiro
+  _pxRect(ctx, 4, 120, 232, 4, wallFill);
+  _pxRect(ctx, 62, 120, 16, 17, doorSill);
+  _pxRect(ctx, 180, 120, 16, 17, doorSill);
 
   // Parede entre Quarto e Banheiro (x = 136..140)
-  _pxRect(ctx, 136, 124, 4, 72, "#0f172a");
+  _pxRect(ctx, 136, 124, 4, 72, wallFill);
 
-  // Destaque luminoso suave no cômodo ativo
+  // Destaque luminoso no cômodo ativo
   const roomBounds = {
     office: [4, 4, 74, 100],
     living_room: [82, 4, 76, 100],
@@ -6068,23 +6265,37 @@ function drawPixelHouseScene(ctx, t) {
     bathroom: [140, 124, 96, 72],
   }[activeRoom];
   if (roomBounds) {
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+    ctx.strokeStyle = isHw ? "rgba(249, 115, 22, 0.65)" : "rgba(56, 189, 248, 0.55)";
     ctx.lineWidth = 1;
     ctx.strokeRect(roomBounds[0] + 0.5, roomBounds[1] + 0.5, roomBounds[2] - 1, roomBounds[3] - 1);
   }
 
-  // Placas decorativas nas paredes superiores (igual à imagem de referência!)
-  _drawWallPlaque(ctx, 22, 5, 36, "#38bdf8");
-  _drawWallPlaque(ctx, 102, 5, 36, "#fbbf24");
-  _drawWallPlaque(ctx, 180, 5, 36, "#f87171");
+  // Placas decorativas nas paredes superiores
+  _drawWallPlaque(ctx, 22, 5, 36, isHw ? "#f97316" : "#38bdf8", isHw ? "#1e1b4b" : "#1e293b");
+  _drawWallPlaque(ctx, 102, 5, 36, isHw ? "#a855f7" : "#fbbf24", isHw ? "#1e1b4b" : "#1e293b");
+  _drawWallPlaque(ctx, 180, 5, 36, isHw ? "#22c55e" : "#f87171", isHw ? "#1e1b4b" : "#1e293b");
 
-  // Pisca-pisca ou Bandeirinhas Sazonais nas paredes superiores
+  // Luzinhas de Natal, Bandeirinhas ou Luzes Assombradas de Halloween nas paredes!
   if (theme === "christmas") {
     const bulbCols = ["#ef4444", "#22c55e", "#fbbf24", "#38bdf8"];
     for (let lx = 8; lx < 232; lx += 9) {
       const col = bulbCols[(((lx / 9) | 0) + Math.floor(t * 3)) % bulbCols.length];
       _pxRect(ctx, lx, 18, 2, 2, col);
     }
+  } else if (isHw) {
+    // Cordão de mini-abóboras e luzes roxas/verdes piscando!
+    const hwCols = ["#f97316", "#a855f7", "#22c55e", "#fde047"];
+    for (let lx = 8; lx < 232; lx += 8) {
+      const col = hwCols[(((lx / 8) | 0) + Math.floor(t * 4)) % hwCols.length];
+      _pxRect(ctx, lx, 18, 3, 2, col);
+    }
+    // Teias de aranha nos cantos dos cômodos!
+    _drawSpiderWeb(ctx, 4, 20, false);
+    _drawSpiderWeb(ctx, 77, 20, true);
+    _drawSpiderWeb(ctx, 82, 20, false);
+    _drawSpiderWeb(ctx, 235, 20, true);
+    _drawSpiderWeb(ctx, 4, 136, false);
+    _drawSpiderWeb(ctx, 235, 136, true);
   } else if (theme === "carnival" || theme === "easter") {
     const flagCols = ["#ec4899", "#facc15", "#22d3ee", "#a855f7"];
     for (let fx = 8; fx < 232; fx += 10) {
@@ -6094,174 +6305,270 @@ function drawPixelHouseScene(ctx, t) {
 
   // ==========================================================================
   // 3. CÔMODO 1: ESCRITÓRIO (Top-Left: x 4..78, y 4..104)
+  //    Computador Super Detalhado (Monitor + Teclado + Mouse + Gabinete + Cadeira)
   // ==========================================================================
-  // Tapete vermelho com borda dourada sob a estação de trabalho
-  _drawCarpet(ctx, 24, 48, 32, 28, "#991b1b", "#fbbf24");
+  _drawCarpet(ctx, 20, 42, 42, 34, rugMain, rugBorder);
 
-  // Estante de Livros na parede esquerda (x: 8..26, y: 20..36)
-  _pxRect(ctx, 8, 20, 18, 15, "#78350f");
-  _pxRect(ctx, 10, 22, 14, 5, "#451a03");
-  _pxRect(ctx, 11, 23, 3, 4, "#ef4444");
-  _pxRect(ctx, 15, 23, 3, 4, "#3b82f6");
-  _pxRect(ctx, 19, 23, 4, 4, "#10b981");
-  _pxRect(ctx, 10, 29, 14, 5, "#451a03");
-  _pxRect(ctx, 12, 30, 4, 4, "#f59e0b");
-  _pxRect(ctx, 17, 30, 5, 4, "#a855f7");
+  // Estante de Livros na parede esquerda (x: 7..25, y: 20..36)
+  _pxRect(ctx, 7, 20, 18, 16, "#451a03");
+  _pxRect(ctx, 8, 21, 16, 14, "#78350f");
+  _pxRect(ctx, 9, 22, 14, 5, "#271202");
+  _pxRect(ctx, 10, 23, 3, 4, "#ef4444");
+  _pxRect(ctx, 14, 23, 3, 4, "#3b82f6");
+  _pxRect(ctx, 18, 23, 4, 4, "#10b981");
+  _pxRect(ctx, 9, 29, 14, 5, "#271202");
+  _pxRect(ctx, 10, 30, 4, 4, "#f59e0b");
+  _pxRect(ctx, 15, 30, 5, 4, "#a855f7");
+  if (isHw) _drawPixelSkull(ctx, 18, 15);
 
-  // Rack Servidor IA na parede direita do escritório (x: 56..72, y: 20..38)
-  _pxRect(ctx, 56, 20, 16, 18, "#1e293b");
-  _pxRect(ctx, 58, 22, 12, 14, "#090d16");
-  for (let sy = 24; sy <= 32; sy += 4) {
+  // Rack Servidor IA na parede direita do escritório (x: 56..73, y: 20..38)
+  _pxRect(ctx, 56, 20, 17, 18, "#0f172a");
+  _pxRect(ctx, 58, 22, 13, 14, "#1e293b");
+  for (let sy = 23; sy <= 31; sy += 4) {
     const blink = ((sy + Math.floor(t * 6)) % 2) === 0;
-    _pxRect(ctx, 59, sy, 3, 2, blink ? "#22c55e" : "#06b6d4");
-    _pxRect(ctx, 64, sy, 4, 2, !blink ? "#f59e0b" : "#ef4444");
+    _pxRect(ctx, 59, sy, 11, 3, "#090d16");
+    _pxRect(ctx, 60, sy + 1, 3, 1, blink ? "#22c55e" : "#06b6d4");
+    _pxRect(ctx, 65, sy + 1, 4, 1, !blink ? "#f59e0b" : "#ef4444");
   }
 
-  // Mesa do Computador Top-Down (x: 28..52, y: 52..64) + Cadeira Verde + Lixeirinha
-  _pxRect(ctx, 35, 46, 10, 8, "#15803d"); // Encosto da cadeira verde
-  _pxRect(ctx, 28, 53, 24, 11, "#b45309"); // Tampo de madeira da mesa
-  _pxRect(ctx, 29, 54, 22, 9, "#d97706");
-  // Monitor CRT/LCD em cima da mesa
-  _pxRect(ctx, 35, 54, 10, 7, "#e2e8f0");
-  _pxRect(ctx, 36, 55, 8, 5, "#090d16");
-  _pxRect(ctx, 37, 56 + (Math.floor(t * 4) % 3), 5, 1, "#22c55e");
-  // Lixeirinha branca ao lado da mesa (igual à referência!)
-  _pxRect(ctx, 57, 58, 6, 7, "#e2e8f0");
-  _pxRect(ctx, 58, 59, 4, 2, "#475569");
+  // MESA DO COMPUTADOR COMPLETA (x: 22..58, y: 45..59)
+  _pxRect(ctx, 22, 45, 36, 14, "#451a03"); // Contorno escuro 3D da mesa
+  _pxRect(ctx, 23, 46, 34, 11, "#d97706"); // Tampo de madeira clara
+  _pxRect(ctx, 23, 57, 34, 2, "#92400e"); // Borda frontal da mesa
 
-  // Poltrona Gamer / Relax no canto inferior esquerdo do escritório
-  _drawCarpet(ctx, 12, 74, 20, 18, "#1e3a8a", "#38bdf8");
-  _pxRect(ctx, 16, 77, 12, 11, "#16a34a");
-  _pxRect(ctx, 18, 79, 8, 7, "#22c55e");
+  // Gabinete PC Gamer com LED RGB à esquerda da mesa (x: 24..29, y: 41..51)
+  _pxRect(ctx, 24, 41, 6, 10, "#0f172a");
+  _pxRect(ctx, 25, 42, 4, 8, "#1e293b");
+  _pxRect(ctx, 26, 43, 2, 6, isHw ? "#f97316" : "#22d3ee"); // Fita RGB do gabinete
 
-  // Plantinhas do Escritório
-  _drawPottedPlant(ctx, 6, 90, 0);
-  _drawPottedPlant(ctx, 64, 90, 1);
+  // Monitor Widescreen Grande com Base (x: 31..49, y: 36..48)
+  _pxRect(ctx, 38, 46, 4, 3, "#64748b"); // Pedestal do monitor
+  _pxRect(ctx, 35, 48, 10, 1, "#94a3b8"); // Base apoiada na mesa
+  _pxRect(ctx, 31, 36, 18, 11, "#e2e8f0"); // Moldura prateada clara do monitor
+  _pxRect(ctx, 32, 37, 16, 9, "#090d16"); // Tela escura do monitor
+  // Linhas de código coloridas animadas na tela do PC
+  const cLine = Math.floor(t * 5) % 3;
+  _pxRect(ctx, 34, 39, 7, 1, "#22c55e");
+  _pxRect(ctx, 34, 41, 11, 1, "#38bdf8");
+  _pxRect(ctx, 34, 43, 5 + cLine * 2, 1, "#f43f5e");
+  // Webcam piscando no topo do monitor
+  _pxRect(ctx, 39, 35, 2, 1, Math.floor(t * 2) % 2 === 0 ? "#ef4444" : "#22c55e");
+
+  // Teclado Mecânico Detalhado sobre a mesa (x: 32..46, y: 51..56)
+  _pxRect(ctx, 32, 51, 14, 5, "#1e293b");
+  for (let kx = 33; kx <= 44; kx += 2) {
+    _pxRect(ctx, kx, 52, 1, 1, "#e2e8f0");
+    _pxRect(ctx, kx, 54, 1, 1, "#94a3b8");
+  }
+  _pxRect(ctx, 36, 55, 6, 1, "#38bdf8"); // Barra de espaço iluminada
+
+  // Mousepad + Mouse sem fio à direita do teclado (x: 48..55, y: 50..56)
+  _pxRect(ctx, 48, 50, 7, 6, "#0f172a"); // Mousepad
+  _pxRect(ctx, 50, 51, 3, 4, "#f8fafc"); // Mouse branco
+  _pxRect(ctx, 51, 51, 1, 2, "#38bdf8"); // Scroll do mouse
+
+  // Cadeira Giratória de Escritório em frente à mesa (x: 34..46, y: 60..71)
+  _pxRect(ctx, 35, 60, 10, 8, "#16a34a"); // Assento estofado verde
+  _pxRect(ctx, 33, 61, 2, 6, "#14532d"); // Braço esquerdo da cadeira
+  _pxRect(ctx, 45, 61, 2, 6, "#14532d"); // Braço direito da cadeira
+  _pxRect(ctx, 34, 67, 12, 4, "#15803d"); // Encosto curvado traseiro
+
+  // Lixeirinha de escritório ao lado da mesa (x: 63..69, y: 52..59)
+  _pxRect(ctx, 63, 52, 6, 7, "#cbd5e1");
+  _pxRect(ctx, 64, 53, 4, 2, "#475569");
+
+  // Poltrona / Cantinho do Café no Escritório (x: 12..30, y: 76..92)
+  _drawCarpet(ctx, 12, 76, 20, 16, isHw ? "#311042" : "#1e3a8a", isHw ? "#a855f7" : "#38bdf8");
+  _pxRect(ctx, 15, 78, 14, 11, "#0284c7");
+  _pxRect(ctx, 17, 80, 10, 7, "#38bdf8");
+
+  _drawPottedPlant(ctx, 6, 90, 0, isHw);
+  if (isHw) {
+    _drawJackOLantern(ctx, 63, 86, t);
+  } else {
+    _drawPottedPlant(ctx, 64, 90, 1, false);
+  }
 
   // ==========================================================================
   // 4. CÔMODO 2: SALA DE ESTAR (Top-Center: x 82..158, y 4..104)
+  //    Sofá de 3 Lugares Bem Definido + Mesinha de Centro + TV Widescreen
   // ==========================================================================
-  // Tapete grande no centro da Sala
-  _drawCarpet(ctx, 100, 42, 40, 44, "#991b1b", "#fbbf24");
+  _drawCarpet(ctx, 98, 42, 44, 45, rugMain, rugBorder);
 
-  // Rack + TV Widescreen & Console 16-Bit (x: 108..132, y: 26..38)
-  _pxRect(ctx, 106, 26, 28, 10, "#78350f");
-  _pxRect(ctx, 109, 24, 22, 10, "#1e293b");
-  _pxRect(ctx, 111, 26, 18, 6, "#0284c7");
-  // Animação passando na TV
-  const tvPx = 112 + (Math.floor(t * 7) % 12);
-  _pxRect(ctx, tvPx, 28, 3, 3, "#facc15");
-  _pxRect(ctx, 111, 31, 18, 1, "#22c55e");
+  // RACK DE MADEIRA + CAIXAS DE SOM + TV WIDESCREEN + VIDEOGAME (x: 100..140, y: 19..37)
+  _pxRect(ctx, 100, 27, 40, 10, "#451a03"); // Moldura do Rack
+  _pxRect(ctx, 101, 28, 38, 8, "#92400e");
+  // Caixas de som estéreo nas laterais do rack
+  _pxRect(ctx, 102, 21, 5, 13, "#0f172a");
+  _pxRect(ctx, 103, 23, 3, 3, "#64748b");
+  _pxRect(ctx, 103, 28, 3, 4, "#94a3b8");
+  _pxRect(ctx, 133, 21, 5, 13, "#0f172a");
+  _pxRect(ctx, 134, 23, 3, 3, "#64748b");
+  _pxRect(ctx, 134, 28, 3, 4, "#94a3b8");
 
-  // Sofá Aconchegante visto de cima (x: 104..136, y: 68..82)
-  _pxRect(ctx, 104, 68, 32, 13, "#dc2626");
-  _pxRect(ctx, 106, 70, 13, 8, "#f87171");
-  _pxRect(ctx, 121, 70, 13, 8, "#f87171");
-  _pxRect(ctx, 104, 78, 32, 4, "#991b1b"); // Encosto traseiro
+  // TV Widescreen Grande no centro (x: 108..132, y: 18..31)
+  _pxRect(ctx, 108, 18, 24, 13, "#0f172a"); // Moldura preta da TV
+  _pxRect(ctx, 109, 19, 22, 10, isHw ? "#3b0764" : "#0284c7"); // Tela da TV
+  _pxRect(ctx, 109, 26, 22, 3, isHw ? "#4c1d95" : "#16a34a"); // Chão do jogo na TV
+  // Personagem / Ação animada passando na TV
+  const tvHeroX = 111 + (Math.floor(t * 8) % 16);
+  _pxRect(ctx, tvHeroX, 23, 3, 3, isHw ? "#f97316" : "#facc15");
+  // Console 16-Bits embaixo da TV + 2 Controles
+  _pxRect(ctx, 116, 32, 8, 4, "#334155");
+  _pxRect(ctx, 117, 33, 2, 1, "#ef4444");
+  _pxRect(ctx, 111, 35, 3, 2, "#e2e8f0"); // Controle 1
+  _pxRect(ctx, 126, 35, 3, 2, "#e2e8f0"); // Controle 2
 
-  // Decoração Sazonal Principal à esquerda da Sala (x: 86..100, y: 28..52)
+  // Mesinha de Centro entre o Sofá e a TV (x: 109..131, y: 50..58)
+  _pxRect(ctx, 109, 50, 22, 8, "#451a03");
+  _pxRect(ctx, 110, 51, 20, 6, "#b45309");
+  _pxRect(ctx, 113, 52, 5, 4, "#fef08a"); // Balde de pipoca
+  _pxRect(ctx, 114, 52, 3, 2, "#ef4444");
+  _pxRect(ctx, 123, 53, 4, 2, "#1e293b"); // Controle remoto da TV
+
+  // SOFÁ DE 3 LUGARES SUPER DETALHADO (x: 98..142, y: 65..84)
+  const sofaDark = isHw ? "#3b0764" : "#7f1d1d";
+  const sofaMain = isHw ? "#6b21a8" : "#dc2626";
+  const sofaCushion = isHw ? "#9333ea" : "#ef4444";
+  const pillowCol = isHw ? "#f97316" : "#fde047";
+
+  // Contorno externo do sofá
+  _pxRect(ctx, 98, 65, 44, 19, "#1e1b4b");
+  // 3 Almofadas de Assento (divididas por costuras escuras)
+  _pxRect(ctx, 104, 66, 32, 12, sofaCushion);
+  _pxRect(ctx, 114, 66, 1, 12, sofaDark); // Costura assento 1-2
+  _pxRect(ctx, 125, 66, 1, 12, sofaDark); // Costura assento 2-3
+  // Braços largos acolchoados na esquerda e na direita
+  _pxRect(ctx, 99, 65, 5, 17, sofaMain);
+  _pxRect(ctx, 100, 66, 3, 14, sofaCushion);
+  _pxRect(ctx, 136, 65, 5, 17, sofaMain);
+  _pxRect(ctx, 137, 66, 3, 14, sofaCushion);
+  // Encosto traseiro fofinho na parte inferior (pois o sofá olha para a TV acima!)
+  _pxRect(ctx, 99, 78, 42, 5, sofaDark);
+  _pxRect(ctx, 101, 79, 38, 3, sofaMain);
+  // Duas almofadinhas decorativas nos cantos do sofá
+  _pxRect(ctx, 105, 73, 5, 4, pillowCol);
+  _pxRect(ctx, 130, 73, 5, 4, pillowCol);
+
+  // Decoração Sazonal Principal à esquerda da Sala (x: 84..98, y: 28..54)
   if (theme === "christmas") {
-    // Árvore de Natal Top-Down com estrela e presentes
-    _pxRect(ctx, 86, 36, 14, 14, "#15803d");
-    _pxRect(ctx, 88, 33, 10, 12, "#16a34a");
-    _pxRect(ctx, 90, 30, 6, 8, "#22c55e");
-    _pxRect(ctx, 92, 28, 3, 3, "#facc15"); // Estrela
+    _pxRect(ctx, 85, 36, 14, 14, "#15803d");
+    _pxRect(ctx, 87, 32, 10, 12, "#16a34a");
+    _pxRect(ctx, 89, 29, 6, 8, "#22c55e");
+    _pxRect(ctx, 91, 26, 3, 3, "#facc15");
     const bOn = Math.floor(t * 3) % 2 === 0;
-    _pxRect(ctx, 89, 39, 2, 2, bOn ? "#ef4444" : "#fde047");
-    _pxRect(ctx, 95, 37, 2, 2, bOn ? "#38bdf8" : "#ef4444");
-    _pxRect(ctx, 87, 48, 5, 4, "#ef4444"); // Presente
-    _pxRect(ctx, 94, 49, 4, 4, "#3b82f6");
-  } else if (theme === "halloween") {
-    // Abóbora Iluminada
-    _pxRect(ctx, 87, 36, 12, 11, "#f97316");
-    _pxRect(ctx, 92, 34, 3, 2, "#15803d");
-    _pxRect(ctx, 89, 39, 2, 2, "#fde047");
-    _pxRect(ctx, 95, 39, 2, 2, "#fde047");
+    _pxRect(ctx, 88, 39, 2, 2, bOn ? "#ef4444" : "#fde047");
+    _pxRect(ctx, 94, 37, 2, 2, bOn ? "#38bdf8" : "#ef4444");
+    _pxRect(ctx, 86, 49, 5, 4, "#ef4444");
+    _pxRect(ctx, 93, 50, 4, 4, "#3b82f6");
+  } else if (isHw) {
+    // CALDEIRÃO DE BRUXA BORBULHANDO POÇÃO VERDE NEON + ABÓBORA!
+    _pxRect(ctx, 86, 36, 12, 3, "#ef4444"); // Brasa de fogo roxo/laranja embaixo
+    _pxRect(ctx, 88, 37, 8, 2, "#fde047");
+    _pxRect(ctx, 85, 27, 14, 10, "#1e293b"); // Corpo do caldeirão de ferro
+    _pxRect(ctx, 84, 26, 16, 2, "#334155"); // Borda do caldeirão
+    _pxRect(ctx, 86, 26, 12, 3, "#22c55e"); // Poção verde brilhante no topo!
+    const bubY = 23 - (Math.floor(t * 5) % 4);
+    _pxRect(ctx, 88, bubY, 2, 2, "#4ade80"); // Bolhas mágicas verdes subindo
+    _pxRect(ctx, 93, bubY - 1, 2, 2, "#86efac");
+    // Abóbora Jack-o'-Lantern ao lado do caldeirão
+    _drawJackOLantern(ctx, 86, 44, t);
   } else if (theme === "easter") {
-    // Cesta de Ovos Coloridos
-    _pxRect(ctx, 87, 38, 12, 9, "#b45309");
-    _pxRect(ctx, 89, 35, 3, 4, "#f472b6");
-    _pxRect(ctx, 93, 35, 3, 4, "#fde047");
+    _pxRect(ctx, 86, 38, 12, 9, "#b45309");
+    _pxRect(ctx, 88, 35, 3, 4, "#f472b6");
+    _pxRect(ctx, 92, 35, 3, 4, "#fde047");
   } else {
-    // Totem Holográfico Neon
-    _pxRect(ctx, 88, 32, 10, 16, "#1e293b");
-    _pxRect(ctx, 90, 35, 6, 10, "#22d3ee");
+    _pxRect(ctx, 87, 32, 10, 16, "#1e293b");
+    _pxRect(ctx, 89, 35, 6, 10, "#22d3ee");
   }
 
-  // Jukebox / Vitrola à direita da Sala (x: 142..154, y: 32..48)
-  _pxRect(ctx, 142, 32, 12, 16, "#b45309");
-  _pxRect(ctx, 144, 34, 8, 6, "#fde047");
-  _pxRect(ctx, 144, 42, 8, 4, "#451a03");
+  // Jukebox / Vitrola à direita da Sala (x: 143..155, y: 32..48)
+  _pxRect(ctx, 143, 32, 12, 16, isHw ? "#4c1d95" : "#b45309");
+  _pxRect(ctx, 145, 34, 8, 6, isHw ? "#22c55e" : "#fde047");
+  _pxRect(ctx, 145, 42, 8, 4, "#1e1b4b");
 
-  _drawPottedPlant(ctx, 85, 90, 0);
-  _drawPottedPlant(ctx, 145, 90, 1);
+  _drawPottedPlant(ctx, 85, 90, 0, isHw);
+  _drawPottedPlant(ctx, 145, 90, 1, isHw);
 
   // ==========================================================================
   // 5. CÔMODO 3: COZINHA (Top-Right: x 162..236, y 4..104)
   // ==========================================================================
-  // Geladeira Retrô (x: 166..182, y: 20..38)
-  _pxRect(ctx, 166, 20, 15, 18, "#f1f5f9");
-  _pxRect(ctx, 166, 28, 15, 1, "#94a3b8");
-  _pxRect(ctx, 178, 23, 2, 4, "#64748b");
-  _pxRect(ctx, 178, 30, 2, 5, "#64748b");
+  // Geladeira Duplex (x: 165..181, y: 19..38)
+  _pxRect(ctx, 165, 19, 16, 19, "#334155");
+  _pxRect(ctx, 166, 20, 14, 17, isHw ? "#cbd5e1" : "#f8fafc");
+  _pxRect(ctx, 166, 27, 14, 1, "#64748b"); // Divisória freezer
+  _pxRect(ctx, 177, 22, 2, 4, "#475569"); // Puxador superior
+  _pxRect(ctx, 177, 29, 2, 6, "#475569"); // Puxador inferior
 
-  // Bancada + Cafeteira Expresso (x: 184..214, y: 22..36)
-  _pxRect(ctx, 184, 22, 30, 14, "#78350f");
-  _pxRect(ctx, 185, 23, 28, 12, "#d97706");
-  // Cafeteira vermelha soltando vapor
-  _pxRect(ctx, 195, 24, 9, 9, "#dc2626");
-  _pxRect(ctx, 197, 27, 5, 5, "#1e293b");
+  // Bancada + Pia + Cafeteira Expresso (x: 183..214, y: 21..36)
+  _pxRect(ctx, 183, 21, 31, 15, "#451a03");
+  _pxRect(ctx, 184, 22, 29, 13, "#d97706");
+  _pxRect(ctx, 186, 24, 8, 8, "#cbd5e1"); // Cuba da pia
+  _pxRect(ctx, 187, 25, 6, 6, "#38bdf8");
+  // Cafeteira Expresso
+  _pxRect(ctx, 198, 23, 10, 10, "#dc2626");
+  _pxRect(ctx, 200, 26, 6, 6, "#0f172a");
   const steamOff = Math.floor(t * 5) % 4;
-  _pxRect(ctx, 199, 21 - steamOff, 2, 2, "rgba(255,255,255,0.8)");
+  _pxRect(ctx, 202, 20 - steamOff, 2, 2, "rgba(255,255,255,0.85)");
 
-  // Fogão + Panela (x: 216..232, y: 22..36)
-  _pxRect(ctx, 216, 22, 16, 14, "#cbd5e1");
-  _pxRect(ctx, 218, 24, 5, 5, "#1e293b");
-  _pxRect(ctx, 225, 24, 5, 5, "#1e293b");
-  _pxRect(ctx, 218, 24, 6, 6, theme === "halloween" ? "#16a34a" : "#ef4444"); // Panela
+  // Fogão 4 Bocas + Panela (x: 216..233, y: 21..36)
+  _pxRect(ctx, 216, 21, 17, 15, "#475569");
+  _pxRect(ctx, 217, 22, 15, 13, "#e2e8f0");
+  _pxRect(ctx, 219, 24, 4, 4, "#0f172a");
+  _pxRect(ctx, 226, 24, 4, 4, "#0f172a");
+  _pxRect(ctx, 219, 30, 4, 4, "#0f172a");
+  _pxRect(ctx, 226, 30, 4, 4, "#0f172a");
+  _pxRect(ctx, 218, 23, 6, 6, isHw ? "#22c55e" : "#ef4444"); // Panela / Poção
 
-  // Mesa de Jantar / Lanche na Cozinha sobre tapete vermelho (x: 180..220, y: 58..88)
-  _drawCarpet(ctx, 180, 58, 40, 28, "#991b1b", "#fbbf24");
-  _pxRect(ctx, 183, 66, 6, 10, "#15803d"); // Cadeira esq
-  _pxRect(ctx, 211, 66, 6, 10, "#15803d"); // Cadeira dir
-  _pxRect(ctx, 188, 63, 24, 16, "#b45309"); // Mesa
-  _pxRect(ctx, 190, 65, 20, 12, "#d97706");
-  // Pratinho + Caneca na mesa
-  _pxRect(ctx, 196, 68, 6, 6, "#f8fafc");
-  _pxRect(ctx, 198, 70, 2, 2, "#f59e0b");
+  // Mesa de Jantar da Cozinha sobre tapete (x: 178..222, y: 58..88)
+  _drawCarpet(ctx, 178, 58, 44, 28, rugMain, rugBorder);
+  _pxRect(ctx, 181, 66, 6, 11, "#15803d"); // Cadeira esquerda
+  _pxRect(ctx, 213, 66, 6, 11, "#15803d"); // Cadeira direita
+  _pxRect(ctx, 187, 62, 26, 18, "#451a03"); // Moldura da Mesa
+  _pxRect(ctx, 188, 63, 24, 16, "#d97706");
+  // Prato + Pizza/Lanche + Caneca em cima da mesa
+  _pxRect(ctx, 193, 67, 7, 7, "#f8fafc");
+  _pxRect(ctx, 195, 69, 3, 3, "#f59e0b");
+  _pxRect(ctx, 204, 68, 4, 5, "#ef4444");
+  if (isHw) _drawJackOLantern(ctx, 195, 65, t);
 
-  _drawPottedPlant(ctx, 224, 90, 0);
+  _drawPottedPlant(ctx, 224, 90, 0, isHw);
 
   // ==========================================================================
   // 6. CÔMODO 4: QUARTO (Bottom-Left: x 4..136, y 124..196)
   // ==========================================================================
-  // Criado-mudo com Abajur Quente (x: 10..22, y: 140..152)
-  _pxRect(ctx, 10, 142, 12, 12, "#451a03");
-  _pxRect(ctx, 12, 144, 8, 8, "#fde047");
-  _pxRect(ctx, 14, 146, 4, 4, "#fef08a");
+  // Criado-mudo com Abajur Quente (x: 9..21, y: 140..152)
+  _pxRect(ctx, 9, 141, 12, 12, "#451a03");
+  _pxRect(ctx, 11, 143, 8, 8, "#fde047");
+  _pxRect(ctx, 13, 145, 4, 4, "#fef08a");
 
-  // Cama de Casal/Solteiro Top-Down sobre tapete (x: 24..60, y: 140..182)
-  _drawCarpet(ctx, 22, 142, 42, 44, "#312e81", "#fbbf24");
-  _pxRect(ctx, 26, 140, 34, 40, "#78350f"); // Moldura da cama
-  _pxRect(ctx, 28, 142, 30, 10, "#f8fafc"); // Lençol superior
-  _pxRect(ctx, 31, 143, 10, 6, "#e2e8f0"); // Travesseiro 1
-  _pxRect(ctx, 45, 143, 10, 6, "#e2e8f0"); // Travesseiro 2
-  // Edredom colorido do tema
+  // Cama de Casal Aconchegante com Cabeceira, 2 Travesseiros e Edredom (x: 24..62, y: 138..184)
+  _drawCarpet(ctx, 20, 142, 46, 46, isHw ? "#3b0764" : "#312e81", rugBorder);
+  _pxRect(ctx, 24, 138, 38, 44, "#451a03"); // Estrutura de madeira da cama
+  _pxRect(ctx, 25, 139, 36, 4, "#78350f"); // Cabeceira superior
+  _pxRect(ctx, 26, 143, 34, 11, "#f8fafc"); // Lençol branco
+  // 2 Travesseiros fofinhos com contorno
+  _pxRect(ctx, 28, 144, 13, 7, "#cbd5e1");
+  _pxRect(ctx, 29, 145, 11, 5, "#ffffff");
+  _pxRect(ctx, 45, 144, 13, 7, "#cbd5e1");
+  _pxRect(ctx, 46, 145, 11, 5, "#ffffff");
+  // Edredom colorido com dobra dourada/laranja
   const quiltCol =
     theme === "christmas"
       ? "#dc2626"
-      : theme === "halloween"
-      ? "#ea580c"
+      : isHw
+      ? "#7e22ce"
       : theme === "easter"
       ? "#ec4899"
       : "#0284c7";
-  _pxRect(ctx, 28, 152, 30, 26, quiltCol);
-  _pxRect(ctx, 28, 152, 30, 3, "#fbbf24");
+  _pxRect(ctx, 26, 153, 34, 27, quiltCol);
+  _pxRect(ctx, 26, 153, 34, 4, isHw ? "#f97316" : "#fbbf24");
 
-  // Guarda-Roupa & Espelho (x: 78..100, y: 136..152)
-  _pxRect(ctx, 78, 136, 22, 15, "#451a03");
-  _pxRect(ctx, 80, 138, 8, 11, "#78350f");
-  _pxRect(ctx, 90, 138, 8, 11, "#38bdf8"); // Espelho
+  // Guarda-Roupa & Espelho (x: 76..102, y: 136..152)
+  _pxRect(ctx, 76, 136, 24, 16, "#451a03");
+  _pxRect(ctx, 78, 138, 9, 12, "#78350f");
+  _pxRect(ctx, 89, 138, 9, 12, "#38bdf8");
+  _pxRect(ctx, 91, 140, 2, 8, "#e0f2fe");
 
   // Doca de Supercarga de Bateria (x: 108..130, y: 138..162)
   _pxRect(ctx, 108, 138, 22, 22, "#0f172a");
@@ -6271,49 +6578,100 @@ function drawPixelHouseScene(ctx, t) {
     _pxRect(ctx, 113, 153 - b * 4, 12, 3, "#22c55e");
   }
 
-  _drawPottedPlant(ctx, 118, 180, 0);
+  if (isHw) {
+    _drawJackOLantern(ctx, 66, 178, t);
+  }
+  _drawPottedPlant(ctx, 118, 180, 0, isHw);
 
   // ==========================================================================
   // 7. CÔMODO 5: BANHEIRO (Bottom-Right: x 140..236, y 124..196)
   // ==========================================================================
-  // Vaso Sanitário High-Tech (x: 146..162, y: 140..158)
-  _pxRect(ctx, 148, 138, 12, 6, "#cbd5e1"); // Caixa acoplada
-  _pxRect(ctx, 149, 144, 10, 12, "#ffffff"); // Assento
-  _pxRect(ctx, 151, 146, 6, 8, "#bae6fd");
+  // Vaso Sanitário High-Tech (x: 146..162, y: 138..158)
+  _pxRect(ctx, 147, 137, 14, 7, "#94a3b8");
+  _pxRect(ctx, 148, 138, 12, 5, "#f8fafc"); // Caixa acoplada
+  _pxRect(ctx, 148, 144, 12, 13, "#cbd5e1");
+  _pxRect(ctx, 149, 145, 10, 11, "#ffffff"); // Assento oval
+  _pxRect(ctx, 151, 147, 6, 7, isHw ? "#4ade80" : "#bae6fd");
 
-  // Pia com Espelho na parede (x: 174..194, y: 136..150)
-  _pxRect(ctx, 176, 126, 16, 9, "#38bdf8"); // Espelho na parede
+  // Pia com Espelho na parede (x: 174..194, y: 126..150)
+  _pxRect(ctx, 176, 125, 16, 10, "#0284c7");
+  _pxRect(ctx, 177, 126, 14, 8, "#bae6fd");
   _pxRect(ctx, 174, 137, 20, 11, "#f8fafc");
-  _pxRect(ctx, 177, 139, 14, 7, "#bae6fd");
+  _pxRect(ctx, 177, 139, 14, 7, "#38bdf8");
 
   // Banheira de Espuma com Patinho de Borracha (x: 204..232, y: 144..186)
+  _pxRect(ctx, 203, 143, 30, 42, "#64748b");
   _pxRect(ctx, 204, 144, 28, 40, "#f8fafc");
-  _pxRect(ctx, 207, 147, 22, 34, "#38bdf8");
-  // Bolhas de espuma branca
+  _pxRect(ctx, 207, 147, 22, 34, isHw ? "#a855f7" : "#38bdf8");
   for (let by = 149; by < 176; by += 7) {
     _pxRect(ctx, 209, by, 7, 5, "#ffffff");
     _pxRect(ctx, 219, by + 2, 8, 5, "#ffffff");
   }
-  // Patinho amarelo nadando na banheira
   const duckY = 160 + Math.floor(Math.sin(t * 2.5) * 2);
   _pxRect(ctx, 215, duckY, 5, 4, "#facc15");
   _pxRect(ctx, 219, duckY + 1, 2, 2, "#f97316");
 
-  // Tapetinho felpudo do banheiro
-  _drawCarpet(ctx, 168, 166, 26, 16, "#0284c7", "#e0f2fe");
+  _drawCarpet(ctx, 168, 166, 26, 16, isHw ? "#4c1d95" : "#0284c7", isHw ? "#f97316" : "#e0f2fe");
+
+  // Extras de Halloween pelo Corredor (Abóboras, Fantasminha Flutuante e Morcegos!)
+  if (isHw) {
+    _drawJackOLantern(ctx, 8, 108, t);
+    _drawJackOLantern(ctx, 222, 108, t);
+    // Fantasminha camarada flutuando pelo corredor/sala!
+    const gx = Math.round(116 + Math.sin(t * 1.1) * 55);
+    const gy = Math.round(104 + Math.cos(t * 2.2) * 6);
+    _pxRect(ctx, gx + 1, gy, 7, 8, "rgba(248, 250, 252, 0.78)");
+    _pxRect(ctx, gx, gy + 2, 9, 6, "rgba(224, 242, 254, 0.72)");
+    _pxRect(ctx, gx + 2, gy + 3, 2, 2, "#090d16");
+    _pxRect(ctx, gx + 6, gy + 3, 2, 2, "#090d16");
+  }
 
   // ==========================================================================
-  // 8. CYBER-GATINHO PIXEL ART (BitCat) PASSEANDO PELA CASA
+  // 8. PETS PIXEL ART: GATINHO (BitCat) & CACHORRINHO (BitDog)
+  //    Andando pelas portas e corredores sem atravessar paredes!
   // ==========================================================================
-  drawPixelBitCat(ctx, Math.round(_phCatPos.x), Math.round(_phCatPos.y), t);
+  drawPixelBitCat(ctx, Math.round(_phCatPos.x) - 4, Math.round(_phCatPos.y) - 4, _phCatPos, t);
+  drawPixelBitDog(ctx, Math.round(_phDogPos.x) - 5, Math.round(_phDogPos.y) - 5, _phDogPos, t);
 
   // ==========================================================================
-  // 9. ROBÔ LUQUINHAS TOP-DOWN CAMINHANDO / INTERAGINDO
+  // 9. ROBÔ LUQUINHAS TOP-DOWN (Vira de Costas ao andar p/ cima ou sentado no PC!)
   // ==========================================================================
   const bx = Math.round(_phBotPos.x) - 8;
   const by = Math.round(_phBotPos.y) - 12;
   const activePose = _phBotPos.walking ? "walking" : st.pose || "standing";
-  drawPixelLuquinhasTopDown(ctx, bx, by, activePose, theme, t);
+
+  // Determina se o Luquinhas deve ficar DE COSTAS (olhando para cima):
+  // - Sempre que estiver andando para cima (dir === "up")
+  // - Ou quando estiver parado interagindo com móveis posicionados acima dele (PC, TV, Sofá, Cafeteira, Geladeira, Fogão, Estante, Rack IA, Pia)
+  const upFacingObjects = [
+    "pc_desk",
+    "ai_rack",
+    "bookshelf",
+    "sofa",
+    "console_tv",
+    "theme_decor",
+    "jukebox",
+    "coffee_maker",
+    "fridge",
+    "stove",
+    "wardrobe",
+    "charge_dock",
+    "sink_mirror",
+  ];
+  const isFacingUp = _phBotPos.walking
+    ? _phBotPos.dir === "up"
+    : upFacingObjects.includes(st.current_object || "pc_desk");
+
+  drawPixelLuquinhasTopDown(
+    ctx,
+    bx,
+    by,
+    activePose,
+    theme,
+    t,
+    isFacingUp,
+    !_phBotPos.walking && st.current_object === "pc_desk"
+  );
 
   // ==========================================================================
   // 10. EFEITO DE LUZ APAGADA (Modo Noturno quando Sensor LDR < 15%)
@@ -6322,40 +6680,79 @@ function drawPixelHouseScene(ctx, t) {
   const lightPct = Number(robotLive.light_percent ?? 50);
   if (lightPct > 0 && lightPct < 15) {
     _pxRect(ctx, 0, 0, W, H, "rgba(6, 11, 28, 0.58)");
-    // Halo quente do abajur do quarto, do PC e da árvore de Natal
     _pxRect(ctx, 6, 138, 22, 20, "rgba(253, 224, 71, 0.18)");
-    _pxRect(ctx, 32, 50, 16, 14, "rgba(56, 189, 248, 0.16)");
-    _pxRect(ctx, 106, 22, 26, 16, "rgba(56, 189, 248, 0.16)");
+    _pxRect(ctx, 30, 35, 20, 16, "rgba(56, 189, 248, 0.16)");
+    _pxRect(ctx, 106, 18, 28, 16, "rgba(56, 189, 248, 0.16)");
   }
 }
 
-function drawPixelBitCat(ctx, x, y, t) {
-  const bob = Math.floor(t * 4) % 2;
+function drawPixelBitCat(ctx, x, y, cat, t) {
+  const step = cat.walking ? Math.round(Math.sin(t * 18) * 1) : 0;
   // Sombra
-  _pxRect(ctx, x, y + 6, 8, 2, "rgba(0,0,0,0.3)");
-  // Corpinho laranja/dourado igual ao gatinho da imagem de referência
-  _pxRect(ctx, x + 1, y + 2 + bob, 6, 4, "#f97316");
-  // Cabecinha e orelhas pontudas
-  _pxRect(ctx, x, y + bob, 6, 4, "#fb923c");
-  _pxRect(ctx, x, y - 1 + bob, 2, 2, "#ea580c");
-  _pxRect(ctx, x + 4, y - 1 + bob, 2, 2, "#ea580c");
-  // Olhinhos verdes brilhantes
-  _pxRect(ctx, x + 1, y + 1 + bob, 1, 1, "#22c55e");
-  _pxRect(ctx, x + 4, y + 1 + bob, 1, 1, "#22c55e");
-  // Rabinho abanando
-  const tailUp = Math.floor(t * 3) % 2;
-  _pxRect(ctx, x + 7, y + 1 + tailUp, 2, 3, "#ea580c");
+  _pxRect(ctx, x, y + 7, 9, 2, "rgba(0,0,0,0.32)");
+  // Patinhas
+  _pxRect(ctx, x + 1, y + 6 + step, 2, 2, "#ea580c");
+  _pxRect(ctx, x + 6, y + 6 - step, 2, 2, "#ea580c");
+  // Corpinho laranja/dourado
+  _pxRect(ctx, x + 1, y + 2, 7, 4, "#f97316");
+  // Cabecinha e orelhas pontudas de gato
+  const headX = cat.dir === "left" ? x : cat.dir === "right" ? x + 2 : x + 1;
+  _pxRect(ctx, headX, y, 6, 4, "#fb923c");
+  _pxRect(ctx, headX, y - 2, 2, 2, "#ea580c");
+  _pxRect(ctx, headX + 4, y - 2, 2, 2, "#ea580c");
+  if (cat.dir !== "up") {
+    // Olhinhos verdes brilhantes
+    _pxRect(ctx, headX + 1, y + 1, 1, 1, "#22c55e");
+    _pxRect(ctx, headX + 4, y + 1, 1, 1, "#22c55e");
+  }
+  // Rabinho em pé abanando
+  const tailUp = Math.floor(t * 4) % 2;
+  const tailX = cat.dir === "left" ? x + 8 : x - 1;
+  _pxRect(ctx, tailX, y + 1 + tailUp, 2, 3, "#ea580c");
 }
 
-function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t) {
+function drawPixelBitDog(ctx, x, y, dog, t) {
+  const step = dog.walking ? Math.round(Math.sin(t * 20) * 1.5) : 0;
+  // Sombra
+  _pxRect(ctx, x, y + 8, 11, 2, "rgba(0,0,0,0.35)");
+  // Patinhas caramelo
+  _pxRect(ctx, x + 2, y + 7 + step, 2, 2, "#b45309");
+  _pxRect(ctx, x + 7, y + 7 - step, 2, 2, "#b45309");
+  // Corpinho caramelo com manchinha marrom nas costas
+  _pxRect(ctx, x + 2, y + 3, 7, 5, "#d97706");
+  _pxRect(ctx, x + 4, y + 3, 3, 3, "#92400e");
+  // Coleira azul brilhante
+  _pxRect(ctx, x + 2, y + 3, 7, 1, "#0284c7");
+
+  // Cabeça do cachorrinho com orelhinhas caídas marrom-escuras!
+  const hx = dog.dir === "left" ? x : dog.dir === "right" ? x + 3 : x + 1;
+  _pxRect(ctx, hx + 1, y - 1, 6, 5, "#f59e0b");
+  // Orelhinhas caídas nas laterais (bem características de cachorrinho!)
+  _pxRect(ctx, hx, y, 2, 4, "#78350f");
+  _pxRect(ctx, hx + 6, y, 2, 4, "#78350f");
+
+  if (dog.dir !== "up") {
+    // Olhinhos pretos + Focinho preto + Linguinha rosa!
+    _pxRect(ctx, hx + 2, y + 1, 1, 1, "#0f172a");
+    _pxRect(ctx, hx + 5, y + 1, 1, 1, "#0f172a");
+    _pxRect(ctx, hx + 3, y + 2, 2, 2, "#0f172a"); // Focinho
+    if (Math.floor(t * 3) % 2 === 0) {
+      _pxRect(ctx, hx + 4, y + 4, 1, 1, "#f43f5e"); // Linguinha
+    }
+  }
+  // Rabinho abanando rápido de felicidade!
+  const wag = Math.floor(t * 10) % 2;
+  const tx = dog.dir === "left" ? x + 9 : x;
+  _pxRect(ctx, tx, y + 2 + wag, 2, 2, "#b45309");
+}
+
+function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t, isFacingUp = false, isSittingAtPc = false) {
   // Se estiver dormindo na cama, desenha ele deitadinho sob o cobertor!
   if (pose === "sleeping") {
     _pxRect(ctx, x + 1, y + 2, 15, 11, "#38bdf8");
     _pxRect(ctx, x + 3, y + 4, 11, 7, "#090d16");
-    // Olhinhos fechados
     _pxRect(ctx, x + 4, y + 7, 3, 1, "#22d3ee");
     _pxRect(ctx, x + 10, y + 7, 3, 1, "#22d3ee");
-    // Zzz subindo
     const zy = y - 4 - (Math.floor(t * 4) % 7);
     _pxRect(ctx, x + 15, zy, 4, 1, "#fde047");
     _pxRect(ctx, x + 16, zy + 1, 2, 1, "#fde047");
@@ -6366,37 +6763,70 @@ function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t) {
   // Sombra arredondada no piso
   _pxRect(ctx, x + 2, y + 19, 13, 3, "rgba(0,0,0,0.38)");
 
-  // Perninhas animadas quando está andando de um cômodo para outro
+  // Perninhas animadas quando está andando
   const isWalking = pose === "walking";
   const step = isWalking ? Math.round(Math.sin(t * 16) * 2.5) : 0;
   _pxRect(ctx, x + 4, y + 16 + step, 3, 4, "#1e293b");
   _pxRect(ctx, x + 10, y + 16 - step, 3, 4, "#1e293b");
 
-  // Corpo metálico azul-ciano
-  _pxRect(ctx, x + 3, y + 10, 11, 7, "#0284c7");
-  _pxRect(ctx, x + 5, y + 11, 7, 4, "#bae6fd");
-  _pxRect(ctx, x + 8, y + 12, 2, 2, "#f43f5e"); // Core LED
+  if (isFacingUp) {
+    // ========================================================================
+    // ROBÔ DE COSTAS (Olhando para Cima: andando p/ cima ou sentado no PC/TV!)
+    // ========================================================================
+    // Bracinhos esticados para frente (digitando no teclado se estiver no PC!)
+    const typeAnim = isSittingAtPc ? Math.round(Math.sin(t * 18) * 1.5) : step;
+    _pxRect(ctx, x + 1, y + 8 + typeAnim, 2, 6, "#38bdf8");
+    _pxRect(ctx, x + 14, y + 8 - typeAnim, 2, 6, "#38bdf8");
 
-  // Bracinhos
-  const wave = pose === "dancing" || pose === "happy" ? Math.round(Math.sin(t * 10) * 2) : 0;
-  _pxRect(ctx, x + 1, y + 10 + wave, 2, 5, "#38bdf8");
-  _pxRect(ctx, x + 14, y + 10 - wave, 2, 5, "#38bdf8");
+    // Costas do Tronco Metálico com Mochila de Bateria Traseira
+    _pxRect(ctx, x + 3, y + 10, 11, 7, "#0369a1");
+    _pxRect(ctx, x + 5, y + 11, 7, 5, "#1e293b"); // Pack traseiro
+    _pxRect(ctx, x + 8, y + 12, 1, 3, "#22c55e"); // Indicador de carga traseiro
 
-  // Cabeça (Visor LCD grande estilo Chibi Top-Down)
-  _pxRect(ctx, x + 1, y, 15, 11, "#38bdf8");
-  _pxRect(ctx, x + 2, y + 1, 13, 9, "#090d16");
+    // Parte de Trás da Cabeça (Carcaça Metálica Azul com Grades de Ventilação!)
+    _pxRect(ctx, x + 1, y, 15, 11, "#38bdf8");
+    _pxRect(ctx, x + 2, y + 1, 13, 9, "#0284c7"); // Placa traseira do monitor
+    _pxRect(ctx, x + 4, y + 3, 9, 5, "#0369a1");
+    // Grades horizontais de ventilação na nuca do robô
+    _pxRect(ctx, x + 5, y + 4, 5, 1, "#0f172a");
+    _pxRect(ctx, x + 5, y + 6, 5, 1, "#0f172a");
+    // LED traseiro de atividade piscando
+    _pxRect(ctx, x + 11, y + 4, 2, 2, Math.floor(t * 4) % 2 === 0 ? "#22c55e" : "#fde047");
 
-  // Olhinhos expressivos direcionais
-  const blink = Math.floor(t * 2.5) % 8 === 0;
-  const dirOffX = _phBotPos.dir === "left" ? -1 : _phBotPos.dir === "right" ? 1 : 0;
-  if (blink) {
-    _pxRect(ctx, x + 4 + dirOffX, y + 5, 3, 1, "#22d3ee");
-    _pxRect(ctx, x + 10 + dirOffX, y + 5, 3, 1, "#22d3ee");
+    // Se estiver sentado na cadeira do PC, desenha o encosto verde da cadeira atrás das costas dele!
+    if (isSittingAtPc) {
+      _pxRect(ctx, x + 2, y + 15, 13, 4, "#15803d");
+      _pxRect(ctx, x + 3, y + 16, 11, 2, "#22c55e");
+    }
   } else {
-    _pxRect(ctx, x + 4 + dirOffX, y + 4, 3, 3, "#22d3ee");
-    _pxRect(ctx, x + 10 + dirOffX, y + 4, 3, 3, "#22d3ee");
-    _pxRect(ctx, x + 4 + dirOffX, y + 4, 1, 1, "#ffffff");
-    _pxRect(ctx, x + 10 + dirOffX, y + 4, 1, 1, "#ffffff");
+    // ========================================================================
+    // ROBÔ DE FRENTE (Olhando para Baixo / Esquerda / Direita)
+    // ========================================================================
+    // Corpo metálico frontal com coração LED
+    _pxRect(ctx, x + 3, y + 10, 11, 7, "#0284c7");
+    _pxRect(ctx, x + 5, y + 11, 7, 4, "#bae6fd");
+    _pxRect(ctx, x + 8, y + 12, 2, 2, "#f43f5e");
+
+    // Bracinhos
+    const wave = pose === "dancing" || pose === "happy" ? Math.round(Math.sin(t * 10) * 2) : 0;
+    _pxRect(ctx, x + 1, y + 10 + wave, 2, 5, "#38bdf8");
+    _pxRect(ctx, x + 14, y + 10 - wave, 2, 5, "#38bdf8");
+
+    // Cabeça Frontal (Visor LCD grande com Olhinhos Expressivos)
+    _pxRect(ctx, x + 1, y, 15, 11, "#38bdf8");
+    _pxRect(ctx, x + 2, y + 1, 13, 9, "#090d16");
+
+    const blink = Math.floor(t * 2.5) % 8 === 0;
+    const dirOffX = _phBotPos.dir === "left" ? -1 : _phBotPos.dir === "right" ? 1 : 0;
+    if (blink) {
+      _pxRect(ctx, x + 4 + dirOffX, y + 5, 3, 1, "#22d3ee");
+      _pxRect(ctx, x + 10 + dirOffX, y + 5, 3, 1, "#22d3ee");
+    } else {
+      _pxRect(ctx, x + 4 + dirOffX, y + 4, 3, 3, "#22d3ee");
+      _pxRect(ctx, x + 10 + dirOffX, y + 4, 3, 3, "#22d3ee");
+      _pxRect(ctx, x + 4 + dirOffX, y + 4, 1, 1, "#ffffff");
+      _pxRect(ctx, x + 10 + dirOffX, y + 4, 1, 1, "#ffffff");
+    }
   }
 
   // Chapéu Sazonal na cabeça do Luquinhas
@@ -6405,8 +6835,11 @@ function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t) {
     _pxRect(ctx, x + 4, y - 5, 9, 3, "#ef4444");
     _pxRect(ctx, x + 11, y - 6, 3, 3, "#ffffff");
   } else if (theme === "halloween") {
-    _pxRect(ctx, x, y - 2, 17, 2, "#1e1b4b");
-    _pxRect(ctx, x + 4, y - 6, 9, 4, "#312e81");
+    // Chapéu pontudo de Bruxo com fivela laranja!
+    _pxRect(ctx, x - 1, y - 2, 19, 2, "#1e1b4b");
+    _pxRect(ctx, x + 3, y - 4, 11, 2, "#f97316");
+    _pxRect(ctx, x + 4, y - 8, 9, 4, "#3b0764");
+    _pxRect(ctx, x + 6, y - 11, 5, 3, "#4c1d95");
   } else if (theme === "easter") {
     _pxRect(ctx, x + 3, y - 6, 3, 6, "#ffffff");
     _pxRect(ctx, x + 11, y - 6, 3, 6, "#ffffff");
@@ -6423,7 +6856,7 @@ function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t) {
     _pxRect(ctx, x + 15, y + 9, 4, 4, "#ef4444");
     _pxRect(ctx, x + 16, y + 6 - (Math.floor(t * 4) % 2), 2, 2, "#ffffff");
   } else if (pose === "gaming") {
-    _pxRect(ctx, x + 5, y + 12, 7, 3, "#1e293b");
+    _pxRect(ctx, x + 5, y + 9, 7, 3, "#1e293b");
   }
 }
 

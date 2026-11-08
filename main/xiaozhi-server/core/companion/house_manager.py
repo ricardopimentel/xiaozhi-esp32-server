@@ -955,17 +955,15 @@ class HouseManager:
                 since_move_sec = now - float(self.state.get("last_move_ts", now))
                 cur_room = self.state.get("current_room", "office")
 
-                # Verifica se o usuário está com a Casa Pixel Art aberta na tela
-                watching_house = False
-                for ws in list(self.service.ws_clients):
-                    if not getattr(ws, "closed", False) and ws.get("active_game") == "pixel_house":
-                        watching_house = True
-                        break
+                # Verifica se há algum cliente conectado no app Companion
+                has_active_client = any(
+                    not getattr(ws, "closed", False) for ws in list(self.service.ws_clients)
+                )
 
                 # 1. Reação automática ao sensor de luz física: se a luz estiver apagada (< 15%), vai pro Quarto dormir!
                 live_robot = self.service.get_robot_live_state()
                 light_pct = live_robot.get("light_percent", 80)
-                if isinstance(light_pct, (int, float)) and light_pct < 15:
+                if isinstance(light_pct, (int, float)) and 0 < light_pct < 15:
                     if (cur_room != "bedroom" or self.state.get("current_object") != "bed") and since_move_sec > 25:
                         logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luz apagada ({light_pct}%) -> Luquinhas indo dormir no Quarto!")
                         await self.move_to_room(
@@ -976,14 +974,13 @@ class HouseManager:
                         )
                         continue
 
-                # 2. Se o usuário está assistindo a Casa Pixel Art ao vivo, o Luquinhas anda pela casa a cada ~35s!
-                if watching_house and since_move_sec > 35 and idle_sec > 25:
+                # 2. Se o Luquinhas está fora do Escritório (na casinha visível na tela principal), passeia entre os cômodos a cada ~35s!
+                if cur_room != "office" and has_active_client and since_move_sec > 35 and idle_sec > 25:
                     roam_spots = [
-                        ("office", "pc_desk"),
-                        ("office", "ai_rack"),
                         ("living_room", "sofa"),
                         ("living_room", "console_tv"),
                         ("living_room", "theme_decor"),
+                        ("living_room", "jukebox"),
                         ("kitchen", "coffee_maker"),
                         ("kitchen", "fridge"),
                         ("kitchen", "kitchen_table"),
@@ -997,17 +994,17 @@ class HouseManager:
                     await self.move_to_room(target_room, object_id=target_obj, reason="auto_roam")
                     continue
 
-                # 3. Se está no Escritório e ficou > 3 minutos (180s) sem interação de voz, sai para fazer algo na casa!
-                if cur_room == "office" and idle_sec > 180 and since_move_sec > 150:
+                # 3. Se está no Escritório e ficou > 90s sem interação de voz, sai para fazer algo na casa (e a casinha assume a tela principal)!
+                if cur_room == "office" and idle_sec > 90 and since_move_sec > 75:
                     hour = time.localtime().tm_hour
                     if hour >= 23 or hour < 7:
                         target_room, target_obj = "bedroom", "bed"
                     else:
                         choices = [
+                            ("living_room", "sofa"),
+                            ("living_room", "console_tv"),
                             ("kitchen", "coffee_maker"),
                             ("bathroom", "toilet"),
-                            ("living_room", "console_tv"),
-                            ("living_room", "sofa"),
                             ("bedroom", "bed"),
                             ("kitchen", "fridge"),
                         ]
