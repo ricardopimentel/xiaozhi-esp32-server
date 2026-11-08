@@ -1010,6 +1010,25 @@ class CompanionHandler:
             elif action == "push_lcd_sign":
                 await self.house_manager.push_lcd_away_sign(duration_ms=240000)
                 res = {"success": True, **self.house_manager.get_public_state()}
+            elif action == "toggle_auto_roam":
+                cur = bool(self.house_manager.state.get("auto_roam_enabled", True))
+                self.house_manager.state["auto_roam_enabled"] = not cur
+                self.house_manager._save_state()
+                res = {"success": True, **self.house_manager.get_public_state()}
+            elif action == "roam_now":
+                import random
+                cur_r = self.house_manager.state.get("current_room", "office")
+                cur_o = self.house_manager.state.get("current_object", "pc_desk")
+                spots = [
+                    ("office", "pc_desk"), ("office", "ai_rack"),
+                    ("living_room", "sofa"), ("living_room", "console_tv"), ("living_room", "theme_decor"),
+                    ("kitchen", "coffee_maker"), ("kitchen", "fridge"), ("kitchen", "kitchen_table"),
+                    ("bedroom", "bed"), ("bedroom", "wardrobe"),
+                    ("bathroom", "toilet"), ("bathroom", "bathtub"),
+                ]
+                cands = [s for s in spots if not (s[0] == cur_r and s[1] == cur_o)]
+                tr, to = random.choice(cands)
+                res = await self.house_manager.move_to_room(room_id=tr, object_id=to, user_id=user_id, reason="auto_roam")
             else:
                 res = {"success": False, "error": f"Ação inválida na casa: {action}"}
             return self._json(res)

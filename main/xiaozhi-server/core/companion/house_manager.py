@@ -142,14 +142,17 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
         "away_title": "NO ESCRITORIO",
         "away_icon": "pc",
         "away_message": "Conectado ao visor LCD principal!",
+        "door_x": 40,
+        "door_y": 112,
         "objects": [
             {
                 "id": "pc_desk",
                 "name": "PC Gamer & Webcam",
                 "emoji": "🖥️",
                 "activity": "working_pc",
-                "activity_label": "Trabalhando no PC (Ativo no Visor Físico)",
-                "x": 50,
+                "activity_label": "Trabalhando no PC",
+                "status_tag": "💻 Trabalhando no PC",
+                "x": 40,
                 "y": 64,
                 "pose": "typing",
                 "stat_bonus": {"bond": 2},
@@ -161,8 +164,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🗄️",
                 "activity": "tuning_server",
                 "activity_label": "Calibrando Redes Neurais",
-                "x": 80,
-                "y": 62,
+                "status_tag": "⚡ Calibrando IA",
+                "x": 64,
+                "y": 38,
                 "pose": "standing",
                 "stat_bonus": {"fun": 4},
                 "away_msg": "Calibrando o servidor de IA no escritorio!",
@@ -173,20 +177,22 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "📚",
                 "activity": "reading_manual",
                 "activity_label": "Lendo Manual de Robótica",
-                "x": 20,
-                "y": 62,
+                "status_tag": "📖 Estudando Manual",
+                "x": 18,
+                "y": 38,
                 "pose": "reading",
                 "stat_bonus": {"fun": 3, "bond": 1},
                 "away_msg": "Estudando na estante do escritorio!",
             },
             {
                 "id": "office_chair",
-                "name": "Cadeira Gamer",
+                "name": "Mesa Auxiliar & Café",
                 "emoji": "🪑",
                 "activity": "spinning_chair",
-                "activity_label": "Girando na Cadeira Gamer",
-                "x": 44,
-                "y": 72,
+                "activity_label": "Enrolando na Cadeira Gamer",
+                "status_tag": "🌀 Enrolando no PC",
+                "x": 22,
+                "y": 82,
                 "pose": "happy",
                 "stat_bonus": {"fun": 6},
                 "away_msg": "Girando na cadeira do escritorio!",
@@ -203,19 +209,22 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
         "default_object": "console_tv",
         "away_title": "PAUSA NA SALA!",
         "away_icon": "gamepad",
-        "away_message": "Dei uma escapulida! Fui pra sala jogar videogame!",
+        "away_message": "Dei uma escapulida! Fui pra sala assistir TV!",
+        "door_x": 120,
+        "door_y": 112,
         "objects": [
             {
                 "id": "sofa",
                 "name": "Sofá Aconchegante",
                 "emoji": "🛋️",
                 "activity": "chilling_sofa",
-                "activity_label": "Esparramado no Sofá da Sala",
-                "x": 36,
-                "y": 68,
+                "activity_label": "Assistindo TV no Sofá",
+                "status_tag": "📺 Vendo TV na Sala",
+                "x": 120,
+                "y": 76,
                 "pose": "sitting",
                 "stat_bonus": {"fun": 6, "health": 3},
-                "away_msg": "Volto logo! To relaxando no sofa da sala!",
+                "away_msg": "Volto logo! To assistindo TV no sofa da sala!",
             },
             {
                 "id": "console_tv",
@@ -223,8 +232,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🎮",
                 "activity": "playing_console",
                 "activity_label": "Jogando Videogame na Sala",
-                "x": 62,
-                "y": 70,
+                "status_tag": "🎮 Jogando 16-Bits",
+                "x": 120,
+                "y": 50,
                 "pose": "gaming",
                 "stat_bonus": {"fun": 10},
                 "away_msg": "Dei uma pausa! Fui pra sala jogar videogame!",
@@ -235,8 +245,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🎄",
                 "activity": "admiring_decor",
                 "activity_label": "Curtindo a Decoração Temática",
-                "x": 18,
-                "y": 64,
+                "status_tag": "✨ Olhando Enfeites",
+                "x": 94,
+                "y": 46,
                 "pose": "happy",
                 "stat_bonus": {"fun": 8, "bond": 2},
                 "away_msg": "Volto ja! Fui na sala admirar a decoracao!",
@@ -248,8 +259,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "📻",
                 "activity": "listening_music",
                 "activity_label": "Curtindo Música na Vitrola",
-                "x": 84,
-                "y": 65,
+                "status_tag": "🎵 Ouvindo Música",
+                "x": 146,
+                "y": 46,
                 "pose": "dancing",
                 "stat_bonus": {"fun": 8},
                 "away_msg": "Fui pra sala ouvir uma musica! Ja volto!",
@@ -267,15 +279,18 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
         "away_title": "PAUSA PRO CAFE!",
         "away_icon": "coffee",
         "away_message": "Volto logo! Sai pra tomar um cafe quentinho!",
+        "door_x": 200,
+        "door_y": 112,
         "objects": [
             {
                 "id": "coffee_maker",
                 "name": "Cafeteira Expresso",
                 "emoji": "☕",
                 "activity": "drinking_coffee",
-                "activity_label": "Tomando um Cafezinho Quente",
-                "x": 52,
-                "y": 63,
+                "activity_label": "Passando um Cafezinho Quente",
+                "status_tag": "☕ Passando Café",
+                "x": 200,
+                "y": 42,
                 "pose": "coffee",
                 "stat_bonus": {"hunger": 8, "fun": 6},
                 "away_msg": "Volto logo! Fui passar um cafezinho na cozinha!",
@@ -286,8 +301,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🧊",
                 "activity": "raiding_fridge",
                 "activity_label": "Assaltando a Geladeira",
-                "x": 20,
-                "y": 62,
+                "status_tag": "🍔 Procurando Lanche",
+                "x": 174,
+                "y": 42,
                 "pose": "eating",
                 "stat_bonus": {"hunger": 12, "fun": 4},
                 "away_msg": "Ja volto! Fui assaltar a geladeira na cozinha!",
@@ -298,20 +314,22 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🍳",
                 "activity": "cooking_snack",
                 "activity_label": "Preparando Receita Especial",
-                "x": 78,
-                "y": 63,
+                "status_tag": "🍳 Cozinhando",
+                "x": 224,
+                "y": 42,
                 "pose": "cooking",
                 "stat_bonus": {"hunger": 14, "fun": 5},
                 "away_msg": "Mestre Cuca! Fui preparar um lanche na cozinha!",
             },
             {
                 "id": "kitchen_table",
-                "name": "Mesa de Lanche",
+                "name": "Mesa de Jantar",
                 "emoji": "🍽️",
                 "activity": "eating_table",
-                "activity_label": "Saboreando um Lanche na Mesa",
-                "x": 45,
-                "y": 74,
+                "activity_label": "Comendo na Mesa da Cozinha",
+                "status_tag": "🍕 Comendo Lanche",
+                "x": 200,
+                "y": 78,
                 "pose": "eating",
                 "stat_bonus": {"hunger": 10, "bond": 2},
                 "away_msg": "Horario de lanche! To na mesa da cozinha!",
@@ -329,15 +347,18 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
         "away_title": "HORA DA SONECA!",
         "away_icon": "sleep",
         "away_message": "Shhh... Fui tirar um cochilo no quarto! Zzz",
+        "door_x": 70,
+        "door_y": 112,
         "objects": [
             {
                 "id": "bed",
                 "name": "Cama Quentinha",
                 "emoji": "🛏️",
                 "activity": "napping",
-                "activity_label": "Tirando um Cochilo Gostoso (Zzz)",
-                "x": 32,
-                "y": 66,
+                "activity_label": "Tirando um Cochilo no Quarto",
+                "status_tag": "😴 Dormindo (Zzz...)",
+                "x": 42,
+                "y": 162,
                 "pose": "sleeping",
                 "stat_bonus": {"health": 10, "fun": 4},
                 "away_msg": "Shhh... Fui tirar um cochilo rapido no quarto!",
@@ -348,8 +369,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🔋",
                 "activity": "charging_battery",
                 "activity_label": "Recarregando a Bateria em 100%",
-                "x": 78,
-                "y": 64,
+                "status_tag": "🔋 Recarregando",
+                "x": 116,
+                "y": 154,
                 "pose": "charging",
                 "stat_bonus": {"health": 12},
                 "away_msg": "Recarregando os capacitores no quarto! Ja volto!",
@@ -360,8 +382,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🎩",
                 "activity": "trying_outfits",
                 "activity_label": "Provando Chapéus no Espelho",
-                "x": 58,
-                "y": 62,
+                "status_tag": "🎩 Escolhendo Look",
+                "x": 86,
+                "y": 150,
                 "pose": "happy",
                 "stat_bonus": {"fun": 7},
                 "away_msg": "Fui no quarto escolher um visual novo no espelho!",
@@ -372,8 +395,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "📓",
                 "activity": "writing_diary",
                 "activity_label": "Escrevendo no Diário Secreto",
-                "x": 16,
-                "y": 68,
+                "status_tag": "📓 Lendo Diário",
+                "x": 18,
+                "y": 156,
                 "pose": "reading",
                 "stat_bonus": {"bond": 3},
                 "away_msg": "Fui pro quarto escrever no meu diario secreto!",
@@ -391,6 +415,8 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
         "away_title": "OCUPADO!",
         "away_icon": "toilet",
         "away_message": "Volto logo! Fui ao banheiro aliviar os cabos!",
+        "door_x": 188,
+        "door_y": 112,
         "objects": [
             {
                 "id": "toilet",
@@ -398,8 +424,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🚽",
                 "activity": "using_toilet",
                 "activity_label": "No Trono Lendo Notícias",
-                "x": 26,
-                "y": 66,
+                "status_tag": "🚽 No Trono...",
+                "x": 156,
+                "y": 156,
                 "pose": "sitting",
                 "stat_bonus": {"health": 8},
                 "away_msg": "Volto logo! Fui ao banheiro aliviar os cabos!",
@@ -410,8 +437,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🛁",
                 "activity": "taking_bath",
                 "activity_label": "Banho de Espuma com Patinho",
-                "x": 72,
-                "y": 66,
+                "status_tag": "🦆 Tomando Banho",
+                "x": 216,
+                "y": 164,
                 "pose": "bath",
                 "stat_bonus": {"health": 12, "fun": 6},
                 "away_msg": "Hora do banho! Tirando a poeira dos circuitos!",
@@ -422,8 +450,9 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "emoji": "🪥",
                 "activity": "brushing_teeth",
                 "activity_label": "Polindo a Lente e Sensores",
-                "x": 48,
-                "y": 62,
+                "status_tag": "✨ Polindo Lente",
+                "x": 184,
+                "y": 150,
                 "pose": "happy",
                 "stat_bonus": {"health": 6},
                 "away_msg": "Fui ao banheiro lustrar minha tela e sensores!",
@@ -565,9 +594,10 @@ class HouseManager:
             "current_room": "office",
             "current_object": "pc_desk",
             "current_activity": "working_pc",
-            "activity_label": "Trabalhando no PC (Ativo no Visor Físico)",
+            "activity_label": "Trabalhando no PC",
+            "status_tag": "💻 Trabalhando no PC",
             "pose": "typing",
-            "x": 50,
+            "x": 40,
             "y": 64,
             "active_theme": "christmas",  # Começa no tema Natalino como pedido!
             "bubble_text": "Ho Ho Ho! Bem-vindo à minha casinha em Pixel Art! Tô aqui no PC do Escritório!",
@@ -720,10 +750,11 @@ class HouseManager:
 
         act_key = chosen_obj["activity"] if chosen_obj else room["default_activity"]
         act_label = chosen_obj["activity_label"] if chosen_obj else room["subtitle"]
+        status_tag = (chosen_obj.get("status_tag") if chosen_obj else None) or act_label
         obj_name = chosen_obj["name"] if chosen_obj else room["name"]
         pose = chosen_obj.get("pose", "standing") if chosen_obj else "standing"
-        pos_x = chosen_obj.get("x", 50) if chosen_obj else 50
-        pos_y = chosen_obj.get("y", 66) if chosen_obj else 66
+        pos_x = chosen_obj.get("x", 40) if chosen_obj else 40
+        pos_y = chosen_obj.get("y", 64) if chosen_obj else 64
         away_msg = (chosen_obj.get("away_msg") if chosen_obj else None) or room.get("away_message", "Volto logo!")
 
         if custom_bubble:
@@ -742,6 +773,7 @@ class HouseManager:
         self.state["current_object"] = chosen_obj["id"] if chosen_obj else ""
         self.state["current_activity"] = act_key
         self.state["activity_label"] = act_label
+        self.state["status_tag"] = status_tag
         self.state["pose"] = pose
         self.state["x"] = pos_x
         self.state["y"] = pos_y
@@ -906,14 +938,13 @@ class HouseManager:
         return True
 
     async def _autonomous_house_loop(self):
-        """Ciclo de vida autônomo: passeia pela casa quando ocioso e mantém a plaquinha ativa no LCD."""
+        """Ciclo de vida autônomo: passeia pela casa quando ocioso, reage à luz apagada e mantém a plaquinha ativa no LCD."""
         while True:
             try:
-                await asyncio.sleep(25)
+                await asyncio.sleep(15)
                 if not self.state.get("auto_roam_enabled", True):
                     continue
 
-                # Não altera cômodo se o robô estiver falando ou se o usuário estiver em outro jogo ativo (UNO, RPG, etc.)
                 if self.service.is_speaking():
                     continue
 
@@ -924,8 +955,50 @@ class HouseManager:
                 since_move_sec = now - float(self.state.get("last_move_ts", now))
                 cur_room = self.state.get("current_room", "office")
 
-                # Se está no Escritório e ficou > 3.5 minutos (210s) sem interação de voz, sai para fazer algo na casa!
-                if cur_room == "office" and idle_sec > 210 and since_move_sec > 180:
+                # Verifica se o usuário está com a Casa Pixel Art aberta na tela
+                watching_house = False
+                for ws in list(self.service.ws_clients):
+                    if not getattr(ws, "closed", False) and ws.get("active_game") == "pixel_house":
+                        watching_house = True
+                        break
+
+                # 1. Reação automática ao sensor de luz física: se a luz estiver apagada (< 15%), vai pro Quarto dormir!
+                live_robot = self.service.get_robot_live_state()
+                light_pct = live_robot.get("light_percent", 80)
+                if isinstance(light_pct, (int, float)) and light_pct < 15:
+                    if (cur_room != "bedroom" or self.state.get("current_object") != "bed") and since_move_sec > 25:
+                        logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luz apagada ({light_pct}%) -> Luquinhas indo dormir no Quarto!")
+                        await self.move_to_room(
+                            "bedroom",
+                            object_id="bed",
+                            reason="lights_off",
+                            custom_bubble="🌙 Apagaram a luz! Vou lá pro meu quarto tirar um soninho... Boa noite! Zzz",
+                        )
+                        continue
+
+                # 2. Se o usuário está assistindo a Casa Pixel Art ao vivo, o Luquinhas anda pela casa a cada ~35s!
+                if watching_house and since_move_sec > 35 and idle_sec > 25:
+                    roam_spots = [
+                        ("office", "pc_desk"),
+                        ("office", "ai_rack"),
+                        ("living_room", "sofa"),
+                        ("living_room", "console_tv"),
+                        ("living_room", "theme_decor"),
+                        ("kitchen", "coffee_maker"),
+                        ("kitchen", "fridge"),
+                        ("kitchen", "kitchen_table"),
+                        ("bedroom", "bed"),
+                        ("bedroom", "wardrobe"),
+                        ("bathroom", "toilet"),
+                        ("bathroom", "bathtub"),
+                    ]
+                    candidates = [s for s in roam_spots if not (s[0] == cur_room and s[1] == self.state.get("current_object"))]
+                    target_room, target_obj = random.choice(candidates)
+                    await self.move_to_room(target_room, object_id=target_obj, reason="auto_roam")
+                    continue
+
+                # 3. Se está no Escritório e ficou > 3 minutos (180s) sem interação de voz, sai para fazer algo na casa!
+                if cur_room == "office" and idle_sec > 180 and since_move_sec > 150:
                     hour = time.localtime().tm_hour
                     if hour >= 23 or hour < 7:
                         target_room, target_obj = "bedroom", "bed"
@@ -942,14 +1015,12 @@ class HouseManager:
                     logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luquinhas ocioso ({int(idle_sec)}s) -> indo para {target_room} ({target_obj})")
                     await self.move_to_room(target_room, object_id=target_obj, reason="auto_idle")
 
-                # Se já está fora do escritório:
+                # 4. Se já está fora do escritório em background:
                 elif cur_room != "office":
-                    # Renova a plaquinha no LCD a cada 180s caso ainda esteja fora do escritório
                     if (now - self._last_lcd_push_ts) > 175:
                         await self.push_lcd_away_sign(duration_ms=240000)
 
-                    # Após 5 minutos no cômodo, pode mudar de atividade ou voltar pro escritório
-                    if since_move_sec > 300:
+                    if since_move_sec > 240:
                         if random.random() < 0.45:
                             await self.move_to_room(
                                 "office",
