@@ -5407,6 +5407,25 @@ function _getHouseStageContainer() {
   return mainStage;
 }
 
+function syncOledStatusBarLocation(isHouse) {
+  const bar = document.getElementById("oled-status-bar");
+  const expCard = document.getElementById("island-expanded-card");
+  if (!bar) return;
+  if (isHouse) {
+    const phStage = document.getElementById("ph-stage-container");
+    if (phStage && !phStage.contains(bar)) {
+      if (expCard) phStage.prepend(expCard);
+      phStage.prepend(bar);
+    }
+  } else {
+    const bezel = document.getElementById("oled-bezel");
+    if (bezel && !bezel.contains(bar)) {
+      if (expCard) bezel.prepend(expCard);
+      bezel.prepend(bar);
+    }
+  }
+}
+
 window.syncMainStageHouseView = function () {
   const mainStage = document.getElementById("main-pixel-house-stage");
   const oledBezel = document.getElementById("oled-bezel");
@@ -5428,6 +5447,7 @@ window.syncMainStageHouseView = function () {
       _setPixelHouseTarget(st.x || 40, st.y || 64, curRoom, !_phBotPos.walking);
     }
     renderPixelHouseUI();
+    syncOledStatusBarLocation(true);
     if (!_phAnimRaf) {
       startPixelHouseLoop();
     }
@@ -5438,6 +5458,7 @@ window.syncMainStageHouseView = function () {
   } else {
     mainStage.style.display = "none";
     oledBezel.style.display = "";
+    syncOledStatusBarLocation(false);
     if (CURRENT_GAME !== "pixel_house") {
       stopPixelHouseLoop();
     }
@@ -5788,7 +5809,7 @@ function renderPixelHouseUI() {
       if (o.coin_bonus) badges.push(`+${o.coin_bonus} 🪙`);
 
       return `
-        <div class="ph-obj-card ${isAct ? "active" : ""}" onclick="movePixelHouseRoom('${curRoom.id}', '${o.id}')">
+        <div class="ph-obj-card ${isAct ? "active" : ""}" onclick="onPixelHouseObjectClicked('${curRoom.id}', '${o.id}')">
           <div style="font-size:1.25rem;flex-shrink:0;">${o.emoji}</div>
           <div style="min-width:0;flex:1;">
             <div style="font-size:0.72rem;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -5808,10 +5829,69 @@ function renderPixelHouseUI() {
     ? `🌙 Luz Apagada (${lightPct}%)`
     : `☀️ Luz: ${lightPct}%`;
 
+  // Se o canvas da casinha já está montado no DOM, atualizamos apenas o conteúdo dinâmico
+  // evitando recriar o canvas e impedindo qualquer pulo/glitch no balão da cabeça do robô!
+  const existingCanvas = container.querySelector("#pixel-house-canvas");
+  if (existingCanvas) {
+    const bannerSlot = container.querySelector(".ph-lcd-banner-slot");
+    if (bannerSlot) bannerSlot.innerHTML = lcdBannerHtml;
+
+    const themesBar = container.querySelector(".ph-themes-bar");
+    if (themesBar) themesBar.innerHTML = themesBarHtml;
+
+    const lightEl = container.querySelector(".ph-light-pill");
+    if (lightEl) {
+      lightEl.textContent = lightBadge;
+      lightEl.style.background = isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)";
+      lightEl.style.color = isDarkRoom ? "#c7d2fe" : "#fde047";
+    }
+
+    const autoBtn = container.querySelector(".ph-auto-roam-btn");
+    if (autoBtn) {
+      autoBtn.className = `ph-theme-pill ph-auto-roam-btn ${autoRoamOn ? "active" : ""}`;
+      autoBtn.innerHTML = `<span>${autoRoamOn ? "🚶 Auto: ON" : "⏸️ Auto: OFF"}</span>`;
+    }
+
+    const stCont = container.querySelector("#ph-stage-container");
+    if (stCont) {
+      stCont.className = `ph-stage-container theme-${escapeHtml(st.active_theme)}`;
+    }
+
+    const bHead = container.querySelector(".ph-bubble-header span");
+    if (bHead) bHead.textContent = `💬 Luquinhas (${curRoom.name}) • 🐱 BitCat & 🐶 BitDog`;
+
+    const bText = container.querySelector("#ph-bubble-text");
+    if (bText) bText.textContent = st.bubble_text || "Bip bop!";
+
+    const roomsNav = container.querySelector(".ph-rooms-nav");
+    if (roomsNav) roomsNav.innerHTML = roomsNavHtml;
+
+    const objGrid = container.querySelector(".ph-objects-grid");
+    if (objGrid) objGrid.innerHTML = objectsHtml;
+
+    const curRoomHeader = container.querySelector(".ph-cur-room-header");
+    if (curRoomHeader) {
+      curRoomHeader.textContent = `${curRoom.emoji} ${curRoom.name} • Toque no mapa ou num móvel:`;
+    }
+
+    if (st.bubble_text) {
+      const spk = document.getElementById("robot-speech-text");
+      if (spk) spk.textContent = st.bubble_text;
+    }
+    syncOledStatusBarLocation(true);
+    return;
+  }
+
+  // Posição inicial precisa para a Tag Flutuante do robô no primeiro render (nunca reseta para valores fixos)
+  const initPctX = Math.max(14, Math.min(86, ((_phBotPos.x || 40) / 240) * 100));
+  const initPctY = Math.max(14, Math.min(90, (((_phBotPos.y || 64) - 15) / 200) * 100));
+
   container.innerHTML = `
     <div class="pixel-house-wrap">
       <!-- Status do Visor LCD Físico -->
-      ${lcdBannerHtml}
+      <div class="ph-lcd-banner-slot">
+        ${lcdBannerHtml}
+      </div>
 
       <!-- Barra Superior: Temas + Controle de Passeio & Sensor de Luz -->
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
@@ -5819,10 +5899,10 @@ function renderPixelHouseUI() {
           ${themesBarHtml}
         </div>
         <div style="display:flex;align-items:center;gap:5px;">
-          <span style="font-size:0.62rem;font-weight:800;padding:4px 7px;border-radius:999px;background:${isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)"};color:${isDarkRoom ? "#c7d2fe" : "#fde047"};border:1px solid rgba(255,255,255,0.1);">
+          <span class="ph-light-pill" style="font-size:0.62rem;font-weight:800;padding:4px 7px;border-radius:999px;background:${isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)"};color:${isDarkRoom ? "#c7d2fe" : "#fde047"};border:1px solid rgba(255,255,255,0.1);">
             ${lightBadge}
           </span>
-          <button type="button" class="ph-theme-pill ${autoRoamOn ? "active" : ""}" onclick="togglePixelHouseAutoRoam()" title="Ativar/Desativar passeio autônomo pela casa">
+          <button type="button" class="ph-theme-pill ph-auto-roam-btn ${autoRoamOn ? "active" : ""}" onclick="togglePixelHouseAutoRoam()" title="Ativar/Desativar passeio autônomo pela casa">
             <span>${autoRoamOn ? "🚶 Auto: ON" : "⏸️ Auto: OFF"}</span>
           </button>
         </div>
@@ -5831,7 +5911,7 @@ function renderPixelHouseUI() {
       <!-- Palco Pixel Art Top-Down (Planta Completa 240x200) -->
       <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
         <!-- Tag Flutuante Estilo AI-Agent Office em cima do Robô -->
-        <div class="ph-agent-tag" id="ph-agent-tag" style="left:18%;top:32%;">
+        <div class="ph-agent-tag" id="ph-agent-tag" style="left:${initPctX}%;top:${initPctY}%;">
           <div class="ph-agent-tag-status" id="ph-agent-tag-status">
             ${escapeHtml(st.status_tag || st.activity_label || "Trabalhando")}
           </div>
@@ -5862,7 +5942,7 @@ function renderPixelHouseUI() {
       <!-- Móveis e Atividades do Cômodo Selecionado -->
       <div style="background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.2);border-radius:12px;padding:8px 10px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-          <div style="font-weight:800;font-size:0.75rem;color:#e2e8f0;">
+          <div class="ph-cur-room-header" style="font-weight:800;font-size:0.75rem;color:#e2e8f0;">
             ${curRoom.emoji} ${escapeHtml(curRoom.name)} • Toque no mapa ou num móvel:
           </div>
           <button type="button" class="btn btn-ghost" style="padding:3px 8px;font-size:0.65rem;" onclick="triggerPixelHouseRoamNow()">
@@ -5880,6 +5960,8 @@ function renderPixelHouseUI() {
     const spk = document.getElementById("robot-speech-text");
     if (spk) spk.textContent = st.bubble_text;
   }
+
+  syncOledStatusBarLocation(true);
 
   const canvas = document.getElementById("pixel-house-canvas");
   if (canvas) {
@@ -5905,7 +5987,7 @@ function renderPixelHouseUI() {
       });
 
       if (bestRoomId && bestObjId && bestDist < 26) {
-        movePixelHouseRoom(bestRoomId, bestObjId);
+        onPixelHouseObjectClicked(bestRoomId, bestObjId);
         return;
       }
 
@@ -5918,6 +6000,208 @@ function renderPixelHouseUI() {
     };
   }
 }
+
+window.onPixelHouseObjectClicked = function (roomId, objId) {
+  haptic(20);
+  movePixelHouseRoom(roomId, objId);
+  if (["fridge", "sink_mirror", "cabinet", "console_tv", "google_home"].includes(objId)) {
+    setTimeout(() => {
+      window.openMiamiNightsMenu(objId);
+    }, 150);
+  }
+};
+
+window.openMiamiNightsMenu = function (targetType) {
+  haptic(25);
+  const stage = document.getElementById("ph-stage-container");
+  if (!stage) return;
+
+  window.closeMiamiNightsMenu();
+
+  const overlay = document.createElement("div");
+  overlay.className = "miami-popup-overlay";
+  overlay.id = "miami-popup-overlay";
+  overlay.onclick = function (e) {
+    if (e.target === overlay) window.closeMiamiNightsMenu();
+  };
+
+  const cats = (window.APP_STATE && window.APP_STATE.catalogs) || {};
+  let titleHtml = "";
+  let subHint = "";
+  let itemsHtml = "";
+
+  if (targetType === "fridge") {
+    titleHtml = `<span>🍔 Geladeira • Comidinhas</span>`;
+    subHint = "Toque num lanche para alimentar o Luquinhas:";
+    const foods = cats.foods && cats.foods.length > 0 ? cats.foods : [
+      { id: "apple", name: "Maçã", emoji: "🍎", cost: 10, hunger: 15 },
+      { id: "pizza", name: "Pizza", emoji: "🍕", cost: 25, hunger: 35 },
+      { id: "burger", name: "Burger", emoji: "🍔", cost: 30, hunger: 40 },
+      { id: "sandwich", name: "Sanduba", emoji: "🥪", cost: 15, hunger: 20 },
+      { id: "juice", name: "Suco", emoji: "🧃", cost: 10, hunger: 10 },
+      { id: "coffee", name: "Café", emoji: "☕", cost: 12, hunger: 10 },
+      { id: "cake", name: "Bolo", emoji: "🍰", cost: 20, hunger: 25 },
+      { id: "sushi", name: "Sushi", emoji: "🍣", cost: 35, hunger: 50 },
+    ];
+    itemsHtml = foods.map((f) => `
+      <button type="button" class="miami-item-btn" onclick="feedRobot('${f.id}', '${f.emoji}'); window.closeMiamiNightsMenu();" title="${escapeHtml(f.name)} (${f.cost} BotCoins)">
+        <div class="miami-circle-icon">
+          <span>${f.emoji}</span>
+          <span class="miami-item-cost">🪙 ${f.cost}</span>
+        </div>
+        <span class="miami-item-label">${escapeHtml(f.name)}</span>
+      </button>
+    `).join("");
+  } else if (targetType === "sink_mirror" || targetType === "cabinet") {
+    titleHtml = `<span>💊 Farmácia & Cuidados</span>`;
+    subHint = "Remédios e exames para cuidar da saúde do robô:";
+    const meds = cats.medicines && cats.medicines.length > 0 ? cats.medicines : [
+      { id: "vitamin", name: "Vitamina", emoji: "🍊", cost: 15, health: 20 },
+      { id: "bandage", name: "Curativo", emoji: "🩹", cost: 20, health: 30 },
+      { id: "syrup", name: "Xarope", emoji: "🍯", cost: 25, health: 40 },
+      { id: "pill", name: "Remédio", emoji: "💊", cost: 40, health: 60 },
+      { id: "nanobots", name: "Nanobots", emoji: "💉", cost: 60, health: 100 },
+    ];
+    const medsButtons = meds.map((m) => `
+      <button type="button" class="miami-item-btn" onclick="healRobot('${m.id}', '${m.emoji}'); window.closeMiamiNightsMenu();" title="${escapeHtml(m.name)} (${m.cost} BotCoins)">
+        <div class="miami-circle-icon med">
+          <span>${m.emoji}</span>
+          <span class="miami-item-cost">🪙 ${m.cost}</span>
+        </div>
+        <span class="miami-item-label">${escapeHtml(m.name)}</span>
+      </button>
+    `).join("");
+
+    const scanBtn = `
+      <button type="button" class="miami-item-btn" onclick="runMedicalScan(); window.closeMiamiNightsMenu();" title="Exame e Scan Médico Geral">
+        <div class="miami-circle-icon med">
+          <span>🩺</span>
+          <span class="miami-item-cost">Grátis</span>
+        </div>
+        <span class="miami-item-label">Scan Geral</span>
+      </button>
+    `;
+    itemsHtml = medsButtons + scanBtn;
+  } else if (targetType === "console_tv") {
+    titleHtml = `<span>📺 Smart TV da Sala</span>`;
+    subHint = "Toque para reproduzir na TV via Home Assistant:";
+    const playlists = (typeof getStoredPlaylists === "function" ? getStoredPlaylists() : []) || [];
+    const plList = playlists.length > 0 ? playlists : [
+      { id: "pl_lofi", name: "☕ Lofi Beats", url: "https://www.youtube.com/watch?v=rFZHOHl-L8A" },
+      { id: "pl_pop", name: "🔥 Pop Hits", url: "https://www.youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj" },
+      { id: "pl_rock", name: "🎸 Rock Clássico", url: "https://www.youtube.com/watch?v=erfv9QasZAw" },
+      { id: "pl_sertanejo", name: "🤠 Sertanejo", url: "https://www.youtube.com/watch?v=K44oVjSPbbk" },
+      { id: "pl_chuva", name: "🌧️ Som Chuva", url: "https://www.youtube.com/watch?v=eTeD8DAta4c" }
+    ];
+    const plButtons = plList.map((p) => {
+      const pEmoji = p.name.match(/\p{Emoji}/u)?.[0] || "📺";
+      const shortName = p.name.replace(/\p{Emoji}/u, "").trim();
+      return `
+        <button type="button" class="miami-item-btn" onclick="playPlaylistOnTarget('${p.url}', 'media_player.tv'); window.closeMiamiNightsMenu();" title="Tocar ${escapeHtml(p.name)}">
+          <div class="miami-circle-icon tv">
+            <span>${pEmoji}</span>
+            <span class="miami-item-cost">TV</span>
+          </div>
+          <span class="miami-item-label">${escapeHtml(shortName || p.name)}</span>
+        </button>
+      `;
+    }).join("");
+
+    const ctrlButtons = `
+      <button type="button" class="miami-item-btn" onclick="sendHaMediaAction('media_play_pause', 'media_player.tv'); window.closeMiamiNightsMenu();" title="Pausar ou Retomar TV">
+        <div class="miami-circle-icon tv">
+          <span>⏯️</span>
+          <span class="miami-item-cost">Pause</span>
+        </div>
+        <span class="miami-item-label">Play/Pause</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaMediaAction('media_stop', 'media_player.tv'); window.closeMiamiNightsMenu();" title="Parar Reprodução">
+        <div class="miami-circle-icon tv">
+          <span>⏹️</span>
+          <span class="miami-item-cost">Stop</span>
+        </div>
+        <span class="miami-item-label">Parar TV</span>
+      </button>
+    `;
+    itemsHtml = plButtons + ctrlButtons;
+  } else if (targetType === "google_home") {
+    titleHtml = `<span>🔊 Google Home Speaker</span>`;
+    subHint = "Toque para reproduzir no alto-falante inteligente:";
+    const playlists = (typeof getStoredPlaylists === "function" ? getStoredPlaylists() : []) || [];
+    const plList = playlists.length > 0 ? playlists : [
+      { id: "pl_lofi", name: "☕ Lofi Beats", url: "https://www.youtube.com/watch?v=rFZHOHl-L8A" },
+      { id: "pl_pop", name: "🔥 Pop Hits", url: "https://www.youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj" },
+      { id: "pl_rock", name: "🎸 Rock Clássico", url: "https://www.youtube.com/watch?v=erfv9QasZAw" },
+      { id: "pl_sertanejo", name: "🤠 Sertanejo", url: "https://www.youtube.com/watch?v=K44oVjSPbbk" },
+      { id: "pl_chuva", name: "🌧️ Som Chuva", url: "https://www.youtube.com/watch?v=eTeD8DAta4c" }
+    ];
+    const plButtons = plList.map((p) => {
+      const pEmoji = p.name.match(/\p{Emoji}/u)?.[0] || "🔊";
+      const shortName = p.name.replace(/\p{Emoji}/u, "").trim();
+      return `
+        <button type="button" class="miami-item-btn" onclick="playPlaylistOnTarget('${p.url}', 'media_player.home'); window.closeMiamiNightsMenu();" title="Tocar ${escapeHtml(p.name)}">
+          <div class="miami-circle-icon music">
+            <span>${pEmoji}</span>
+            <span class="miami-item-cost">Home</span>
+          </div>
+          <span class="miami-item-label">${escapeHtml(shortName || p.name)}</span>
+        </button>
+      `;
+    }).join("");
+
+    const ctrlButtons = `
+      <button type="button" class="miami-item-btn" onclick="sendHaMediaAction('media_play_pause', 'media_player.home'); window.closeMiamiNightsMenu();" title="Pausar ou Retomar Google Home">
+        <div class="miami-circle-icon music">
+          <span>⏯️</span>
+          <span class="miami-item-cost">Pause</span>
+        </div>
+        <span class="miami-item-label">Play/Pause</span>
+      </button>
+      <button type="button" class="miami-item-btn" onclick="sendHaMediaAction('media_stop', 'media_player.home'); window.closeMiamiNightsMenu();" title="Parar Reprodução">
+        <div class="miami-circle-icon music">
+          <span>⏹️</span>
+          <span class="miami-item-cost">Stop</span>
+        </div>
+        <span class="miami-item-label">Parar Home</span>
+      </button>
+    `;
+    itemsHtml = plButtons + ctrlButtons;
+  }
+
+  overlay.innerHTML = `
+    <div class="miami-radial-card" onclick="event.stopPropagation()">
+      <div class="miami-header">
+        <div class="miami-title">${titleHtml}</div>
+        <button type="button" class="miami-close-btn" onclick="window.closeMiamiNightsMenu()" title="Fechar">✕</button>
+      </div>
+      <div class="miami-sub-hint">${subHint}</div>
+      <div class="miami-items-grid">
+        ${itemsHtml}
+      </div>
+    </div>
+  `;
+
+  stage.appendChild(overlay);
+};
+
+window.closeMiamiNightsMenu = function () {
+  const existing = document.getElementById("miami-popup-overlay");
+  if (existing) existing.remove();
+};
+
+window.playPlaylistOnTarget = async function (url, entityId) {
+  haptic(25);
+  const isTv = entityId === "media_player.tv";
+  const devName = isTv ? "TV da Sala" : "Google Home";
+  try {
+    if (typeof showToast === "function") {
+      showToast(`Iniciando playlist no ${devName}...`);
+    }
+    await apiPost("/api/app/ha/media/play", { entity_id: entityId, url: url });
+  } catch (err) {
+    console.warn("Erro ao enviar playlist:", err);
+  }
+};
 
 function startPixelHouseLoop() {
   stopPixelHouseLoop();
@@ -6450,6 +6734,25 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 105, 73, 5, 4, pillowCol);
   _pxRect(ctx, 130, 73, 5, 4, pillowCol);
 
+  // MESINHA LATERAL E ALTO-FALANTE GOOGLE HOME (x: 88..96, y: 70..80)
+  _pxRect(ctx, 88, 70, 9, 10, "#451a03"); // Madeira da mesinha lateral
+  _pxRect(ctx, 89, 71, 7, 8, "#b45309");
+  // Alto-falante Google Home (Cilindro elegante de topo branco e base cinza acústica)
+  _pxRect(ctx, 90, 72, 5, 3, "#f8fafc"); // Topo branco
+  _pxRect(ctx, 90, 75, 5, 3, "#475569"); // Base acústica cinza
+  // 4 LEDs coloridos do Google (Azul, Vermelho, Amarelo, Verde) pulsando no topo
+  const gLedCycle = Math.floor(t * 4) % 4;
+  _pxRect(ctx, 90, 73, 1, 1, gLedCycle === 0 ? "#60a5fa" : "#3b82f6");
+  _pxRect(ctx, 91, 73, 1, 1, gLedCycle === 1 ? "#f87171" : "#ef4444");
+  _pxRect(ctx, 92, 73, 1, 1, gLedCycle === 2 ? "#fde047" : "#eab308");
+  _pxRect(ctx, 93, 73, 1, 1, gLedCycle === 3 ? "#4ade80" : "#22c55e");
+  // Pequena notinha musical violeta flutuando se houver som tocando no Google Home
+  const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
+  if (ghHasMusic) {
+    const ghNoteY = 67 - (Math.floor(t * 3) % 4);
+    _pxRect(ctx, 92, ghNoteY, 2, 2, "#a855f7");
+  }
+
   // Decoração Sazonal Principal à esquerda da Sala (x: 84..98, y: 28..54)
   if (theme === "christmas") {
     _pxRect(ctx, 85, 36, 14, 14, "#15803d");
@@ -6657,6 +6960,7 @@ function drawPixelHouseScene(ctx, t) {
     "wardrobe",
     "charge_dock",
     "sink_mirror",
+    "google_home",
   ];
   const isFacingUp = _phBotPos.walking
     ? _phBotPos.dir === "up"

@@ -229,6 +229,7 @@ function renderSnapshot(snap) {
   const rob = snap.robot || {};
   const rout = snap.routine || {};
   const cats = snap.catalogs || {};
+  window.APP_STATE.catalogs = cats;
 
   // Header
   document.getElementById("pet-name-display").textContent = prof.pet_name || "Luquinhas";
@@ -1017,6 +1018,12 @@ function connectAppWebSocket() {
         }
       } else if (msg.event === "house_update" && msg.house) {
         window.APP_STATE.house = msg.house;
+        if (msg.reason === "voice_call" || (msg.house.state && msg.house.state.current_room === "office" && msg.house.state.status_tag && msg.house.state.status_tag.includes("Ouvindo"))) {
+          if (typeof window.closePeekHouseToFace === "function") {
+            window.closePeekHouseToFace();
+          }
+          triggerCompanionFace("listening", 5000);
+        }
         if (window.APP_STATE.snapshot) {
           window.APP_STATE.snapshot.house = msg.house;
           renderSnapshot(window.APP_STATE.snapshot);
@@ -1714,6 +1721,9 @@ function startVoiceRecording() {
     voiceRecognition.onstart = () => {
       isVoiceRecording = true;
       haptic(30);
+      if (typeof window.closePeekHouseToFace === "function") {
+        window.closePeekHouseToFace();
+      }
       if (micBtn) micBtn.classList.add("recording");
       if (waveAnim) waveAnim.style.display = "flex";
       if (statusMain) statusMain.textContent = "Ouvindo você...";

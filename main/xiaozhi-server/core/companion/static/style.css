@@ -6713,5 +6713,224 @@ body.unauthenticated .bottom-nav,
   margin-bottom: 10px;
 }
 
+/* ========================================================================== */
+/* PÍLULAS DINÂMICAS & OLED STATUS BAR NA CASINHA TOP-DOWN                   */
+/* ========================================================================== */
+
+.ph-stage-container .oled-status-bar {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  right: 8px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.ph-stage-container .island-mini-pill {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+.ph-stage-container .status-right {
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.ph-stage-container .island-expanded-card {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  right: 8px;
+  z-index: 25;
+  background: rgba(10, 15, 30, 0.96);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.85);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+/* ========================================================================== */
+/* MENU RADIAL DE AÇÃO ESTILO MIAMI NIGHTS (GELADEIRA, ARMÁRIO, TV, HOME)     */
+/* ========================================================================== */
+
+.miami-popup-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.78);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  z-index: 30;
+  border-radius: 12px;
+  overflow: hidden;
+  animation: miamiFadeIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes miamiFadeIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.miami-radial-card {
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.98));
+  border-top: 1.5px solid rgba(34, 211, 238, 0.35);
+  box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.65);
+  padding: 10px 12px 14px;
+  border-radius: 14px 14px 0 0;
+  display: flex;
+  flex-direction: column;
+  max-height: 85%;
+  overflow-y: auto;
+}
+
+.miami-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.miami-title {
+  font-size: 0.84rem;
+  font-weight: 900;
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.02em;
+}
+
+.miami-close-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 50%;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #cbd5e1;
+  cursor: pointer;
+  font-size: 0.72rem;
+  transition: all 0.15s ease;
+}
+
+.miami-close-btn:hover {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: #ef4444;
+  color: #fff;
+}
+
+.miami-sub-hint {
+  font-size: 0.65rem;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.miami-items-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.miami-item-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  user-select: none;
+  text-align: center;
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.miami-item-btn:active {
+  transform: scale(0.92);
+}
+
+.miami-circle-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(56, 189, 248, 0.25), rgba(15, 23, 42, 0.85));
+  border: 2px solid rgba(56, 189, 248, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 8px rgba(56, 189, 248, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.35rem;
+  position: relative;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.miami-circle-icon.med {
+  background: radial-gradient(circle at 35% 35%, rgba(34, 197, 94, 0.25), rgba(15, 23, 42, 0.85));
+  border-color: rgba(34, 197, 94, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 8px rgba(34, 197, 94, 0.25);
+}
+
+.miami-circle-icon.music {
+  background: radial-gradient(circle at 35% 35%, rgba(168, 85, 247, 0.25), rgba(15, 23, 42, 0.85));
+  border-color: rgba(168, 85, 247, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 8px rgba(168, 85, 247, 0.25);
+}
+
+.miami-circle-icon.tv {
+  background: radial-gradient(circle at 35% 35%, rgba(239, 68, 68, 0.25), rgba(15, 23, 42, 0.85));
+  border-color: rgba(239, 68, 68, 0.55);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), inset 0 0 8px rgba(239, 68, 68, 0.25);
+}
+
+.miami-item-btn:hover .miami-circle-icon {
+  border-color: #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.6);
+}
+
+.miami-item-cost {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  background: #0f172a;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  border-radius: 999px;
+  padding: 1px 4px;
+  font-size: 0.52rem;
+  font-weight: 800;
+  color: #fde047;
+  line-height: 1;
+}
+
+.miami-item-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 58px;
+}
+
 
 

@@ -49,6 +49,20 @@ class ListenTextMessageHandler(TextMessageHandler):
             conn.logger.bind(tag=TAG).info(
                 "Modo ouvir ativado no dispositivo (state=start). Pronto para captar e processar fala."
             )
+            # Notifica imediatamente o Companion e HouseManager para limpar imagem no LCD e voltar ao Escritório
+            try:
+                from core.companion.companion_service import get_companion_service
+                comp = get_companion_service()
+                if comp and comp.house_manager:
+                    asyncio.create_task(comp.house_manager.on_user_voice_interaction())
+            except Exception as e:
+                conn.logger.bind(tag=TAG).debug(f"Erro ao sincronizar voice_interaction no companion: {e}")
+            # Envia pacote de emoção de escuta para o websocket do robô para exibir imediatamente os olhos no LCD
+            try:
+                import json
+                asyncio.create_task(conn.websocket.send(json.dumps({"type": "llm", "emotion": "listening", "text": ""})))
+            except Exception:
+                pass
         elif msg_json["state"] == "stop":
             # No modo 'auto' ou 'realtime', receber 'stop' significa que o usuário apertou o botão BOOT
             # para fechar o modo ouvir e voltar para Standby (não deve enviar silêncio residual ao ASR!)

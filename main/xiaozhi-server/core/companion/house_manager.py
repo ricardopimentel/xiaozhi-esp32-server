@@ -266,6 +266,19 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "stat_bonus": {"fun": 8},
                 "away_msg": "Fui pra sala ouvir uma musica! Ja volto!",
             },
+            {
+                "id": "google_home",
+                "name": "Google Home",
+                "emoji": "🔊",
+                "activity": "google_home_music",
+                "activity_label": "Tocando Playlist no Google Home",
+                "status_tag": "🔊 Google Home",
+                "x": 92,
+                "y": 74,
+                "pose": "dancing",
+                "stat_bonus": {"fun": 9},
+                "away_msg": "Soltando o som no Google Home da sala!",
+            },
         ],
     },
     "kitchen": {
@@ -495,6 +508,10 @@ FALLBACK_BUBBLES: Dict[str, List[str]] = {
     "listening_music": [
         "Solta o som DJ! Esse grave faz até minha antena vibrar no ritmo!",
         "Curtindo um synthwave retrô na vitrola da sala!",
+    ],
+    "google_home_music": [
+        "Ok Google, toca aquela playlist maneira! Aumenta o volume!",
+        "Google Home conectado! Soltando as batidas no alto-falante inteligente!",
     ],
     "drinking_coffee": [
         "Sluuurp! Nada como um cafezinho expresso com gotas de óleo 5W30!",
@@ -889,14 +906,21 @@ class HouseManager:
         return {"success": True, **pub}
 
     async def on_user_voice_interaction(self):
-        """Chamado quando o usuário fala com o robô físico no microfone: Luquinhas corre de volta pro Escritório!"""
+        """Chamado quando o usuário fala com o robô físico no microfone ou aperta o botão: Luquinhas corre de volta pro Escritório e limpa o LCD!"""
+        await self.clear_lcd_away_sign()
         if self.state.get("current_room") != "office":
             await self.move_to_room(
                 "office",
                 object_id="pc_desk",
                 reason="voice_call",
-                custom_bubble="❗ Eita! O chefe me chamou no microfone! Voltei correndo pro PC do Escritório!",
+                custom_bubble="❗ Eita! O chefe me chamou! Voltei correndo pro PC do Escritório!",
             )
+        else:
+            await self.service.broadcast_ws({
+                "event": "house_update",
+                "house": self.get_public_state(),
+                "reason": "voice_call",
+            })
 
     def _get_local_base_url(self) -> str:
         from core.utils.util import get_local_ip
