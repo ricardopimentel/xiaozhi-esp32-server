@@ -891,7 +891,10 @@ class CompanionHandler:
     async def handle_get_rpg_state(self, request: web.Request) -> web.Response:
         user = self._get_request_user(request)
         user_id = user.get("id", "u_admin")
-        return self._json({"success": True, **self.rpg_manager.get_state_for_user(user_id)})
+        state = self.rpg_manager.get_state_for_user(user_id)
+        if hasattr(self.service, "get_rpg_playback_state"):
+            state["playback_state"] = self.service.get_rpg_playback_state()
+        return self._json({"success": True, **state})
 
     async def handle_post_rpg_start(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
@@ -938,6 +941,14 @@ class CompanionHandler:
             elif action == "delete_campaign":
                 cid = str(body.get("campaign_id") or "").strip()
                 res = await self.rpg_manager.delete_campaign(user_id=user_id, campaign_id=cid)
+            elif action == "pause_audio":
+                res = await self.service.pause_rpg_speech()
+            elif action == "resume_audio":
+                res = await self.service.resume_rpg_speech()
+            elif action == "play_narration":
+                text = str(body.get("text") or "").strip()
+                voice_role = str(body.get("voice_role") or "gm").strip()
+                res = await self.service.play_rpg_narration(text=text, voice_role=voice_role)
             else:
                 res = {"success": False, "error": f"Ação RPG inválida: {action}"}
             return self._json(res)

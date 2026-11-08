@@ -981,7 +981,7 @@ function connectAppWebSocket() {
         if (typeof window.onRpgDiceRoll === "function") {
           window.onRpgDiceRoll(msg.roll, msg.active_campaign);
         }
-      } else if (msg.event === "rpg_audio" && msg.url) {
+      } else if (msg.event === "rpg_audio" || msg.event === "rpg_audio_paused" || msg.event === "rpg_audio_stopped") {
         if (typeof window.onRpgAudioEvent === "function") {
           window.onRpgAudioEvent(msg);
         }

@@ -6277,6 +6277,68 @@ body.unauthenticated .bottom-nav,
   margin-left: 4px;
 }
 
+.rpg-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-rpg-audio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(250, 204, 21, 0.4);
+  color: #fde68a;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  line-height: 1.2;
+}
+
+.btn-rpg-audio:hover {
+  background: rgba(250, 204, 21, 0.2);
+  transform: scale(1.04);
+}
+
+.btn-rpg-audio:active {
+  transform: scale(0.96);
+}
+
+.btn-rpg-audio.active-playing {
+  background: linear-gradient(135deg, rgba(234, 179, 8, 0.35), rgba(202, 138, 4, 0.55));
+  border-color: #facc15;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.45);
+  animation: rpgAudioPulse 1.4s ease-in-out infinite alternate;
+}
+
+.btn-rpg-audio.active-paused {
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.35), rgba(234, 88, 12, 0.55));
+  border-color: #fb923c;
+  color: #ffffff;
+  box-shadow: 0 0 8px rgba(249, 115, 22, 0.4);
+}
+
+@keyframes rpgAudioPulse {
+  0% {
+    box-shadow: 0 0 4px rgba(250, 204, 21, 0.3);
+    border-color: rgba(250, 204, 21, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.85);
+    border-color: #fde047;
+  }
+}
+
+.rpg-msg-card.gm.is-narrating {
+  border-color: rgba(250, 204, 21, 0.75);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.2);
+}
+
 .rpg-msg-dice {
   align-self: center;
   padding: 5px 12px;

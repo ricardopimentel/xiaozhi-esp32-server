@@ -4353,6 +4353,12 @@ window.onRpgServerUpdate = function (msg) {
   if (msg && msg.active_campaign) {
     AI_RPG_FORCE_HUB = false;
   }
+  if (msg && msg.playback_state) {
+    window.RPG_AUDIO_STATE = {
+      ...(window.RPG_AUDIO_STATE || {}),
+      ...msg.playback_state,
+    };
+  }
   renderAiRpg();
 };
 
@@ -4402,20 +4408,127 @@ window.onRpgDiceRoll = function (roll, campaign) {
   }, 2450);
 };
 
+window.RPG_AUDIO_STATE = window.RPG_AUDIO_STATE || {
+  status: "stopped",
+  text: "",
+  audioId: "",
+  role: "gm",
+  playedMs: 0,
+  durationMs: 0,
+};
+
 window.onRpgAudioEvent = function (msg) {
-  if (!msg || !msg.url) return;
-  // Tanto o Mestre quanto o Luquinhas falam direto pelo alto-falante físico do robô.
-  // O app toca apenas se o robô estiver offline ou se o usuário ativou o áudio no app.
-  const shouldPlay = !msg.robot_online || Boolean(window.APP_STATE.rpgPhoneAudio);
-  if (!shouldPlay) return;
-  try {
+  if (!msg) return;
+
+  if (msg.event === "rpg_audio_paused") {
+    window.RPG_AUDIO_STATE.status = "paused";
+    if (msg.played_ms !== undefined) window.RPG_AUDIO_STATE.playedMs = msg.played_ms;
     if (_rpgPhoneAudioEl) {
-      _rpgPhoneAudioEl.pause();
-      _rpgPhoneAudioEl = null;
+      try {
+        _rpgPhoneAudioEl.pause();
+      } catch (_) {}
     }
-    _rpgPhoneAudioEl = new Audio(msg.url);
-    _rpgPhoneAudioEl.play().catch(() => {});
-  } catch (_) {}
+    if (CURRENT_GAME === "ai_rpg") renderAiRpg();
+    return;
+  }
+
+  if (msg.event === "rpg_audio_stopped") {
+    window.RPG_AUDIO_STATE.status = "stopped";
+    if (_rpgPhoneAudioEl) {
+      try {
+        _rpgPhoneAudioEl.pause();
+        _rpgPhoneAudioEl = null;
+      } catch (_) {}
+    }
+    if (CURRENT_GAME === "ai_rpg") renderAiRpg();
+    return;
+  }
+
+  if (msg.event === "rpg_audio" || msg.url) {
+    window.RPG_AUDIO_STATE.status = "playing";
+    if (msg.audio_id) window.RPG_AUDIO_STATE.audioId = msg.audio_id;
+    if (msg.text) window.RPG_AUDIO_STATE.text = msg.text;
+    if (msg.role) window.RPG_AUDIO_STATE.role = msg.role;
+    if (msg.duration_ms) window.RPG_AUDIO_STATE.durationMs = msg.duration_ms;
+
+    // Tanto o Mestre quanto o Luquinhas falam direto pelo alto-falante físico do robô.
+    // O app toca apenas se o robô estiver offline ou se o usuário ativou o áudio no app.
+    const shouldPlay = !msg.robot_online || Boolean(window.APP_STATE.rpgPhoneAudio);
+    if (shouldPlay && msg.url) {
+      try {
+        if (_rpgPhoneAudioEl) {
+          _rpgPhoneAudioEl.pause();
+          _rpgPhoneAudioEl = null;
+        }
+        _rpgPhoneAudioEl = new Audio(msg.url);
+        _rpgPhoneAudioEl.play().catch(() => {});
+      } catch (_) {}
+    }
+    if (CURRENT_GAME === "ai_rpg") renderAiRpg();
+  }
+};
+
+window.toggleRpgNarrationAudio = async function (idx, ev) {
+  if (ev) {
+    ev.stopPropagation();
+    ev.preventDefault();
+  }
+  haptic(25);
+  const camp = window.APP_STATE && window.APP_STATE.rpg && window.APP_STATE.rpg.active_campaign;
+  const logs = (camp && Array.isArray(camp.display_log)) ? camp.display_log : [];
+  const entry = logs[idx];
+  if (!entry) return;
+
+  const text = (entry.content || "").trim();
+  if (!text) return;
+
+  const curAudioText = (window.RPG_AUDIO_STATE && window.RPG_AUDIO_STATE.text) || "";
+  const isSameText = (curAudioText.trim() === text);
+  const curStatus = isSameText ? (window.RPG_AUDIO_STATE.status || "stopped") : "stopped";
+
+  if (curStatus === "playing") {
+    // Pausar
+    window.RPG_AUDIO_STATE.status = "paused";
+    if (_rpgPhoneAudioEl) {
+      try { _rpgPhoneAudioEl.pause(); } catch (_) {}
+    }
+    renderAiRpg();
+    try {
+      await apiPost("/api/app/rpg/action", { action: "pause_audio" });
+      showToast("⏸️ Narração pausada no robô.");
+    } catch (err) {
+      console.warn("Erro ao pausar narração:", err);
+    }
+  } else if (curStatus === "paused") {
+    // Retomar
+    window.RPG_AUDIO_STATE.status = "playing";
+    renderAiRpg();
+    try {
+      showToast("▶️ Continuando narração...");
+      await apiPost("/api/app/rpg/action", { action: "resume_audio" });
+    } catch (err) {
+      console.warn("Erro ao retomar narração:", err);
+    }
+  } else {
+    // Iniciar ou repetir narração deste card
+    window.RPG_AUDIO_STATE = {
+      status: "playing",
+      text: text,
+      role: entry.speaker === "companion" ? "companion" : "gm",
+      msgIdx: idx,
+    };
+    renderAiRpg();
+    try {
+      showToast("🔊 Narrando no robô...");
+      await apiPost("/api/app/rpg/action", {
+        action: "play_narration",
+        text: text,
+        voice_role: entry.speaker === "companion" ? "companion" : "gm",
+      });
+    } catch (err) {
+      console.warn("Erro ao reproduzir narração:", err);
+    }
+  }
 };
 
 function toggleRpgPhoneAudio() {
@@ -4937,7 +5050,7 @@ function renderAiRpg() {
   const logs = Array.isArray(camp.display_log) ? camp.display_log : [];
   const logItemsHtml = logs.length
     ? logs
-        .map((entry) => {
+        .map((entry, idx) => {
           const spk = entry.speaker || "gm";
           const contentHtml = escapeHtml(entry.content || "").replace(/\n/g, "<br>");
           if (spk === "dice") {
@@ -4961,12 +5074,30 @@ function renderAiRpg() {
               </div>
             `;
           }
+
+          const entryText = (entry.content || "").trim();
+          const currentAudioText = (window.RPG_AUDIO_STATE && window.RPG_AUDIO_STATE.text) || "";
+          const isCurrentAudio = Boolean(currentAudioText && (currentAudioText.trim() === entryText || (idx === logs.length - 1 && window.RPG_AUDIO_STATE.status !== "stopped")));
+          const isAudioActive = isCurrentAudio && window.RPG_AUDIO_STATE.status === "playing";
+          const isAudioPaused = isCurrentAudio && window.RPG_AUDIO_STATE.status === "paused";
+
+          const audioBtnHtml = `
+            <button type="button" class="btn-rpg-audio ${isAudioActive ? "active-playing" : isAudioPaused ? "active-paused" : ""}"
+              onclick="toggleRpgNarrationAudio(${idx}, event)"
+              title="${isAudioActive ? "Pausar narração no robô" : isAudioPaused ? "Continuar narração de onde parou" : "Ouvir narração"}">
+              ${isAudioActive ? "⏸️ Pausar" : isAudioPaused ? "▶️ Continuar" : "🔊 Ouvir"}
+            </button>
+          `;
+
           if (spk === "companion") {
             return `
-              <div class="rpg-msg-card companion">
+              <div class="rpg-msg-card companion ${isAudioActive ? "is-narrating" : ""}">
                 <div class="rpg-msg-meta">
                   <span>🤖 ${escapeHtml(entry.speaker_name || compName)}</span>
-                  <span>Aliado IA • Gemini</span>
+                  <div class="rpg-msg-actions">
+                    <span>Aliado IA</span>
+                    ${audioBtnHtml}
+                  </div>
                 </div>
                 <div class="rpg-msg-text">${contentHtml}</div>
               </div>
@@ -4976,10 +5107,13 @@ function renderAiRpg() {
             ? `<span class="rpg-inline-d20">🎲 D20: ${entry.dice_result}</span>`
             : "";
           return `
-            <div class="rpg-msg-card gm">
+            <div class="rpg-msg-card gm ${isAudioActive ? "is-narrating" : ""}">
               <div class="rpg-msg-meta">
                 <span>🧙‍♂️ Mestre do Jogo</span>
-                <span>Groq ${rollTag}</span>
+                <div class="rpg-msg-actions">
+                  ${rollTag}
+                  ${audioBtnHtml}
+                </div>
               </div>
               <div class="rpg-msg-text">${contentHtml}</div>
             </div>
@@ -5008,11 +5142,11 @@ function renderAiRpg() {
       <!-- Palco Visual Mestre vs D20 vs Companheiro -->
       <div class="rpg-stage-card">
         <div class="rpg-stage-actors">
-          <div class="rpg-actor-pill gm ${isGmActive ? "active" : ""}">
+          <div class="rpg-actor-pill gm ${isGmActive || (window.RPG_AUDIO_STATE && window.RPG_AUDIO_STATE.role === 'gm' && window.RPG_AUDIO_STATE.status === 'playing') ? "active" : ""}">
             <div class="rpg-actor-avatar">🧙‍♂️</div>
             <div class="rpg-actor-info">
               <strong>O Mestre</strong>
-              <span>Voz Sábia • Tela LCD</span>
+              <span>${window.RPG_AUDIO_STATE && window.RPG_AUDIO_STATE.role === 'gm' && window.RPG_AUDIO_STATE.status === 'playing' ? "🗣️ Narrando..." : window.RPG_AUDIO_STATE && window.RPG_AUDIO_STATE.role === 'gm' && window.RPG_AUDIO_STATE.status === 'paused' ? "⏸️ Pausado" : "Voz Sábia • Tela LCD"}</span>
             </div>
           </div>
 

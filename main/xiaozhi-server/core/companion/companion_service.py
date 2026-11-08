@@ -267,6 +267,8 @@ class CompanionService:
         self._timer_task: Optional[asyncio.Task] = None
         self._speech_queue: asyncio.Queue = asyncio.Queue()
         self._speech_worker_task: Optional[asyncio.Task] = None
+        self.rpg_playback_state: Optional[Dict[str, Any]] = None
+        self._rpg_playback_task: Optional[asyncio.Task] = None
         self._ensure_profile()
 
     def _default_profile(self) -> Dict[str, Any]:
@@ -733,6 +735,26 @@ class CompanionService:
             logger.bind(tag=TAG).warning(f"[AI RPG] Falha ao sintetizar MP3 ({voice_role}): {e}")
         return None
 
+    def get_rpg_playback_state(self) -> Dict[str, Any]:
+        st = self.rpg_playback_state or {}
+        status = st.get("status", "stopped")
+        if status == "playing":
+            start_ts = st.get("start_timestamp", time.time())
+            prior_ms = st.get("played_ms", 0)
+            elapsed_ms = int((time.time() - start_ts) * 1000)
+            cur_ms = min(st.get("duration_ms", 0), prior_ms + elapsed_ms)
+        else:
+            cur_ms = st.get("played_ms", 0)
+        return {
+            "status": status,
+            "audio_id": st.get("audio_id", ""),
+            "text": st.get("text", ""),
+            "voice_role": st.get("voice_role", "gm"),
+            "audio_url": st.get("audio_url", ""),
+            "duration_ms": st.get("duration_ms", 0),
+            "played_ms": cur_ms,
+        }
+
     async def speak_rpg_speech(
         self,
         text: str,
@@ -742,6 +764,25 @@ class CompanionService:
         """Toca a fala do Mestre com tela dm_face e voz grave ou do Luquinhas com tela idle_bot e voz normal no robô físico."""
         if not text:
             return False
+
+        if self._rpg_playback_task and not self._rpg_playback_task.done() and asyncio.current_task() != self._rpg_playback_task:
+            try:
+                self._rpg_playback_task.cancel()
+            except Exception:
+                pass
+
+        audio_id = uuid.uuid4().hex[:12]
+        self.rpg_playback_state = {
+            "audio_id": audio_id,
+            "mp3_path": None,
+            "audio_url": "",
+            "text": text,
+            "voice_role": voice_role,
+            "duration_ms": 0,
+            "start_timestamp": time.time(),
+            "played_ms": 0,
+            "status": "preparing",
+        }
 
         is_gm = (voice_role == "gm")
         prefix = "🧙‍♂️ Mestre: " if is_gm else "🤖 Companheiro: "
@@ -756,29 +797,69 @@ class CompanionService:
         robot_online = bool(conn and getattr(conn, "tts", None))
 
         # Atualiza o display LCD físico do ESP32:
-        # Se for o Mestre -> exibe o sprite do Mestre dos Magos (dm_face)
-        # Se for o Luquinhas -> exibe o rosto oficial de robô (idle_bot)
         await self.send_rpg_ui("dm_face" if is_gm else "idle_bot")
 
         # Sintetiza MP3 para o Mestre (voz grave de DM) ou áudio espelho para o Web App
         mp3_path = await self._synthesize_rpg_mp3(text, voice_role=voice_role)
+        if self.rpg_playback_state and self.rpg_playback_state.get("status") == "paused":
+            # Usuário pausou durante a síntese
+            self.rpg_playback_state["mp3_path"] = mp3_path
+            if mp3_path and os.path.exists(mp3_path):
+                self.rpg_playback_state["audio_url"] = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}"
+                try:
+                    from pydub import AudioSegment
+                    seg = AudioSegment.from_file(mp3_path)
+                    self.rpg_playback_state["duration_ms"] = len(seg)
+                except Exception:
+                    self.rpg_playback_state["duration_ms"] = int(len(text) * 75)
+            return True
+
         audio_url = f"/api/app/rpg/audio/{os.path.basename(mp3_path)}" if mp3_path else ""
+        duration_ms = 0
+        if mp3_path and os.path.exists(mp3_path):
+            try:
+                from pydub import AudioSegment
+                seg = AudioSegment.from_file(mp3_path)
+                duration_ms = len(seg)
+            except Exception as e:
+                logger.bind(tag=TAG).debug(f"[AI RPG] Erro ao obter duração pydub: {e}")
+                duration_ms = int(len(text) * 75)
+        else:
+            duration_ms = int(len(text) * 75)
+
+        self.rpg_playback_state["mp3_path"] = mp3_path
+        self.rpg_playback_state["audio_url"] = audio_url
+        self.rpg_playback_state["duration_ms"] = duration_ms
+        self.rpg_playback_state["start_timestamp"] = time.time()
+        self.rpg_playback_state["status"] = "playing"
 
         if audio_url:
             await self.broadcast_ws({
                 "event": "rpg_audio",
+                "audio_id": audio_id,
                 "role": voice_role,
                 "url": audio_url,
                 "robot_online": robot_online,
                 "text": text,
+                "status": "playing",
+                "duration_ms": duration_ms,
+                "offset_ms": 0,
             })
 
         # Robô físico offline: simula tempo de reprodução no app
         if not robot_online:
             if wait_finish:
-                simulated_time = min(40.0, max(3.0, len(text) * 0.075))
-                await asyncio.sleep(simulated_time)
-            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                simulated_time = duration_ms / 1000.0 if duration_ms > 0 else min(40.0, max(3.0, len(text) * 0.075))
+                step = 0.1
+                total_steps = int(simulated_time / step)
+                for _ in range(total_steps):
+                    if self.rpg_playback_state and self.rpg_playback_state.get("status") == "paused":
+                        break
+                    await asyncio.sleep(step)
+            if self.rpg_playback_state and self.rpg_playback_state.get("status") != "paused":
+                self.rpg_playback_state["status"] = "stopped"
+                await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                await self.broadcast_ws({"event": "rpg_audio_stopped", "audio_id": audio_id, "role": voice_role})
             return True
 
         # Robô físico online: reproduz no alto-falante do robô
@@ -809,7 +890,6 @@ class CompanionService:
             )
 
             if is_gm:
-                # O Mestre fala no robô com sua voz profunda e grave sintetizada via MP3
                 if mp3_path and os.path.exists(mp3_path):
                     conn.tts.tts_text_queue.put(
                         TTSMessageDTO(
@@ -830,7 +910,6 @@ class CompanionService:
                         )
                     )
             else:
-                # O Luquinhas fala no robô com sua VOZ NORMAL nativa do servidor
                 conn.tts.tts_text_queue.put(
                     TTSMessageDTO(
                         sentence_id=conn.sentence_id,
@@ -848,11 +927,16 @@ class CompanionService:
                 )
             )
 
+            if self.rpg_playback_state:
+                self.rpg_playback_state["start_timestamp"] = time.time()
+
             if wait_finish:
                 await asyncio.sleep(0.4)
-                timeout_play = max(18.0, len(text) * 0.22 + 8.0)
+                timeout_play = max(18.0, (duration_ms / 1000.0) + 8.0)
                 start_play = time.time()
                 while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
+                    if self.rpg_playback_state and self.rpg_playback_state.get("status") == "paused":
+                        break
                     await asyncio.sleep(0.1)
                 await asyncio.sleep(0.3)
 
@@ -861,9 +945,240 @@ class CompanionService:
             logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao reproduzir fala ({voice_role}) no robô: {e}")
             return False
         finally:
-            self._is_speaking_now = False
-            await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+            if self.rpg_playback_state and self.rpg_playback_state.get("status") == "paused":
+                pass
+            else:
+                if self.rpg_playback_state:
+                    self.rpg_playback_state["status"] = "stopped"
+                self._is_speaking_now = False
+                await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                await self.broadcast_ws({"event": "rpg_audio_stopped", "audio_id": audio_id, "role": voice_role})
 
+    async def pause_rpg_speech(self) -> Dict[str, Any]:
+        """Pausa a narração do RPG e para imediatamente o som no robô físico."""
+        st = self.rpg_playback_state
+        if not st or st.get("status") not in ("playing", "preparing"):
+            return {"success": False, "error": "Nenhuma narração em reprodução para pausar."}
+
+        if st.get("status") == "preparing":
+            st["played_ms"] = 0
+            st["status"] = "paused"
+            self._is_speaking_now = False
+        else:
+            start_ts = st.get("start_timestamp", time.time())
+            prior_ms = st.get("played_ms", 0)
+            elapsed_ms = int((time.time() - start_ts) * 1000)
+            new_played_ms = min(st.get("duration_ms", 0), prior_ms + elapsed_ms)
+
+            st["played_ms"] = new_played_ms
+            st["status"] = "paused"
+            self._is_speaking_now = False
+
+        conn = self.get_active_robot_conn()
+        if conn:
+            try:
+                from core.handle.abortHandle import handleAbortMessage
+                await handleAbortMessage(conn, to_standby=False)
+            except Exception as e:
+                logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao pausar áudio no robô via abort: {e}")
+
+        await self.broadcast_ws({
+            "event": "rpg_audio_paused",
+            "audio_id": st.get("audio_id"),
+            "role": st.get("voice_role"),
+            "text": st.get("text"),
+            "played_ms": st.get("played_ms", 0),
+            "duration_ms": st.get("duration_ms", 0),
+        })
+        await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": st.get("voice_role")})
+        return {"success": True, "playback_state": self.get_rpg_playback_state()}
+
+    async def resume_rpg_speech(self) -> Dict[str, Any]:
+        """Continua a narração do RPG exatamente do ponto onde foi pausada."""
+        st = self.rpg_playback_state
+        if not st or st.get("status") != "paused":
+            return {"success": False, "error": "Nenhuma narração pausada para continuar."}
+
+        mp3_path = st.get("mp3_path")
+        if not mp3_path or not os.path.exists(mp3_path):
+            return await self.play_rpg_narration(st.get("text", ""), voice_role=st.get("voice_role", "gm"))
+
+        played_ms = st.get("played_ms", 0)
+        duration_ms = st.get("duration_ms", 0)
+        # Recuo de 300ms para emenda auditiva suave e natural
+        slice_start_ms = max(0, played_ms - 300)
+
+        if duration_ms > 0 and slice_start_ms >= duration_ms - 600:
+            st["status"] = "stopped"
+            await self.broadcast_ws({"event": "rpg_audio_stopped", "audio_id": st.get("audio_id"), "role": st.get("voice_role")})
+            return {"success": True, "completed": True, "playback_state": self.get_rpg_playback_state()}
+
+        try:
+            from pydub import AudioSegment
+            seg = AudioSegment.from_file(mp3_path)
+            sliced_seg = seg[slice_start_ms:]
+            slice_filename = f"slice_{uuid.uuid4().hex[:8]}_{os.path.basename(mp3_path)}"
+            slice_path = os.path.join(os.path.dirname(mp3_path), slice_filename)
+            sliced_seg.export(slice_path, format="mp3")
+            slice_duration_ms = len(sliced_seg)
+        except Exception as e:
+            logger.bind(tag=TAG).error(f"[AI RPG] Erro ao fatiar áudio para retomar: {e}")
+            return {"success": False, "error": f"Erro ao preparar áudio restante: {e}"}
+
+        slice_url = f"/api/app/rpg/audio/{slice_filename}"
+        st["status"] = "playing"
+        st["start_timestamp"] = time.time()
+        st["played_ms"] = slice_start_ms
+
+        if self._rpg_playback_task and not self._rpg_playback_task.done():
+            try:
+                self._rpg_playback_task.cancel()
+            except Exception:
+                pass
+
+        self._rpg_playback_task = asyncio.create_task(
+            self._play_rpg_resumed_slice(slice_path, slice_url, slice_start_ms, slice_duration_ms)
+        )
+        return {"success": True, "playback_state": self.get_rpg_playback_state(), "slice_url": slice_url, "offset_ms": slice_start_ms}
+
+    async def _play_rpg_resumed_slice(self, slice_path: str, slice_url: str, offset_ms: int, slice_duration_ms: int):
+        """Transmite a fatia restante do áudio ao robô e app."""
+        st = self.rpg_playback_state
+        voice_role = st.get("voice_role", "gm") if st else "gm"
+        is_gm = (voice_role == "gm")
+        audio_id = st.get("audio_id") if st else ""
+
+        conn = self.get_active_robot_conn()
+        robot_online = bool(conn and getattr(conn, "tts", None))
+
+        await self.send_rpg_ui("dm_face" if is_gm else "idle_bot")
+        await self.broadcast_ws({"event": "robot_speaking", "speaking": True, "role": voice_role})
+        await self.broadcast_ws({
+            "event": "rpg_audio",
+            "audio_id": audio_id,
+            "role": voice_role,
+            "url": slice_url,
+            "robot_online": robot_online,
+            "text": st.get("text", "") if st else "",
+            "status": "playing",
+            "duration_ms": st.get("duration_ms", slice_duration_ms) if st else slice_duration_ms,
+            "offset_ms": offset_ms,
+        })
+
+        if not robot_online:
+            sim_seconds = slice_duration_ms / 1000.0
+            step = 0.1
+            total_steps = int(sim_seconds / step)
+            for _ in range(total_steps):
+                if not self.rpg_playback_state or self.rpg_playback_state.get("status") == "paused":
+                    break
+                await asyncio.sleep(step)
+            if self.rpg_playback_state and self.rpg_playback_state.get("status") != "paused":
+                self.rpg_playback_state["status"] = "stopped"
+                await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                await self.broadcast_ws({"event": "rpg_audio_stopped", "audio_id": audio_id, "role": voice_role})
+            try:
+                if os.path.exists(slice_path):
+                    os.remove(slice_path)
+            except Exception:
+                pass
+            return
+
+        try:
+            timeout_wait = 5.0
+            start_wait = time.time()
+            while getattr(conn, "client_is_speaking", False) and (time.time() - start_wait < timeout_wait):
+                await asyncio.sleep(0.1)
+
+            self._is_speaking_now = True
+            from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
+
+            conn.server_standby = True
+            conn.client_abort = False
+            conn.close_after_chat = True
+            conn.is_companion_turn = True
+            conn.client_is_speaking = True
+            conn.sentence_id = uuid.uuid4().hex
+            conn.last_activity_time = time.time() * 1000
+
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.FIRST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.MIDDLE,
+                    content_type=ContentType.FILE,
+                    content_detail="RPG Narration (continuação)",
+                    content_file=slice_path,
+                )
+            )
+            conn.tts.tts_text_queue.put(
+                TTSMessageDTO(
+                    sentence_id=conn.sentence_id,
+                    sentence_type=SentenceType.LAST,
+                    content_type=ContentType.ACTION,
+                )
+            )
+
+            if self.rpg_playback_state:
+                self.rpg_playback_state["start_timestamp"] = time.time()
+
+            timeout_play = max(10.0, (slice_duration_ms / 1000.0) + 6.0)
+            start_play = time.time()
+            while getattr(conn, "client_is_speaking", False) and (time.time() - start_play < timeout_play):
+                if not self.rpg_playback_state or self.rpg_playback_state.get("status") == "paused":
+                    break
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.2)
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"[AI RPG] Erro ao reproduzir fatia no robô: {e}")
+        finally:
+            if self.rpg_playback_state and self.rpg_playback_state.get("status") == "paused":
+                pass
+            else:
+                if self.rpg_playback_state:
+                    self.rpg_playback_state["status"] = "stopped"
+                self._is_speaking_now = False
+                await self.broadcast_ws({"event": "robot_speaking", "speaking": False, "role": voice_role})
+                await self.broadcast_ws({"event": "rpg_audio_stopped", "audio_id": audio_id, "role": voice_role})
+                await self.send_rpg_ui("idle_bot")
+            try:
+                await asyncio.sleep(6.0)
+                if os.path.exists(slice_path):
+                    os.remove(slice_path)
+            except Exception:
+                pass
+
+    async def play_rpg_narration(self, text: str, voice_role: str = "gm") -> Dict[str, Any]:
+        """Toca, pausa ou retoma uma narração a partir do botão no app."""
+        if not text:
+            return {"success": False, "error": "Texto vazio"}
+
+        st = self.rpg_playback_state
+        if st and st.get("text", "").strip() == text.strip():
+            if st.get("status") in ("playing", "preparing"):
+                return await self.pause_rpg_speech()
+            elif st.get("status") == "paused":
+                return await self.resume_rpg_speech()
+
+        if st and st.get("status") in ("playing", "preparing"):
+            await self.pause_rpg_speech()
+
+        if self._rpg_playback_task and not self._rpg_playback_task.done():
+            try:
+                self._rpg_playback_task.cancel()
+            except Exception:
+                pass
+
+        self._rpg_playback_task = asyncio.create_task(
+            self.speak_rpg_speech(text, voice_role=voice_role, wait_finish=True)
+        )
+        return {"success": True, "action": "started", "playback_state": self.get_rpg_playback_state()}
 
     def pick_quip(self, category: str, extra: str = "", user_name: str = "") -> str:
         pers = self.get_personality_key()
