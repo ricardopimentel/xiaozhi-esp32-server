@@ -5344,10 +5344,15 @@ function _updatePixelHouseCamera(dt) {
   _phCamera.zoom += (_phCamera.targetZoom - _phCamera.zoom) * zoomSpeed;
   _phCamera.zoom = Math.max(1.0, Math.min(3.0, _phCamera.zoom));
 
+  // Limites da câmera adaptados para o formato vertical 9:16 (240x426)
   const halfW = 120 / _phCamera.zoom;
-  const halfH = 100 / _phCamera.zoom;
-  _phCamera.x = Math.max(halfW, Math.min(240 - halfW, _phCamera.x));
-  _phCamera.y = Math.max(halfH, Math.min(200 - halfH, _phCamera.y));
+  const halfH = 213 / _phCamera.zoom;
+  const minX = Math.min(120, halfW);
+  const maxX = Math.max(120, 240 - halfW);
+  _phCamera.x = Math.max(minX, Math.min(maxX, _phCamera.x));
+  const minY = Math.min(100, halfH);
+  const maxY = Math.max(100, 200 - halfH);
+  _phCamera.y = Math.max(minY, Math.min(maxY, _phCamera.y));
 }
 
 function _bindPixelHouseCameraEvents(canvas) {
@@ -5390,7 +5395,7 @@ function _bindPixelHouseCameraEvents(canvas) {
       _phCamera.dragDistance += Math.hypot(deltaX, deltaY);
       const rect = canvas.getBoundingClientRect();
       const scaleX = (240 / rect.width) / _phCamera.zoom;
-      const scaleY = (200 / rect.height) / _phCamera.zoom;
+      const scaleY = (426 / rect.height) / _phCamera.zoom;
       _phCamera.targetX = dragStartCamX - deltaX * scaleX;
       _phCamera.targetY = dragStartCamY - deltaY * scaleY;
     } else if (e.touches.length === 2 && _phCamera.initialPinchDist > 0) {
@@ -5948,11 +5953,11 @@ function renderPixelHouseUI() {
     return;
   }
 
-  // Posição inicial precisa projetada pela câmera para a Tag Flutuante do robô
+  // Posição inicial precisa projetada pela câmera para a Tag Flutuante do robô no formato vertical 9:16 (240x426)
   const initScreenX = ((_phBotPos.x || 40) - _phCamera.x) * _phCamera.zoom + 120;
-  const initScreenY = (((_phBotPos.y || 64) - 18) - _phCamera.y) * _phCamera.zoom + 100;
+  const initScreenY = (((_phBotPos.y || 64) - 18) - _phCamera.y) * _phCamera.zoom + 213;
   const initPctX = Math.max(10, Math.min(90, (initScreenX / 240) * 100));
-  const initPctY = Math.max(8, Math.min(92, (initScreenY / 200) * 100));
+  const initPctY = Math.max(8, Math.min(92, (initScreenY / 426) * 100));
 
   container.innerHTML = `
     <div class="pixel-house-wrap">
@@ -5979,7 +5984,7 @@ function renderPixelHouseUI() {
         ${themesBarHtml}
       </div>
 
-      <!-- Palco Pixel Art Top-Down (Planta com Câmera Dinâmica e Zoom) -->
+      <!-- Palco Pixel Art Top-Down em Proporção 9:16 Vertical para Smartphones -->
       <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
         <!-- Botão Flutuante de Zoom -->
         <button type="button" id="ph-zoom-toggle-btn" class="ph-zoom-floating-btn" onclick="togglePixelHouseZoom()" title="Alternar entre Zoom no Cômodo e Visão Geral">
@@ -5996,7 +6001,7 @@ function renderPixelHouseUI() {
           </div>
         </div>
 
-        <canvas id="pixel-house-canvas" width="480" height="400" title="Toque diretamente nos móveis da planta para interagir!"></canvas>
+        <canvas id="pixel-house-canvas" width="480" height="854" title="Toque diretamente nos móveis da planta para interagir!"></canvas>
       </div>
     </div>
   `;
@@ -6020,13 +6025,13 @@ function renderPixelHouseUI() {
       const rect = canvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
-      // Converte coordenadas do clique para a tela virtual 240x200
+      // Converte coordenadas do clique para a tela virtual 9:16 (240x426)
       const screenX = ((ev.clientX - rect.left) / rect.width) * 240;
-      const screenY = ((ev.clientY - rect.top) / rect.height) * 200;
+      const screenY = ((ev.clientY - rect.top) / rect.height) * 426;
 
       // Inversão da transformação da câmera para achar coordenadas no mapa
       const mapX = ((screenX - 120) / _phCamera.zoom) + _phCamera.x;
-      const mapY = ((screenY - 100) / _phCamera.zoom) + _phCamera.y;
+      const mapY = ((screenY - 213) / _phCamera.zoom) + _phCamera.y;
 
       let bestRoomId = null;
       let bestObjId = null;
@@ -6347,20 +6352,21 @@ window.openBotWalletModal = async function () {
   try {
     const res = await fetch("/api/app/bot/expenses");
     const data = await res.json();
-    if (data.ok) expenses = data.expenses || [];
+    if (data.success || data.ok) expenses = data.expenses || [];
   } catch (e) {
     console.error("Erro ao carregar extrato do robô:", e);
   }
 
   const hData = window.APP_STATE.house || {};
   const botCoins = hData.state?.bot_wallet ?? 50;
-  const userCoins = window.APP_STATE.profile?.coins ?? 100;
+  // Saldo real do usuário em BotCoins no banco de dados
+  const userCoins = Number(window.APP_STATE.profile?.botcoins ?? window.APP_STATE.profile?.coins ?? 0);
 
   const expListHtml = expenses.length > 0
     ? expenses.map(e => `
         <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:0.73rem;">
           <div>
-            <div style="color:#f8fafc;font-weight:700;">${escapeHtml(e.description || "Gasto")}</div>
+            <div style="color:#f8fafc;font-weight:700;">${escapeHtml(e.description || e.title || "Gasto")}</div>
             <div style="color:#64748b;font-size:0.62rem;margin-top:1px;">${new Date(e.timestamp * 1000).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</div>
           </div>
           <span style="color:${e.amount < 0 ? '#ef4444' : '#22c55e'};font-weight:800;font-size:0.8rem;">
@@ -6373,9 +6379,31 @@ window.openBotWalletModal = async function () {
   const existing = document.getElementById("bot-wallet-modal");
   if (existing) existing.remove();
 
+  // Opções dinâmicas de botões baseadas no saldo disponível do usuário
+  let buttonsHtml = "";
+  if (userCoins >= 10) {
+    buttonsHtml = `
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(5)">+5 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(10)">+10 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
+    `;
+  } else if (userCoins > 0) {
+    buttonsHtml = `
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(1)">+1 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${Math.max(1, Math.floor(userCoins / 2))})">+${Math.max(1, Math.floor(userCoins / 2))} 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
+    `;
+  } else {
+    buttonsHtml = `
+      <div style="grid-column: span 3; text-align:center; padding: 6px; font-size:0.72rem; color:#f87171; font-weight:700;">
+        Você está sem BotCoins no momento!
+      </div>
+    `;
+  }
+
   const modalHtml = `
-    <div class="modal-overlay active" id="bot-wallet-modal" onclick="if(event.target===this) this.remove()">
-      <div class="modal-card" style="max-width:370px;background:rgba(15,23,42,0.96);backdrop-filter:blur(24px);border:1px solid rgba(253,224,71,0.35);box-shadow:0 16px 45px rgba(0,0,0,0.7);border-radius:20px;padding:18px;">
+    <div class="modal-overlay active" id="bot-wallet-modal" style="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.85);backdrop-filter:blur(12px);padding:16px;" onclick="if(event.target===this) this.remove()">
+      <div class="modal-card" style="margin:auto;width:100%;max-width:370px;background:rgba(15,23,42,0.96);backdrop-filter:blur(24px);border:1px solid rgba(253,224,71,0.35);box-shadow:0 16px 45px rgba(0,0,0,0.7);border-radius:20px;padding:18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:1.5rem;">🪙</span>
@@ -6400,9 +6428,7 @@ window.openBotWalletModal = async function () {
 
         <div style="font-size:0.72rem;font-weight:800;color:#e2e8f0;margin-bottom:6px;">Transferir Mesada para o Robô:</div>
         <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:6px;margin-bottom:14px;">
-          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(10)">+10 🪙</button>
-          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(25)">+25 🪙</button>
-          <button type="button" class="btn btn-ghost" style="padding:7px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(50)">+50 🪙</button>
+          ${buttonsHtml}
         </div>
 
         <div style="font-size:0.72rem;font-weight:800;color:#cbd5e1;margin-bottom:6px;display:flex;align-items:center;gap:4px;">
@@ -6419,6 +6445,14 @@ window.openBotWalletModal = async function () {
 
 window.transferBotCoins = async function (amount) {
   haptic(25);
+  const userCoins = Number(window.APP_STATE.profile?.botcoins ?? window.APP_STATE.profile?.coins ?? 0);
+  if (amount > userCoins) {
+    if (typeof showToast === "function") {
+      showToast(`⚠️ Saldo insuficiente! Você tem ${userCoins} 🪙.`, "warning");
+    }
+    return;
+  }
+
   try {
     const res = await fetch("/api/app/bot/transfer_coins", {
       method: "POST",
@@ -6426,12 +6460,23 @@ window.transferBotCoins = async function (amount) {
       body: JSON.stringify({ amount: amount })
     });
     const data = await res.json();
-    if (data.ok) {
+    if (data.success || data.ok || res.ok) {
       if (typeof showToast === "function") {
         showToast(data.message || `Transferido ${amount} 🪙 para o Luquinhas!`);
       }
       const modal = document.getElementById("bot-wallet-modal");
       if (modal) modal.remove();
+
+      // Sincroniza saldos locais
+      if (window.APP_STATE.profile) {
+        window.APP_STATE.profile.botcoins = data.user_botcoins ?? Math.max(0, userCoins - amount);
+      }
+      if (window.APP_STATE.house && window.APP_STATE.house.state) {
+        window.APP_STATE.house.state.bot_wallet = data.bot_wallet ?? ((window.APP_STATE.house.state.bot_wallet || 0) + amount);
+        const wEl = document.getElementById("ph-wallet-val");
+        if (wEl) wEl.textContent = window.APP_STATE.house.state.bot_wallet;
+      }
+
       if (typeof fetchCompanionData === "function") fetchCompanionData();
     } else {
       if (typeof showToast === "function") {
@@ -6540,9 +6585,9 @@ function updatePixelHouseSimulation(dt, t) {
   const subEl = document.getElementById("ph-agent-tag-sub");
   if (tagEl) {
     const screenX = (_phBotPos.x - _phCamera.x) * _phCamera.zoom + 120;
-    const screenY = ((_phBotPos.y - 18) - _phCamera.y) * _phCamera.zoom + 100;
+    const screenY = ((_phBotPos.y - 18) - _phCamera.y) * _phCamera.zoom + 213;
     const pctX = (screenX / 240) * 100;
-    const pctY = (screenY / 200) * 100;
+    const pctY = (screenY / 426) * 100;
 
     // Se estiver muito fora da área visível por arrasto da câmera, oculta temporariamente
     if (pctX < -25 || pctX > 125 || pctY < -25 || pctY > 125) {
@@ -6661,7 +6706,7 @@ function _drawPixelSkull(ctx, x, y) {
 
 function drawPixelHouseScene(ctx, t) {
   const CW = 480;
-  const CH = 400;
+  const CH = 854;
 
   // Atualiza interpolação suave da câmera (zoom dinâmico e arrasto)
   _updatePixelHouseCamera(0.016);
@@ -6670,7 +6715,7 @@ function drawPixelHouseScene(ctx, t) {
   ctx.clearRect(0, 0, CW, CH);
   ctx.imageSmoothingEnabled = false;
 
-  // Centraliza no canvas 480x400 com resolução 2x (High-DPI) para pixel art ultra nítido no zoom
+  // Centraliza no canvas 9:16 com resolução 2x (High-DPI 480x854) para pixel art ultra nítido no zoom
   ctx.translate(CW / 2, CH / 2);
   ctx.scale(_phCamera.zoom * 2, _phCamera.zoom * 2);
   ctx.translate(-_phCamera.x, -_phCamera.y);
@@ -7125,23 +7170,11 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 87, 138, 9, 12, "#38bdf8");
   _pxRect(ctx, 89, 140, 2, 8, "#e0f2fe");
 
-  // CRIADO-MUDO E GOOGLE HOME NO QUARTO (x: 90..98, y: 150..160)
-  _pxRect(ctx, 90, 150, 9, 10, "#451a03");
-  _pxRect(ctx, 91, 151, 7, 8, "#b45309");
-  // Alto-falante Google Home (Cilindro elegante de topo branco e base cinza acústica)
-  _pxRect(ctx, 92, 152, 5, 3, "#f8fafc"); // Topo branco
-  _pxRect(ctx, 92, 155, 5, 3, "#475569"); // Base acústica cinza
-  // 4 LEDs coloridos do Google (Azul, Vermelho, Amarelo, Verde) pulsando no topo
-  const gLedCycle = Math.floor(t * 4) % 4;
-  _pxRect(ctx, 92, 153, 1, 1, gLedCycle === 0 ? "#60a5fa" : "#3b82f6");
-  _pxRect(ctx, 93, 153, 1, 1, gLedCycle === 1 ? "#f87171" : "#ef4444");
-  _pxRect(ctx, 94, 153, 1, 1, gLedCycle === 2 ? "#fde047" : "#eab308");
-  _pxRect(ctx, 95, 153, 1, 1, gLedCycle === 3 ? "#4ade80" : "#22c55e");
-  const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
-  if (ghHasMusic) {
-    const ghNoteY = 147 - (Math.floor(t * 3) % 4);
-    _pxRect(ctx, 94, ghNoteY, 2, 2, "#a855f7");
-  }
+  // CRIADO-MUDO E ABAJUR AO LADO DO ARMÁRIO (x: 90..98, y: 148..160)
+  _pxRect(ctx, 90, 148, 9, 12, "#451a03");
+  _pxRect(ctx, 91, 149, 7, 10, "#b45309");
+  _pxRect(ctx, 93, 144, 3, 5, "#fde047");
+  _pxRect(ctx, 92, 143, 5, 2, "#fef08a");
 
   // AR-CONDICIONADO SPLIT & TERMOSTATO DIGITAL NA PAREDE DO QUARTO (x: 102..126, y: 122..134)
   _pxRect(ctx, 102, 122, 22, 9, "#334155"); // Sombra/borda
@@ -7158,12 +7191,36 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 128, 125, 4, 2, "#38bdf8"); // Dígitos de temperatura (22°)
   _pxRect(ctx, 128, 128, 2, 2, "#22c55e"); // LED Power verde
 
-  // Doca de Supercarga de Bateria (x: 108..130, y: 142..164)
-  _pxRect(ctx, 108, 142, 22, 20, "#0f172a");
-  _pxRect(ctx, 110, 144, 18, 16, "#1e293b");
-  const cBar = (Math.floor(t * 3) % 4) + 1;
-  for (let b = 0; b < cBar; b++) {
-    _pxRect(ctx, 113, 156 - b * 4, 12, 3, "#22c55e");
+  // ========================================================================
+  // GOOGLE HOME SPEAKER NO QUARTO (Substitui o carregador de bateria!)
+  // Formato cônico icônico, base acústica cinza e os 4 LEDs coloridos do Google!
+  // ========================================================================
+  // Mesa de suporte em madeira nobre
+  _pxRect(ctx, 106, 148, 22, 16, "#451a03");
+  _pxRect(ctx, 107, 149, 20, 14, "#78350f");
+  _pxRect(ctx, 109, 151, 16, 10, "#b45309");
+
+  // Base de tecido acústico cinza escuro do Google Home
+  _pxRect(ctx, 111, 148, 12, 7, "#334155");
+  _pxRect(ctx, 112, 149, 10, 5, "#1e293b");
+
+  // Corpo cilíndrico superior branco fosco com topo chanfrado do Google
+  _pxRect(ctx, 111, 140, 12, 8, "#f8fafc");
+  _pxRect(ctx, 112, 138, 10, 3, "#ffffff");
+
+  // Os 4 LEDs característicos do Google brilhando no topo (Azul, Vermelho, Amarelo, Verde)
+  const ghGlow = Math.floor(t * 4) % 4;
+  _pxRect(ctx, 113, 139, 2, 2, ghGlow === 0 ? "#60a5fa" : "#3b82f6"); // Azul Google
+  _pxRect(ctx, 115, 139, 2, 2, ghGlow === 1 ? "#f87171" : "#ef4444"); // Vermelho Google
+  _pxRect(ctx, 117, 139, 2, 2, ghGlow === 2 ? "#fde047" : "#fbbc05"); // Amarelo Google
+  _pxRect(ctx, 119, 139, 2, 2, ghGlow === 3 ? "#4ade80" : "#22c55e"); // Verde Google
+
+  // Notinhas musicais e ondas sonoras animadas flutuando se houver reprodução ativa
+  const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
+  if (ghHasMusic) {
+    const ghNoteY = 132 - (Math.floor(t * 4) % 5);
+    _pxRect(ctx, 116, ghNoteY, 3, 3, "#a855f7");
+    _pxRect(ctx, 121, ghNoteY + 2, 2, 2, "#38bdf8");
   }
 
   if (isHw) {

@@ -1688,12 +1688,40 @@ function initVoiceInteraction() {
   });
 }
 
-function toggleVoiceRecording() {
+async function toggleVoiceRecording() {
   if (isVoiceRecording) {
     stopVoiceRecording();
   } else {
-    startVoiceRecording();
+    await prepareRobotAndStartRecording();
   }
+}
+
+async function prepareRobotAndStartRecording() {
+  const hData = window.APP_STATE.house || {};
+  const curRoom = hData.state?.current_room || "office";
+
+  // Se o robô estiver fora do escritório na casinha, chama ele imediatamente para o escritório e restaura o visor TFT
+  if (curRoom !== "office" || (typeof _phForceHouseView !== "undefined" && _phForceHouseView)) {
+    const statusMain = document.getElementById("voice-status-main") || document.getElementById("voice-status-title");
+    const statusSub = document.getElementById("voice-status-sub");
+    if (statusMain) statusMain.textContent = "Chamando Luquinhas...";
+    if (statusSub) statusSub.textContent = "Indo para o escritório conectar ao TFT...";
+
+    if (typeof window.callLuquinhasToOffice === "function") {
+      try {
+        await window.callLuquinhasToOffice();
+      } catch (e) {
+        console.warn("Erro ao chamar Luquinhas para escritório:", e);
+      }
+    }
+    if (typeof window.closePeekHouseToFace === "function") {
+      window.closePeekHouseToFace();
+    }
+    // Breve pausa para o robô sentar no PC e o LCD físico comutar para o rosto
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  startVoiceRecording();
 }
 
 function startVoiceRecording() {
