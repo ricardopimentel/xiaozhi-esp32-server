@@ -6502,6 +6502,9 @@ body.unauthenticated .bottom-nav,
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.6), inset 0 0 0 2px rgba(255, 255, 255, 0.08);
   background: #1e293b;
   user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  overscroll-behavior: contain;
 }
 
 .ph-stage-container.theme-christmas { border-color: #dc2626; box-shadow: 0 10px 28px rgba(220, 38, 38, 0.25); }
@@ -6518,6 +6521,10 @@ body.unauthenticated .bottom-nav,
   image-rendering: crisp-edges;
   image-rendering: pixelated;
   cursor: pointer;
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Etiqueta Flutuante Estilo AI-Agent sobre a cabeça do Luquinhas no Mapa Top-Down */
@@ -6535,7 +6542,6 @@ body.unauthenticated .bottom-nav,
   z-index: 8;
   min-width: 86px;
   max-width: 148px;
-  transition: left 0.06s linear, top 0.06s linear;
 }
 
 .ph-agent-tag::after {

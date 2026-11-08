@@ -5361,6 +5361,7 @@ function _bindPixelHouseCameraEvents(canvas) {
 
   // Touch Events (1 dedo = pan arrastar / 2 dedos = pinch zoom)
   canvas.addEventListener("touchstart", (e) => {
+    if (e.cancelable) e.preventDefault();
     if (e.touches.length === 1) {
       _phCamera.isDragging = true;
       _phCamera.dragDistance = 0;
@@ -5379,9 +5380,10 @@ function _bindPixelHouseCameraEvents(canvas) {
       _phCamera.userInteracted = true;
       clearTimeout(_phCamera.userInteractedTimer);
     }
-  }, { passive: true });
+  }, { passive: false });
 
   canvas.addEventListener("touchmove", (e) => {
+    if (e.cancelable) e.preventDefault();
     if (_phCamera.isDragging && e.touches.length === 1) {
       const deltaX = e.touches[0].clientX - dragStartClientX;
       const deltaY = e.touches[0].clientY - dragStartClientY;
@@ -5398,7 +5400,7 @@ function _bindPixelHouseCameraEvents(canvas) {
       const factor = dist / _phCamera.initialPinchDist;
       _phCamera.targetZoom = Math.max(1.0, Math.min(3.0, _phCamera.initialPinchZoom * factor));
     }
-  }, { passive: true });
+  }, { passive: false });
 
   canvas.addEventListener("touchend", () => {
     _phCamera.isDragging = false;
@@ -5921,19 +5923,6 @@ function renderPixelHouseUI() {
     const themesBar = container.querySelector(".ph-themes-bar");
     if (themesBar) themesBar.innerHTML = themesBarHtml;
 
-    const lightEl = container.querySelector(".ph-light-pill");
-    if (lightEl) {
-      lightEl.textContent = lightBadge;
-      lightEl.style.background = isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)";
-      lightEl.style.color = isDarkRoom ? "#c7d2fe" : "#fde047";
-    }
-
-    const autoBtn = container.querySelector(".ph-auto-roam-btn");
-    if (autoBtn) {
-      autoBtn.className = `ph-theme-pill ph-auto-roam-btn ${autoRoamOn ? "active" : ""}`;
-      autoBtn.innerHTML = `<span>${autoRoamOn ? "🚶 Auto: ON" : "⏸️ Auto: OFF"}</span>`;
-    }
-
     const stCont = container.querySelector("#ph-stage-container");
     if (stCont) {
       stCont.className = `ph-stage-container theme-${escapeHtml(st.active_theme)}`;
@@ -5959,9 +5948,11 @@ function renderPixelHouseUI() {
     return;
   }
 
-  // Posição inicial para a Tag Flutuante do robô
-  const initPctX = Math.max(14, Math.min(86, ((_phBotPos.x || 40) / 240) * 100));
-  const initPctY = Math.max(14, Math.min(90, (((_phBotPos.y || 64) - 15) / 200) * 100));
+  // Posição inicial precisa projetada pela câmera para a Tag Flutuante do robô
+  const initScreenX = ((_phBotPos.x || 40) - _phCamera.x) * _phCamera.zoom + 120;
+  const initScreenY = (((_phBotPos.y || 64) - 18) - _phCamera.y) * _phCamera.zoom + 100;
+  const initPctX = Math.max(10, Math.min(90, (initScreenX / 240) * 100));
+  const initPctY = Math.max(8, Math.min(92, (initScreenY / 200) * 100));
 
   container.innerHTML = `
     <div class="pixel-house-wrap">
@@ -5983,19 +5974,9 @@ function renderPixelHouseUI() {
         <div id="ph-bubble-text" class="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
       </div>
 
-      <!-- Barra de Temas e Sensores -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:4px 0 8px 0;">
-        <div class="ph-themes-bar" style="flex:1;min-width:170px;">
-          ${themesBarHtml}
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;">
-          <span class="ph-light-pill" style="font-size:0.62rem;font-weight:800;padding:4px 7px;border-radius:999px;background:${isDarkRoom ? "rgba(99,102,241,0.22)" : "rgba(250,204,21,0.14)"};color:${isDarkRoom ? "#c7d2fe" : "#fde047"};border:1px solid rgba(255,255,255,0.1);">
-            ${lightBadge}
-          </span>
-          <button type="button" class="ph-theme-pill ph-auto-roam-btn ${autoRoamOn ? "active" : ""}" onclick="togglePixelHouseAutoRoam()" title="Ativar/Desativar passeio autônomo pela casa">
-            <span>${autoRoamOn ? "🚶 Auto: ON" : "⏸️ Auto: OFF"}</span>
-          </button>
-        </div>
+      <!-- Barra Superior de Troca de Temas (Largura Total Fluida sem botões comprimindo) -->
+      <div class="ph-themes-bar" style="width:100%;margin:4px 0 8px 0;display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        ${themesBarHtml}
       </div>
 
       <!-- Palco Pixel Art Top-Down (Planta com Câmera Dinâmica e Zoom) -->
@@ -6015,7 +5996,7 @@ function renderPixelHouseUI() {
           </div>
         </div>
 
-        <canvas id="pixel-house-canvas" width="240" height="200" title="Toque diretamente nos móveis da planta para interagir!"></canvas>
+        <canvas id="pixel-house-canvas" width="480" height="400" title="Toque diretamente nos móveis da planta para interagir!"></canvas>
       </div>
     </div>
   `;
@@ -6339,11 +6320,11 @@ window.sendHaClimateAction = async function (action, temperature = null, hvac_mo
         action: action,
         temperature: temperature,
         hvac_mode: hvac_mode,
-        entity_id: "climate.ar_condicionado_quarto"
+        entity_id: "climate.quarto_ar_condicionado"
       })
     });
     const data = await res.json();
-    if (data.ok) {
+    if (data.success || data.ok) {
       if (typeof showToast === "function") {
         showToast(data.message || "❄️ Clima atualizado no Home Assistant!");
       }
@@ -6553,14 +6534,24 @@ function updatePixelHouseSimulation(dt, t) {
   _updatePetPatrol(_phDogPos, 19, dt, 3.0, 7.5);
 
   // 3. Atualiza posição da Tag Estilo AI-Agent acima da cabeça do Luquinhas
+  // Projeta a posição do robô através da câmera para manter o balão 100% alinhado com qualquer zoom/pan!
   const tagEl = document.getElementById("ph-agent-tag");
   const statusEl = document.getElementById("ph-agent-tag-status");
   const subEl = document.getElementById("ph-agent-tag-sub");
   if (tagEl) {
-    const pctX = Math.max(14, Math.min(86, (_phBotPos.x / 240) * 100));
-    const pctY = Math.max(14, Math.min(90, ((_phBotPos.y - 15) / 200) * 100));
-    tagEl.style.left = `${pctX}%`;
-    tagEl.style.top = `${pctY}%`;
+    const screenX = (_phBotPos.x - _phCamera.x) * _phCamera.zoom + 120;
+    const screenY = ((_phBotPos.y - 18) - _phCamera.y) * _phCamera.zoom + 100;
+    const pctX = (screenX / 240) * 100;
+    const pctY = (screenY / 200) * 100;
+
+    // Se estiver muito fora da área visível por arrasto da câmera, oculta temporariamente
+    if (pctX < -25 || pctX > 125 || pctY < -25 || pctY > 125) {
+      tagEl.style.display = "none";
+    } else {
+      tagEl.style.display = "";
+      tagEl.style.left = `${pctX}%`;
+      tagEl.style.top = `${pctY}%`;
+    }
 
     const destRoomObj = rooms.find((r) => r.id === (st.current_room || "office"));
     const destRoomName = destRoomObj ? destRoomObj.name : "Casa";
@@ -6669,17 +6660,19 @@ function _drawPixelSkull(ctx, x, y) {
 }
 
 function drawPixelHouseScene(ctx, t) {
-  const W = 240;
-  const H = 200;
+  const CW = 480;
+  const CH = 400;
 
   // Atualiza interpolação suave da câmera (zoom dinâmico e arrasto)
   _updatePixelHouseCamera(0.016);
 
   ctx.save();
-  ctx.clearRect(0, 0, W, H);
-  // Aplica transformação da câmera para visualização ampliada do cômodo
-  ctx.translate(W / 2, H / 2);
-  ctx.scale(_phCamera.zoom, _phCamera.zoom);
+  ctx.clearRect(0, 0, CW, CH);
+  ctx.imageSmoothingEnabled = false;
+
+  // Centraliza no canvas 480x400 com resolução 2x (High-DPI) para pixel art ultra nítido no zoom
+  ctx.translate(CW / 2, CH / 2);
+  ctx.scale(_phCamera.zoom * 2, _phCamera.zoom * 2);
   ctx.translate(-_phCamera.x, -_phCamera.y);
 
   const hData = window.APP_STATE.house || {};
@@ -6695,8 +6688,8 @@ function drawPixelHouseScene(ctx, t) {
   const isHw = theme === "halloween";
   const activeRoom = st.current_room || "office";
 
-  // Fundo base das paredes divisórias
-  _pxRect(ctx, 0, 0, W, H, isHw ? "#12071f" : "#1e293b");
+  // Fundo base das paredes divisórias (planta 240x200)
+  _pxRect(ctx, 0, 0, 240, 200, isHw ? "#12071f" : "#1e293b");
 
   // Paleta de Tapetes (Roxo/Laranja no Halloween, Vermelho/Dourado nos demais)
   const rugMain = isHw ? "#4c1d95" : "#991b1b";
@@ -7276,7 +7269,7 @@ function drawPixelHouseScene(ctx, t) {
   const robotLive = (window.APP_STATE && window.APP_STATE.robot) || {};
   const lightPct = Number(robotLive.light_percent ?? 50);
   if (lightPct > 0 && lightPct < 15) {
-    _pxRect(ctx, 0, 0, W, H, "rgba(6, 11, 28, 0.58)");
+    _pxRect(ctx, 0, 0, 240, 200, "rgba(6, 11, 28, 0.58)");
     _pxRect(ctx, 6, 138, 22, 20, "rgba(253, 224, 71, 0.18)");
     _pxRect(ctx, 30, 35, 20, 16, "rgba(56, 189, 248, 0.16)");
     _pxRect(ctx, 106, 18, 28, 16, "rgba(56, 189, 248, 0.16)");

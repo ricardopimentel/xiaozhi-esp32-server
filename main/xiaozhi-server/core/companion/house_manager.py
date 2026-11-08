@@ -423,7 +423,7 @@ HOUSE_ROOMS: Dict[str, Dict[str, Any]] = {
                 "activity_label": "Ajustando o Ar-Condicionado",
                 "status_tag": "❄️ Clima no Quarto",
                 "x": 112,
-                "y": 126,
+                "y": 152,
                 "pose": "standing",
                 "stat_bonus": {"fun": 5, "health": 4},
                 "away_msg": "Ajustando o ar-condicionado do quarto!",

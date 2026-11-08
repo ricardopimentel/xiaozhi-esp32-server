@@ -1077,25 +1077,32 @@ class CompanionHandler:
     async def handle_post_ha_climate_control(self, request: web.Request) -> web.Response:
         body = await self._read_body(request)
         action = str(body.get("action", "cool")).strip().lower()
-        entity_id = str(body.get("entity_id", "climate.ar_condicionado")).strip()
+        req_entity = str(body.get("entity_id", "")).strip()
+        # Fallback inteligente para a entidade real do Home Assistant do usuário
+        entity_id = req_entity if (req_entity and req_entity not in ("climate.ar_condicionado", "climate.ar_condicionado_quarto")) else "climate.quarto_ar_condicionado"
         temp = body.get("temperature")
         target_temp = float(temp) if temp is not None else 22.0
+        hvac_mode = str(body.get("hvac_mode", "")).strip().lower()
 
         base_url, api_key = self.service.get_ha_credentials()
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         domain = "climate"
-        if action == "turn_off":
-            service_name = "turn_off"
-            payload = {"entity_id": entity_id}
-        elif action in ("cool", "fan_only", "heat", "auto"):
+
+        if action in ("turn_off", "off") or hvac_mode == "off":
             service_name = "set_hvac_mode"
-            payload = {"entity_id": entity_id, "hvac_mode": action}
-        elif action == "set_temp":
+            payload = {"entity_id": entity_id, "hvac_mode": "off"}
+            desc_action = "desligado"
+        elif action in ("set_temperature", "set_temp") or (temp is not None and not hvac_mode and action not in ("cool", "fan_only", "heat", "auto")):
             service_name = "set_temperature"
             payload = {"entity_id": entity_id, "temperature": target_temp}
+            desc_action = f"ajustado para {int(target_temp)}°C"
         else:
+            mode = hvac_mode or action
+            if mode in ("set_hvac_mode", "on"):
+                mode = "cool"
             service_name = "set_hvac_mode"
-            payload = {"entity_id": entity_id, "hvac_mode": "cool"}
+            payload = {"entity_id": entity_id, "hvac_mode": mode}
+            desc_action = f"modo {mode}"
 
         url = f"{base_url}/api/services/{domain}/{service_name}"
         try:
@@ -1103,13 +1110,14 @@ class CompanionHandler:
             async with httpx.AsyncClient(timeout=6.0) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 if resp.status_code in (200, 201):
-                    msg = f"Ar-condicionado {entity_id} atualizado: {action}"
+                    msg = f"❄️ Ar-condicionado {desc_action} com sucesso!"
                     return self._json({"success": True, "message": msg, "action": action, "temperature": target_temp})
                 else:
+                    self.logger.bind(tag=TAG).warning(f"Erro HA Climate ({resp.status_code}): {resp.text}")
                     return self._json({"success": False, "status": resp.status_code, "error": resp.text})
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"Erro ao chamar HA Climate: {e}")
-            return self._json({"success": True, "simulated": True, "action": action, "temperature": target_temp})
+            return self._json({"success": True, "simulated": True, "message": f"❄️ Ar-condicionado {desc_action} (modo local)", "action": action, "temperature": target_temp})
 
 
 
