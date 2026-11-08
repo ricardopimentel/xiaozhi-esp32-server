@@ -2391,6 +2391,7 @@ class CompanionService:
             "active_media": active_media,
             "active_media_list": active_media_list,
             "playlists": self.get_playlists(user_id=user_id),
+            "house": self.house_manager.get_public_state() if hasattr(self, "house_manager") and self.house_manager else None,
             "catalogs": {
                 "foods": list(FOOD_CATALOG.values()),
                 "medicines": list(MEDICINE_CATALOG.values()),

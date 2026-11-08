@@ -155,6 +155,16 @@ class ProactiveService:
     def mark_user_interaction(self):
         """Chamado sempre que o usuário fala com o robô ou envia mensagem pelo console."""
         self.last_interaction_time = time.time()
+        try:
+            from core.companion.companion_service import get_companion_service
+            comp = get_companion_service(self.data_dir)
+            hm = getattr(comp, "house_manager", None)
+            if hm and hm.state.get("current_room") != "office":
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    asyncio.run_coroutine_threadsafe(hm.on_user_voice_interaction(), loop)
+        except Exception:
+            pass
 
     def is_quiet_hours(self, cfg: Optional[Dict[str, Any]] = None) -> bool:
         """Verifica se o horário atual está dentro da janela de Não Perturbe (Horário de Silêncio)."""

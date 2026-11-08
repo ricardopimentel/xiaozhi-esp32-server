@@ -9,6 +9,7 @@ from config.config_loader import get_project_dir
 from core.companion.companion_service import get_companion_service
 from core.companion.game_engine import CompanionGameEngine
 from core.companion.rpg import RPGSessionManager
+from core.companion.house_manager import HouseManager
 from core.console.user_service import UserService
 
 TAG = "CompanionAPI"
@@ -29,6 +30,8 @@ class CompanionHandler:
         self.service.game_engine = self.game_engine
         self.rpg_manager = RPGSessionManager(self.service, self.data_dir)
         self.service.rpg_manager = self.rpg_manager
+        self.house_manager = HouseManager(self.service, self.data_dir)
+        self.service.house_manager = self.house_manager
         self.user_service = UserService.get_instance(self.data_dir)
         self._telemetry_task = None
         self.pending_invites = {}
@@ -80,6 +83,9 @@ class CompanionHandler:
             ("POST", "/api/app/rpg/start", self.handle_post_rpg_start),
             ("POST", "/api/app/rpg/action", self.handle_post_rpg_action),
             ("GET", "/api/app/rpg/audio/{filename}", self.handle_get_rpg_audio),
+            ("GET", "/api/app/house/state", self.handle_get_house_state),
+            ("POST", "/api/app/house/action", self.handle_post_house_action),
+            ("GET", "/api/app/house/lcd_sign.jpg", self.handle_get_house_lcd_sign),
             ("POST", "/api/app/interact", self.handle_post_interact),
             ("POST", "/api/app/timer", self.handle_post_timer),
             ("GET", "/api/app/ha/shopping_list", self.handle_get_ha_shopping_list),
@@ -109,6 +115,8 @@ class CompanionHandler:
     def start_telemetry_loop(self):
         if self._telemetry_task is None or self._telemetry_task.done():
             self._telemetry_task = asyncio.create_task(self._telemetry_loop())
+        if hasattr(self, "house_manager") and self.house_manager:
+            self.house_manager.start_background_loop()
 
     async def _telemetry_loop(self):
         tick = 0
@@ -207,6 +215,7 @@ class CompanionHandler:
                 "data": self.service.build_full_snapshot(user_id=user_id),
                 "active_games": active_games,
                 "rpg": self.rpg_manager.get_state_for_user(user_id),
+                "house": self.house_manager.get_public_state(),
             }, ensure_ascii=False))
 
             async for msg in ws:
@@ -269,6 +278,7 @@ class CompanionHandler:
         snap = self.service.build_full_snapshot(user_id=user_id)
         snap["active_games"] = active_games
         snap["rpg"] = self.rpg_manager.get_state_for_user(user_id)
+        snap["house"] = self.house_manager.get_public_state()
         return self._json({"success": True, **snap})
 
     async def _read_body(self, request: web.Request) -> dict:
@@ -964,4 +974,63 @@ class CompanionHandler:
         if not os.path.exists(fpath):
             return web.Response(status=404)
         return web.FileResponse(fpath, headers={"Content-Type": "audio/mpeg", **self._cors_headers()})
+
+    async def handle_get_house_state(self, request: web.Request) -> web.Response:
+        return self._json({"success": True, **self.house_manager.get_public_state()})
+
+    async def handle_post_house_action(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        user = self._get_request_user(request, body)
+        user_id = user.get("id", "u_admin")
+        action = str(body.get("action") or "").strip().lower()
+
+        try:
+            if action in ("move_room", "interact_object"):
+                room_id = str(body.get("room_id") or self.house_manager.state.get("current_room", "office")).strip()
+                object_id = body.get("object_id")
+                res = await self.house_manager.move_to_room(
+                    room_id=room_id,
+                    object_id=str(object_id).strip() if object_id else None,
+                    user_id=user_id,
+                    reason="manual",
+                )
+            elif action == "call_to_office":
+                res = await self.house_manager.move_to_room(
+                    room_id="office",
+                    object_id="pc_desk",
+                    user_id=user_id,
+                    reason="call_to_office",
+                    custom_bubble="📢 Chamado recebido! Já voltei pro PC do Escritório e estou no visor físico!",
+                )
+            elif action == "set_theme":
+                theme_id = str(body.get("theme_id") or "christmas").strip()
+                res = await self.house_manager.set_theme(theme_id=theme_id, user_id=user_id)
+            elif action == "new_thought":
+                res = await self.house_manager.refresh_thought()
+            elif action == "push_lcd_sign":
+                await self.house_manager.push_lcd_away_sign(duration_ms=240000)
+                res = {"success": True, **self.house_manager.get_public_state()}
+            else:
+                res = {"success": False, "error": f"Ação inválida na casa: {action}"}
+            return self._json(res)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"Erro em handle_post_house_action ({action}): {e}")
+            return self._json({"success": False, "error": str(e)}, status=500)
+
+    async def handle_get_house_lcd_sign(self, request: web.Request) -> web.Response:
+        clear = request.query.get("clear") == "1"
+        try:
+            jpg_bytes = self.house_manager.render_lcd_away_sign_jpeg(clear=clear)
+            return web.Response(
+                body=jpg_bytes,
+                content_type="image/jpeg",
+                headers={
+                    "Content-Length": str(len(jpg_bytes)),
+                    **self._cors_headers(),
+                },
+            )
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"Erro ao renderizar lcd_sign.jpg: {e}")
+            return web.Response(status=500)
+
 

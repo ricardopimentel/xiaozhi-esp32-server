@@ -107,6 +107,7 @@ let GAME_SOUND_ENABLED = true;
 let _audioCtx = null;
 
 const GAME_TITLES = {
+  pixel_house: "🏠 Casa do Luquinhas • Pixel Home",
   ai_rpg: "🐉 AI RPG • Crônicas D20",
   monopoly: "🎩 Banco Imobiliário • TO",
   life: "🎡 Jogo da Vida",
@@ -514,10 +515,15 @@ async function openGame(gameType, directResume = false) {
   document.getElementById("arena-title").textContent = GAME_TITLES[gameType] || "Jogo";
 
   const speechCard = document.getElementById("arena-speech-card");
-  if (speechCard) speechCard.style.display = gameType === "ai_rpg" ? "none" : "flex";
+  if (speechCard) speechCard.style.display = (gameType === "ai_rpg" || gameType === "pixel_house") ? "none" : "flex";
 
   const arenaBody = document.getElementById("arena-body");
   if (arenaBody) arenaBody.innerHTML = "";
+
+  if (gameType === "pixel_house") {
+    await openPixelHouseArena();
+    return;
+  }
 
   if (gameType === "ai_rpg") {
     await openAiRpgArena();
@@ -540,6 +546,9 @@ function closeGameArena() {
   if (ROBOT_TURN_TIMER) {
     clearTimeout(ROBOT_TURN_TIMER);
     ROBOT_TURN_TIMER = null;
+  }
+  if (typeof stopPixelHouseLoop === "function") {
+    stopPixelHouseLoop();
   }
   GAME_ANIM_QUEUE.length = 0;
   CURRENT_GAME = null;
@@ -909,6 +918,10 @@ window.onUserPresenceChanged = function(userId, isOnline) {
 
 async function restartCurrentGame() {
   if (!CURRENT_GAME || BUSY_ACTION) return;
+  if (CURRENT_GAME === "pixel_house") {
+    await refreshPixelHouseThought();
+    return;
+  }
   if (CURRENT_GAME === "ai_rpg") {
     openRpgHubCreator();
     return;
@@ -5228,4 +5241,781 @@ function renderAiRpg() {
     chron.scrollTop = chron.scrollHeight;
   }
 }
+
+// ============================================================================
+// 🏠 A CASA DO LUQUINHAS - MOTOR PIXEL ART 16-BIT & CONEXÃO COM LCD TFT FÍSICO
+// ============================================================================
+let _phAnimRaf = null;
+let _phBotPos = { x: 50, y: 64, targetX: 50, targetY: 64 };
+let _phBusy = false;
+
+async function openPixelHouseArena() {
+  const body = document.getElementById("arena-body");
+  if (!body) return;
+  body.innerHTML = `<div class="card" style="text-align:center;padding:24px;">🏠 Abrindo a casinha em Pixel Art do Luquinhas...</div>`;
+
+  const res = await apiGet("/api/app/house/state");
+  if (res && res.success) {
+    window.APP_STATE.house = res;
+    if (res.state) {
+      _phBotPos.x = res.state.x || 50;
+      _phBotPos.y = res.state.y || 64;
+      _phBotPos.targetX = _phBotPos.x;
+      _phBotPos.targetY = _phBotPos.y;
+    }
+  }
+  renderPixelHouseUI();
+  startPixelHouseLoop();
+}
+
+function stopPixelHouseLoop() {
+  if (_phAnimRaf) {
+    cancelAnimationFrame(_phAnimRaf);
+    _phAnimRaf = null;
+  }
+}
+
+window.onHouseServerUpdate = function (msg) {
+  if (!msg || !msg.house) return;
+  window.APP_STATE.house = msg.house;
+  if (msg.house.state) {
+    _phBotPos.targetX = msg.house.state.x || 50;
+    _phBotPos.targetY = msg.house.state.y || 64;
+  }
+  if (msg.bonus_coins && msg.bonus_coins > 0) {
+    spawnParticles("🪙", 6);
+    showToast(`🎁 Surpresa na decoração! +${msg.bonus_coins} BotCoins!`);
+  }
+  if (CURRENT_GAME === "pixel_house") {
+    renderPixelHouseUI();
+  }
+};
+
+async function movePixelHouseRoom(roomId, objectId = null) {
+  if (_phBusy) return;
+  _phBusy = true;
+  haptic(25);
+  try {
+    const res = await apiPost("/api/app/house/action", {
+      action: objectId ? "interact_object" : "move_room",
+      room_id: roomId,
+      object_id: objectId,
+    });
+    if (res && res.success) {
+      window.APP_STATE.house = res;
+      if (res.state) {
+        _phBotPos.targetX = res.state.x || 50;
+        _phBotPos.targetY = res.state.y || 64;
+      }
+      renderPixelHouseUI();
+    }
+  } finally {
+    _phBusy = false;
+  }
+}
+
+async function callLuquinhasToOffice() {
+  if (_phBusy) return;
+  _phBusy = true;
+  haptic([30, 50]);
+  try {
+    const res = await apiPost("/api/app/house/action", { action: "call_to_office" });
+    if (res && res.success) {
+      window.APP_STATE.house = res;
+      if (res.state) {
+        _phBotPos.targetX = res.state.x || 50;
+        _phBotPos.targetY = res.state.y || 64;
+      }
+      showToast("🖥️ Luquinhas voltou pro Escritório e está no Visor LCD!");
+      renderPixelHouseUI();
+    }
+  } finally {
+    _phBusy = false;
+  }
+}
+
+async function setPixelHouseTheme(themeId) {
+  if (_phBusy) return;
+  _phBusy = true;
+  haptic(25);
+  try {
+    const res = await apiPost("/api/app/house/action", {
+      action: "set_theme",
+      theme_id: themeId,
+    });
+    if (res && res.success) {
+      window.APP_STATE.house = res;
+      const tInfo = res.active_theme_info || {};
+      spawnParticles(tInfo.emoji || "✨", 6);
+      showToast(`${tInfo.emoji || "🎨"} Tema alterado para ${tInfo.name || themeId}!`);
+      renderPixelHouseUI();
+    }
+  } finally {
+    _phBusy = false;
+  }
+}
+
+async function refreshPixelHouseThought() {
+  if (_phBusy) return;
+  _phBusy = true;
+  haptic(20);
+  try {
+    const res = await apiPost("/api/app/house/action", { action: "new_thought" });
+    if (res && res.success) {
+      window.APP_STATE.house = res;
+      renderPixelHouseUI();
+    }
+  } finally {
+    _phBusy = false;
+  }
+}
+
+async function pushAwaySignToLcdNow() {
+  haptic(20);
+  const res = await apiPost("/api/app/house/action", { action: "push_lcd_sign" });
+  if (res && res.success) {
+    showToast("🪧 Plaquinha 'Volto Logo' reenviada para o visor LCD físico!");
+  }
+}
+
+function renderPixelHouseUI() {
+  const body = document.getElementById("arena-body");
+  if (!body || CURRENT_GAME !== "pixel_house") return;
+
+  const hData = window.APP_STATE.house || {};
+  const st = hData.state || {
+    current_room: "office",
+    current_object: "pc_desk",
+    current_activity: "working_pc",
+    activity_label: "Trabalhando no PC",
+    active_theme: "christmas",
+    bubble_text: "Bem-vindo à minha casinha em Pixel Art!",
+    away_title: "NO ESCRITORIO",
+    away_message: "Conectado ao visor LCD!",
+  };
+  const rooms = hData.rooms || [];
+  const themes = hData.themes || [];
+  const curRoom = hData.current_room_info || rooms.find((r) => r.id === st.current_room) || {
+    id: "office",
+    name: "Escritório",
+    emoji: "🖥️",
+    subtitle: "Terminal Conectado ao Visor LCD Físico",
+    objects: [],
+  };
+  const curTheme = hData.active_theme_info || themes.find((t) => t.id === st.active_theme) || {
+    id: "christmas",
+    name: "Natalino",
+    emoji: "🎄",
+  };
+
+  const inOffice = st.current_room === "office";
+  const signThumbUrl = `/api/app/house/lcd_sign.jpg?t=${st.bubble_updated_at || Date.now()}`;
+
+  const lcdBannerHtml = inOffice
+    ? `
+      <div class="ph-lcd-banner in-office">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="font-size:1.55rem;line-height:1;">🟢</div>
+          <div>
+            <div style="font-size:0.76rem;font-weight:900;color:#6ee7b7;letter-spacing:0.02em;">
+              NO VISOR LCD FÍSICO • ESCRITÓRIO
+            </div>
+            <div style="font-size:0.71rem;color:#cbd5e1;margin-top:1px;">
+              O Luquinhas está no PC! O rosto animado dele está ativo no visor da mesa para conversar por voz.
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    : `
+      <div class="ph-lcd-banner away-sign">
+        <img src="${signThumbUrl}" class="ph-lcd-preview-thumb" alt="Plaquinha LCD" title="Plaquinha exibida no LCD TFT físico" onclick="pushAwaySignToLcdNow()">
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:0.72rem;font-weight:900;color:#fde047;display:flex;align-items:center;gap:4px;">
+            <span>🪧 NO LCD TFT: ${escapeHtml(st.away_title || "VOLTO LOGO!")}</span>
+          </div>
+          <div style="font-size:0.71rem;color:#fef3c7;margin-top:1px;line-height:1.25;">
+            "${escapeHtml(st.away_message || "Saí rapidinho!")}"
+          </div>
+          <div style="display:flex;gap:6px;margin-top:6px;">
+            <button type="button" class="btn btn-cyan" style="padding:4px 9px;font-size:0.68rem;font-weight:900;" onclick="callLuquinhasToOffice()">
+              📢 Chamar pro Escritório
+            </button>
+            <button type="button" class="btn btn-ghost" style="padding:4px 8px;font-size:0.66rem;" onclick="pushAwaySignToLcdNow()" title="Reenviar plaquinha para o visor LCD">
+              🔄 LCD
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+  const themesBarHtml = themes
+    .map((t) => {
+      const isAct = t.id === st.active_theme;
+      return `
+        <button type="button" class="ph-theme-pill ${isAct ? "active" : ""}" onclick="setPixelHouseTheme('${t.id}')">
+          <span>${t.emoji}</span>
+          <span>${escapeHtml(t.name)}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  const roomsNavHtml = rooms
+    .map((r) => {
+      const isAct = r.id === st.current_room;
+      return `
+        <button type="button" class="ph-room-btn ${isAct ? "active" : ""}" onclick="movePixelHouseRoom('${r.id}')">
+          <span class="room-emoji">${r.emoji}</span>
+          <span>${escapeHtml(r.name.split(" ")[0])}</span>
+        </button>
+      `;
+    })
+    .join("");
+
+  const objectsHtml = (curRoom.objects || [])
+    .map((o) => {
+      const isAct = o.id === st.current_object;
+      const sb = o.stat_bonus || {};
+      const badges = [];
+      if (sb.hunger) badges.push(`+${sb.hunger}% Fome`);
+      if (sb.fun) badges.push(`+${sb.fun}% Brinc.`);
+      if (sb.health) badges.push(`+${sb.health}% Saúde`);
+      if (sb.bond) badges.push(`+${sb.bond} Vínculo`);
+      if (o.coin_bonus) badges.push(`+${o.coin_bonus} 🪙`);
+
+      return `
+        <div class="ph-obj-card ${isAct ? "active" : ""}" onclick="movePixelHouseRoom('${curRoom.id}', '${o.id}')">
+          <div style="font-size:1.35rem;flex-shrink:0;">${o.emoji}</div>
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:0.75rem;font-weight:800;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+              ${escapeHtml(o.name)}
+            </div>
+            <div style="font-size:0.65rem;color:${isAct ? "#6ee7b7" : "#94a3b8"};margin-top:1px;">
+              ${isAct ? "✨ Interagindo agora" : badges.join(" • ") || "Toque para usar"}
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  const tailPct = Math.max(20, Math.min(80, st.x || 50));
+
+  body.innerHTML = `
+    <div class="pixel-house-wrap">
+      <!-- Status do Visor LCD Físico -->
+      ${lcdBannerHtml}
+
+      <!-- Barra de Temas Sazonais -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+        <span style="font-size:0.7rem;font-weight:800;color:#94a3b8;white-space:nowrap;">🎨 Tema:</span>
+        <div class="ph-themes-bar" style="flex:1;">
+          ${themesBarHtml}
+        </div>
+      </div>
+
+      <!-- Palco Pixel Art 16-Bit Interativo -->
+      <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
+        <!-- Balãozinho de Fala sobre a cabeça do Luquinhas -->
+        <div class="ph-speech-bubble" id="ph-speech-bubble" style="--tail-left:${tailPct}%;">
+          <div class="ph-bubble-header">
+            <span>💬 Luquinhas (${escapeHtml(curRoom.name)})</span>
+            <button type="button" class="ph-bubble-refresh-btn" onclick="refreshPixelHouseThought()">
+              💭 Novo Balão
+            </button>
+          </div>
+          <div id="ph-bubble-text">${escapeHtml(st.bubble_text || "Bip bop!")}</div>
+        </div>
+
+        <canvas id="pixel-house-canvas" width="160" height="100"></canvas>
+      </div>
+
+      <!-- Barra de Planta Baixa (5 Cômodos) -->
+      <div class="ph-rooms-nav">
+        ${roomsNavHtml}
+      </div>
+
+      <!-- Móveis e Atividades do Cômodo Atual -->
+      <div class="card" style="margin-top:0;padding:11px 12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <div>
+            <div style="font-weight:900;font-size:0.84rem;color:#f8fafc;">
+              ${curRoom.emoji} ${escapeHtml(curRoom.name)} • Móveis Interativos
+            </div>
+            <div style="font-size:0.7rem;color:#94a3b8;">
+              📌 Atividade: <strong style="color:#38bdf8;">${escapeHtml(st.activity_label || "")}</strong>
+            </div>
+          </div>
+        </div>
+        <div class="ph-objects-grid">
+          ${objectsHtml}
+        </div>
+      </div>
+    </div>
+  `;
+
+  const canvas = document.getElementById("pixel-house-canvas");
+  if (canvas) {
+    canvas.onclick = (ev) => {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const pctX = ((ev.clientX - rect.left) / rect.width) * 100;
+      const pctY = ((ev.clientY - rect.top) / rect.height) * 100;
+      const objs = curRoom.objects || [];
+      let bestObj = null;
+      let bestDist = 9999;
+      objs.forEach((o) => {
+        const dx = (o.x || 50) - pctX;
+        const dy = (o.y || 65) - pctY;
+        const dist = Math.hypot(dx, dy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestObj = o;
+        }
+      });
+      if (bestObj && bestDist < 28) {
+        movePixelHouseRoom(curRoom.id, bestObj.id);
+      } else {
+        refreshPixelHouseThought();
+      }
+    };
+  }
+}
+
+function startPixelHouseLoop() {
+  stopPixelHouseLoop();
+  function frame(now) {
+    if (CURRENT_GAME !== "pixel_house") {
+      _phAnimRaf = null;
+      return;
+    }
+    const canvas = document.getElementById("pixel-house-canvas");
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+        drawPixelHouseScene(ctx, now / 1000);
+      }
+    }
+    _phAnimRaf = requestAnimationFrame(frame);
+  }
+  _phAnimRaf = requestAnimationFrame(frame);
+}
+
+function _pxRect(ctx, x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+function drawPixelHouseScene(ctx, t) {
+  const W = 160;
+  const H = 100;
+  const hData = window.APP_STATE.house || {};
+  const st = hData.state || {
+    current_room: "office",
+    active_theme: "christmas",
+    pose: "typing",
+    x: 50,
+    y: 64,
+  };
+  const themeInfo = hData.active_theme_info || {};
+  const cols = (themeInfo && themeInfo.colors) || {
+    wall_top: "#2b1116",
+    wall_bottom: "#451a23",
+    floor_a: "#4a2c18",
+    floor_b: "#3b2212",
+    accent: "#ef4444",
+    trim: "#10b981",
+    gold: "#fbbf24",
+  };
+  const room = st.current_room || "office";
+  const theme = st.active_theme || "christmas";
+
+  // 1. Parede e Piso em Pixel Art
+  _pxRect(ctx, 0, 0, W, 34, cols.wall_top);
+  _pxRect(ctx, 0, 34, W, 32, cols.wall_bottom);
+  // Rodapé
+  _pxRect(ctx, 0, 64, W, 3, cols.trim);
+
+  // Piso (Tacos de madeira ou ladrilho na cozinha/banheiro)
+  if (room === "kitchen" || room === "bathroom") {
+    const c1 = room === "bathroom" ? "#0f4c5c" : "#334155";
+    const c2 = room === "bathroom" ? "#16697a" : "#1e293b";
+    for (let py = 67; py < H; py += 6) {
+      for (let px = 0; px < W; px += 8) {
+        const even = ((px / 8 + (py - 67) / 6) | 0) % 2 === 0;
+        _pxRect(ctx, px, py, 8, 6, even ? c1 : c2);
+      }
+    }
+  } else {
+    for (let py = 67; py < H; py += 5) {
+      const even = (((py - 67) / 5) | 0) % 2 === 0;
+      _pxRect(ctx, 0, py, W, 5, even ? cols.floor_a : cols.floor_b);
+      for (let px = even ? 12 : 4; px < W; px += 24) {
+        _pxRect(ctx, px, py, 1, 5, "rgba(0,0,0,0.28)");
+      }
+    }
+  }
+
+  // 2. Janela Panorâmica com Clima do Tema (no centro-direito ou centro-esquerdo)
+  const winX = room === "office" ? 104 : 96;
+  const winY = 14;
+  const winW = 28;
+  const winH = 24;
+  _pxRect(ctx, winX - 2, winY - 2, winW + 4, winH + 4, "#d97706");
+  if (theme === "christmas") {
+    _pxRect(ctx, winX, winY, winW, winH, "#0f172a");
+    // Flocos de neve caindo na janela
+    for (let i = 0; i < 9; i++) {
+      const sx = winX + 2 + ((i * 7 + Math.floor(t * 4)) % (winW - 4));
+      const sy = winY + 2 + ((i * 5 + Math.floor(t * 10)) % (winH - 4));
+      _pxRect(ctx, sx, sy, 2, 2, "#ffffff");
+    }
+    // Neve acumulada no peitoril
+    _pxRect(ctx, winX, winY + winH - 3, winW, 3, "#f1f5f9");
+  } else if (theme === "halloween") {
+    _pxRect(ctx, winX, winY, winW, winH, "#1e1b4b");
+    // Lua cheia laranja + morceguinho
+    _pxRect(ctx, winX + 16, winY + 4, 7, 7, "#fb923c");
+    const batX = winX + 4 + Math.floor((Math.sin(t * 2.5) + 1) * 7);
+    const batY = winY + 10 + Math.floor(Math.cos(t * 4) * 2);
+    _pxRect(ctx, batX, batY, 5, 2, "#090d16");
+  } else if (theme === "easter") {
+    _pxRect(ctx, winX, winY, winW, winH, "#38bdf8");
+    _pxRect(ctx, winX + 4, winY + 3, 6, 6, "#fde047");
+    _pxRect(ctx, winX + 12, winY + 8, 11, 4, "#ffffff");
+  } else {
+    _pxRect(ctx, winX, winY, winW, winH, "#090d16");
+    // Prédios cyber na janela
+    _pxRect(ctx, winX + 2, winY + 10, 6, 14, "#1e293b");
+    _pxRect(ctx, winX + 10, winY + 6, 7, 18, "#334155");
+    _pxRect(ctx, winX + 19, winY + 12, 6, 12, "#1e293b");
+    _pxRect(ctx, winX + 12, winY + 9, 2, 2, "#22d3ee");
+    _pxRect(ctx, winX + 4, winY + 14, 2, 2, "#f43f5e");
+  }
+  // Grade da janela
+  _pxRect(ctx, winX + winW / 2, winY, 1, winH, "#92400e");
+  _pxRect(ctx, winX, winY + winH / 2, winW, 1, "#92400e");
+
+  // 3. Decoração de Teto Sazonal (Pisca-pisca de Natal / Bandeirinhas / Teias)
+  if (theme === "christmas") {
+    _pxRect(ctx, 0, 2, W, 1, "#14532d");
+    const bulbCols = ["#ef4444", "#22c55e", "#fbbf24", "#38bdf8", "#f472b6"];
+    for (let lx = 4; lx < W; lx += 8) {
+      const idx = ((lx / 8) | 0) + Math.floor(t * 3);
+      const col = bulbCols[idx % bulbCols.length];
+      _pxRect(ctx, lx, 3, 2, 3, col);
+    }
+  } else if (theme === "carnival" || theme === "easter") {
+    const flagCols = theme === "carnival"
+      ? ["#ec4899", "#facc15", "#22d3ee", "#a855f7"]
+      : ["#f472b6", "#fde047", "#a78bfa", "#6ee7b7"];
+    for (let fx = 2; fx < W; fx += 10) {
+      const col = flagCols[((fx / 10) | 0) % flagCols.length];
+      _pxRect(ctx, fx, 1, 6, 3, col);
+      _pxRect(ctx, fx + 1, 4, 4, 2, col);
+      _pxRect(ctx, fx + 2, 6, 2, 2, col);
+    }
+    if (theme === "carnival") {
+      for (let c = 0; c < 10; c++) {
+        const cx = (c * 17 + Math.floor(t * 12)) % W;
+        const cy = (c * 13 + Math.floor(t * 18)) % 62;
+        _pxRect(ctx, cx, cy, 2, 2, flagCols[c % flagCols.length]);
+      }
+    }
+  } else if (theme === "halloween") {
+    // Teias de aranha pixeladas nos cantos superiores
+    _pxRect(ctx, 0, 0, 12, 2, "#94a3b8");
+    _pxRect(ctx, 0, 0, 2, 12, "#94a3b8");
+    _pxRect(ctx, 4, 4, 4, 2, "#94a3b8");
+    _pxRect(ctx, W - 12, 0, 12, 2, "#94a3b8");
+    _pxRect(ctx, W - 2, 0, 2, 12, "#94a3b8");
+  } else {
+    // Faixa LED Cyber
+    _pxRect(ctx, 0, 2, W, 2, "#06b6d4");
+  }
+
+  // 4. Móveis Específicos de Cada Cômodo
+  if (room === "office") {
+    // Estante de livros à esquerda (x: 12..34)
+    _pxRect(ctx, 12, 24, 22, 42, "#78350f");
+    _pxRect(ctx, 14, 27, 18, 9, "#451a03");
+    _pxRect(ctx, 15, 29, 4, 7, "#ef4444");
+    _pxRect(ctx, 20, 28, 4, 8, "#3b82f6");
+    _pxRect(ctx, 25, 30, 5, 6, "#10b981");
+    _pxRect(ctx, 14, 39, 18, 9, "#451a03");
+    _pxRect(ctx, 16, 41, 5, 7, "#f59e0b");
+    _pxRect(ctx, 22, 40, 6, 8, "#a855f7");
+
+    // Mesa Gamer Central com 2 Monitores (x: 52..96)
+    _pxRect(ctx, 50, 48, 46, 4, "#92400e");
+    _pxRect(ctx, 53, 52, 4, 16, "#451a03");
+    _pxRect(ctx, 89, 52, 4, 16, "#451a03");
+    // Monitor 1 (Código)
+    _pxRect(ctx, 54, 32, 18, 13, "#1e293b");
+    _pxRect(ctx, 56, 34, 14, 9, "#090d16");
+    const codeLine = Math.floor(t * 4) % 3;
+    _pxRect(ctx, 57, 35 + codeLine, 8, 1, "#22c55e");
+    _pxRect(ctx, 57, 38, 11, 1, "#38bdf8");
+    _pxRect(ctx, 61, 45, 4, 3, "#475569");
+    // Monitor 2 (Webcam Visor)
+    _pxRect(ctx, 75, 32, 18, 13, "#1e293b");
+    _pxRect(ctx, 77, 34, 14, 9, "#0f172a");
+    _pxRect(ctx, 80, 37, 3, 3, "#22d3ee");
+    _pxRect(ctx, 85, 37, 3, 3, "#22d3ee");
+    _pxRect(ctx, 82, 45, 4, 3, "#475569");
+    // Webcam piscando em cima do monitor
+    _pxRect(ctx, 83, 30, 3, 2, Math.floor(t * 2) % 2 === 0 ? "#ef4444" : "#22c55e");
+
+    // Rack Servidor IA à direita (x: 122..146)
+    _pxRect(ctx, 124, 22, 22, 44, "#1e293b");
+    _pxRect(ctx, 126, 25, 18, 38, "#0f172a");
+    for (let sy = 28; sy < 60; sy += 7) {
+      _pxRect(ctx, 128, sy, 14, 4, "#334155");
+      const ledOn = ((sy + Math.floor(t * 6)) % 2) === 0;
+      _pxRect(ctx, 129, sy + 1, 2, 2, ledOn ? "#22c55e" : "#06b6d4");
+      _pxRect(ctx, 133, sy + 1, 2, 2, !ledOn ? "#f59e0b" : "#ef4444");
+    }
+  } else if (room === "living_room") {
+    // Decoração Sazonal Principal à esquerda (x: 10..34)
+    if (theme === "christmas") {
+      // Árvore de Natal Pixel Art Iluminada + Presentes!
+      _pxRect(ctx, 20, 56, 6, 10, "#78350f");
+      _pxRect(ctx, 10, 46, 26, 10, "#15803d");
+      _pxRect(ctx, 13, 36, 20, 10, "#16a34a");
+      _pxRect(ctx, 16, 27, 14, 9, "#22c55e");
+      _pxRect(ctx, 20, 21, 6, 6, "#4ade80");
+      // Estrela no topo
+      _pxRect(ctx, 21, 17, 4, 4, "#facc15");
+      // Bolinhas piscando na árvore
+      const blink = Math.floor(t * 3) % 2 === 0;
+      _pxRect(ctx, 16, 49, 3, 3, blink ? "#ef4444" : "#fbbf24");
+      _pxRect(ctx, 26, 48, 3, 3, blink ? "#38bdf8" : "#ef4444");
+      _pxRect(ctx, 19, 39, 3, 3, blink ? "#f472b6" : "#fde047");
+      _pxRect(ctx, 24, 31, 3, 3, "#ef4444");
+      // Presentes embaixo da árvore
+      _pxRect(ctx, 11, 60, 8, 7, "#ef4444");
+      _pxRect(ctx, 14, 60, 2, 7, "#facc15");
+      _pxRect(ctx, 26, 61, 7, 6, "#3b82f6");
+      _pxRect(ctx, 29, 61, 2, 6, "#ffffff");
+    } else if (theme === "halloween") {
+      // Abóbora Jack-o'-Lantern iluminada
+      _pxRect(ctx, 14, 48, 18, 16, "#f97316");
+      _pxRect(ctx, 21, 44, 4, 4, "#15803d");
+      const glow = Math.floor(t * 4) % 2 === 0 ? "#fde047" : "#fef08a";
+      _pxRect(ctx, 17, 52, 3, 3, glow);
+      _pxRect(ctx, 25, 52, 3, 3, glow);
+      _pxRect(ctx, 18, 58, 10, 3, glow);
+    } else if (theme === "easter") {
+      // Cesta gigante de Ovos de Páscoa
+      _pxRect(ctx, 12, 52, 20, 12, "#b45309");
+      _pxRect(ctx, 14, 47, 5, 6, "#f472b6");
+      _pxRect(ctx, 20, 46, 5, 7, "#fde047");
+      _pxRect(ctx, 26, 48, 4, 5, "#a78bfa");
+    } else {
+      // Totem Neon / Som
+      _pxRect(ctx, 15, 34, 14, 32, "#1e293b");
+      _pxRect(ctx, 18, 38, 8, 8, "#22d3ee");
+      _pxRect(ctx, 18, 50, 8, 10, "#ec4899");
+    }
+
+    // Sofá Macio (x: 42..80)
+    _pxRect(ctx, 42, 48, 38, 18, cols.accent);
+    _pxRect(ctx, 39, 52, 5, 14, "#991b1b");
+    _pxRect(ctx, 78, 52, 5, 14, "#991b1b");
+    _pxRect(ctx, 45, 54, 15, 8, "#fca5a5");
+    _pxRect(ctx, 62, 54, 15, 8, "#fca5a5");
+
+    // Rack com TV Grande & Videogame (x: 90..124)
+    _pxRect(ctx, 90, 54, 32, 12, "#78350f");
+    _pxRect(ctx, 93, 36, 26, 16, "#1e293b");
+    _pxRect(ctx, 95, 38, 22, 12, "#0284c7");
+    // Cena de jogo passando na TV
+    const gx = 97 + (Math.floor(t * 8) % 14);
+    _pxRect(ctx, gx, 44, 4, 4, "#facc15");
+    _pxRect(ctx, 95, 48, 22, 2, "#22c55e");
+
+    // Vitrola / Jukebox à direita (x: 132..150)
+    _pxRect(ctx, 132, 38, 16, 28, "#b45309");
+    _pxRect(ctx, 134, 41, 12, 10, "#fde047");
+    _pxRect(ctx, 135, 54, 10, 8, "#451a03");
+  } else if (room === "kitchen") {
+    // Geladeira Retrô à esquerda (x: 12..34)
+    _pxRect(ctx, 12, 24, 22, 42, "#e2e8f0");
+    _pxRect(ctx, 12, 40, 22, 2, "#94a3b8");
+    _pxRect(ctx, 30, 30, 2, 7, "#64748b");
+    _pxRect(ctx, 30, 44, 2, 9, "#64748b");
+
+    // Bancada Central + Cafeteira Expresso (x: 42..90)
+    _pxRect(ctx, 42, 46, 48, 20, "#78350f");
+    _pxRect(ctx, 40, 44, 52, 3, "#f8fafc");
+    // Cafeteira Expresso
+    _pxRect(ctx, 56, 32, 12, 12, "#dc2626");
+    _pxRect(ctx, 60, 37, 6, 7, "#1e293b");
+    // Vapor subindo do café
+    const steamY = 26 - (Math.floor(t * 5) % 5);
+    _pxRect(ctx, 61, steamY, 2, 3, "rgba(255,255,255,0.75)");
+    _pxRect(ctx, 65, steamY - 2, 2, 3, "rgba(255,255,255,0.65)");
+
+    // Fogão & Panela à direita (x: 112..144)
+    _pxRect(ctx, 112, 46, 30, 20, "#cbd5e1");
+    _pxRect(ctx, 112, 44, 30, 3, "#1e293b");
+    _pxRect(ctx, 117, 49, 20, 12, "#0f172a");
+    // Panela / Caldeirão no fogão
+    _pxRect(ctx, 119, 37, 14, 7, theme === "halloween" ? "#16a34a" : "#ef4444");
+  } else if (room === "bedroom") {
+    // Criado-mudo + Abajur (x: 10..24)
+    _pxRect(ctx, 10, 52, 14, 14, "#78350f");
+    _pxRect(ctx, 13, 42, 8, 7, "#fde047");
+    _pxRect(ctx, 16, 49, 2, 3, "#d97706");
+
+    // Cama Aconchegante (x: 28..76)
+    _pxRect(ctx, 28, 42, 5, 24, "#78350f");
+    _pxRect(ctx, 28, 52, 48, 14, "#92400e");
+    // Travesseiro branco
+    _pxRect(ctx, 34, 47, 12, 5, "#f8fafc");
+    // Cobertor na cor do tema
+    _pxRect(ctx, 45, 48, 29, 12, cols.accent);
+    _pxRect(ctx, 45, 48, 29, 3, cols.gold);
+
+    // Armário / Espelho (x: 82..108)
+    _pxRect(ctx, 82, 24, 24, 42, "#78350f");
+    _pxRect(ctx, 85, 28, 18, 34, "#38bdf8");
+    _pxRect(ctx, 88, 32, 3, 16, "#bae6fd");
+
+    // Doca de Supercarga de Bateria (x: 120..146)
+    _pxRect(ctx, 120, 26, 24, 40, "#1e293b");
+    _pxRect(ctx, 123, 30, 18, 32, "#090d16");
+    const chargeBars = (Math.floor(t * 3) % 4) + 1;
+    for (let b = 0; b < chargeBars; b++) {
+      _pxRect(ctx, 126, 54 - b * 6, 12, 4, "#22c55e");
+    }
+  } else if (room === "bathroom") {
+    // Vaso Sanitário High-Tech à esquerda (x: 20..42)
+    _pxRect(ctx, 20, 36, 10, 16, "#f8fafc");
+    _pxRect(ctx, 19, 34, 12, 3, "#cbd5e1");
+    _pxRect(ctx, 22, 50, 18, 6, "#ffffff");
+    _pxRect(ctx, 25, 56, 12, 10, "#e2e8f0");
+
+    // Pia com Espelho no centro (x: 58..82)
+    _pxRect(ctx, 60, 22, 18, 20, "#38bdf8");
+    _pxRect(ctx, 58, 46, 22, 6, "#f8fafc");
+    _pxRect(ctx, 65, 52, 8, 14, "#cbd5e1");
+
+    // Banheira de Espuma com Patinho à direita (x: 98..148)
+    _pxRect(ctx, 98, 48, 48, 18, "#f8fafc");
+    _pxRect(ctx, 96, 46, 52, 4, "#e2e8f0");
+    // Espuma branca
+    for (let bx = 100; bx < 142; bx += 7) {
+      _pxRect(ctx, bx, 43 + (bx % 2), 6, 4, "#ffffff");
+    }
+    // Patinho de borracha amarelo
+    const duckX = 128 + Math.floor(Math.sin(t * 2) * 2);
+    _pxRect(ctx, duckX, 41, 6, 5, "#facc15");
+    _pxRect(ctx, duckX + 5, 42, 3, 2, "#f97316");
+  }
+
+  // 5. Interpolação suave do Bonequinho do Luquinhas pelo cômodo
+  _phBotPos.x += (_phBotPos.targetX - _phBotPos.x) * 0.12;
+  _phBotPos.y += (_phBotPos.targetY - _phBotPos.y) * 0.12;
+
+  const bx = Math.round((_phBotPos.x / 100) * (W - 28)) + 4;
+  const by = Math.round((_phBotPos.y / 100) * (H - 32)) + Math.round(Math.sin(t * 4) * 1);
+
+  drawPixelLuquinhas(ctx, bx, by, st.pose || "standing", theme, t);
+
+  // Atualiza posição da setinha do balão de fala
+  const bubbleEl = document.getElementById("ph-speech-bubble");
+  if (bubbleEl) {
+    const tailPct = Math.max(18, Math.min(82, _phBotPos.x));
+    bubbleEl.style.setProperty("--tail-left", `${tailPct}%`);
+  }
+}
+
+function drawPixelLuquinhas(ctx, x, y, pose, theme, t) {
+  // Sombra no chão
+  _pxRect(ctx, x + 2, y + 24, 16, 3, "rgba(0,0,0,0.38)");
+
+  // Perninhas / Rodinhas
+  const walkOffset = Math.abs(_phBotPos.targetX - _phBotPos.x) > 1.5 ? Math.round(Math.sin(t * 14) * 2) : 0;
+  _pxRect(ctx, x + 4, y + 20 + walkOffset, 4, 5, "#334155");
+  _pxRect(ctx, x + 12, y + 20 - walkOffset, 4, 5, "#334155");
+
+  // Tronco metálico
+  _pxRect(ctx, x + 3, y + 12, 14, 9, "#0ea5e9");
+  _pxRect(ctx, x + 6, y + 14, 8, 5, "#bae6fd");
+  // Coraçãozinho / Núcleo LED no peito
+  _pxRect(ctx, x + 9, y + 15, 2, 3, "#f43f5e");
+
+  // Bracinhos
+  const armWave = (pose === "dancing" || pose === "happy") ? -3 : 0;
+  _pxRect(ctx, x, y + 13 + armWave, 3, 6, "#38bdf8");
+  _pxRect(ctx, x + 17, y + 13 + armWave, 3, 6, "#38bdf8");
+
+  // Cabeça (Monitor visor do Luquinhas)
+  _pxRect(ctx, x + 1, y, 18, 13, "#38bdf8");
+  _pxRect(ctx, x + 3, y + 2, 14, 9, "#090d16");
+
+  // Olhinhos expressivos em Pixel Art
+  const isBlinking = Math.floor(t * 2.5) % 7 === 0;
+  if (pose === "sleeping" || isBlinking) {
+    _pxRect(ctx, x + 5, y + 6, 4, 1, "#22d3ee");
+    _pxRect(ctx, x + 11, y + 6, 4, 1, "#22d3ee");
+  } else {
+    _pxRect(ctx, x + 5, y + 4, 4, 4, "#22d3ee");
+    _pxRect(ctx, x + 11, y + 4, 4, 4, "#22d3ee");
+    _pxRect(ctx, x + 6, y + 4, 1, 1, "#ffffff");
+    _pxRect(ctx, x + 12, y + 4, 1, 1, "#ffffff");
+  }
+
+  // Acessório / Chapéu Sazonal na cabeça do Luquinhas!
+  if (theme === "christmas") {
+    // Gorrinho vermelho de Papai Noel com pompom branco!
+    _pxRect(ctx, x + 2, y - 2, 16, 2, "#ffffff");
+    _pxRect(ctx, x + 4, y - 6, 11, 4, "#ef4444");
+    _pxRect(ctx, x + 7, y - 9, 6, 3, "#dc2626");
+    _pxRect(ctx, x + 13, y - 8, 4, 4, "#ffffff");
+  } else if (theme === "halloween") {
+    // Chapéu roxo/preto de Bruxo
+    _pxRect(ctx, x, y - 2, 20, 2, "#1e1b4b");
+    _pxRect(ctx, x + 4, y - 4, 12, 2, "#f97316");
+    _pxRect(ctx, x + 5, y - 9, 10, 5, "#312e81");
+    _pxRect(ctx, x + 8, y - 12, 4, 3, "#312e81");
+  } else if (theme === "easter") {
+    // Orelhinhas fofas de Coelhinho da Páscoa
+    _pxRect(ctx, x + 4, y - 8, 4, 8, "#f8fafc");
+    _pxRect(ctx, x + 5, y - 6, 2, 5, "#f472b6");
+    _pxRect(ctx, x + 12, y - 8, 4, 8, "#f8fafc");
+    _pxRect(ctx, x + 13, y - 6, 2, 5, "#f472b6");
+  } else if (theme === "carnival") {
+    // Coroa / Adereço colorido de Carnaval
+    _pxRect(ctx, x + 4, y - 4, 12, 4, "#facc15");
+    _pxRect(ctx, x + 5, y - 7, 3, 3, "#ec4899");
+    _pxRect(ctx, x + 9, y - 8, 3, 4, "#22d3ee");
+    _pxRect(ctx, x + 13, y - 7, 3, 3, "#a855f7");
+  } else {
+    // Antena clássica com esfera brilhante
+    _pxRect(ctx, x + 9, y - 4, 2, 4, "#94a3b8");
+    _pxRect(ctx, x + 8, y - 6, 4, 3, "#22d3ee");
+  }
+
+  // Props de atividade na mão do robô
+  if (pose === "coffee") {
+    // Caneca de café quentinho na mão direita
+    _pxRect(ctx, x + 19, y + 11, 5, 6, "#ef4444");
+    _pxRect(ctx, x + 20, y + 7 - (Math.floor(t * 4) % 3), 2, 2, "#ffffff");
+  } else if (pose === "gaming") {
+    // Controle de videogame nas mãos
+    _pxRect(ctx, x + 6, y + 14, 8, 4, "#1e293b");
+    _pxRect(ctx, x + 11, y + 15, 2, 2, "#ef4444");
+  } else if (pose === "sleeping") {
+    // Partículas Zzz subindo
+    const zy = y - 6 - (Math.floor(t * 5) % 8);
+    _pxRect(ctx, x + 18, zy, 4, 1, "#38bdf8");
+    _pxRect(ctx, x + 19, zy + 1, 2, 1, "#38bdf8");
+    _pxRect(ctx, x + 18, zy + 2, 4, 1, "#38bdf8");
+  }
+}
+
 

@@ -315,6 +315,21 @@ function renderSnapshot(snap) {
   document.getElementById("routine-title").textContent = rout.title || "Ativo na Mesa";
   document.getElementById("routine-desc").textContent = rout.desc || "";
 
+  if (snap.house) {
+    window.APP_STATE.house = snap.house;
+    const hState = snap.house.state || {};
+    const hRoom = snap.house.current_room_info || {};
+    const hTheme = snap.house.active_theme_info || {};
+    const badgeEl = document.getElementById("house-hub-theme-badge");
+    if (badgeEl && hTheme.badge) {
+      badgeEl.textContent = `${hTheme.badge} • ${hRoom.emoji || "🏠"} ${hRoom.name || "Escritório"}`;
+    }
+    if (hState.current_room && hState.current_room !== "office") {
+      document.getElementById("routine-title").textContent = `${hRoom.emoji || "🏠"} Na Casinha: ${hRoom.name || ""}`;
+      document.getElementById("routine-desc").textContent = hState.activity_label || hState.away_message || "";
+    }
+  }
+
   // Pomodoro
   syncPomodoroUI(pomo);
 
@@ -856,6 +871,9 @@ function connectAppWebSocket() {
         if (msg.rpg) {
           window.APP_STATE.rpg = msg.rpg;
         }
+        if (msg.house) {
+          window.APP_STATE.house = msg.house;
+        }
         renderSnapshot(msg.data);
       } else if (msg.event === "state_update") {
         if (msg.unlocked) notifyUnlocked(msg.unlocked);
@@ -984,6 +1002,15 @@ function connectAppWebSocket() {
       } else if (msg.event === "rpg_audio" || msg.event === "rpg_audio_paused" || msg.event === "rpg_audio_stopped") {
         if (typeof window.onRpgAudioEvent === "function") {
           window.onRpgAudioEvent(msg);
+        }
+      } else if (msg.event === "house_update" && msg.house) {
+        window.APP_STATE.house = msg.house;
+        if (window.APP_STATE.snapshot) {
+          window.APP_STATE.snapshot.house = msg.house;
+          renderSnapshot(window.APP_STATE.snapshot);
+        }
+        if (typeof window.onHouseServerUpdate === "function") {
+          window.onHouseServerUpdate(msg);
         }
       }
     } catch (_) {}
