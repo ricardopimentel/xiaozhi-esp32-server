@@ -205,10 +205,7 @@ class RPGSessionManager:
                 return_narration=True,
             )
 
-            # 2. O Luquinhas cumprimenta seu parceiro no robô físico com sua VOZ NORMAL
-            await self._execute_companion_intro(campaign, gm_intro=gm_intro_text or "")
-
-            # 3. Transita para o turno do Player Humano para iniciar a 1ª rodada
+            # Transita diretamente para o turno do Jogador humano (Luquinhas é NPC silencioso)
             campaign.turn_phase = TurnPhase.PLAYER_TURN.value
             campaign.action_seq += 1
             self.store.save(campaign)
@@ -247,8 +244,7 @@ class RPGSessionManager:
                 return_narration=True,
             )
 
-            await self._execute_companion_intro(loaded, gm_intro=gm_recap or "Continuando nossa aventura!")
-
+            # Transita diretamente para o turno do Jogador humano (Luquinhas é NPC silencioso)
             loaded.turn_phase = TurnPhase.PLAYER_TURN.value
             loaded.action_seq += 1
             self.store.save(loaded)
@@ -260,41 +256,28 @@ class RPGSessionManager:
             }
 
     def _is_companion_called(self, text: str, comp_name: str) -> bool:
+        """Verifica se o jogador se dirigiu DIRETAMENTE ao Luquinhas (ele é NPC sem vez própria)."""
         if not text:
             return False
         clean = text.lower().strip()
         comp = (comp_name or "Luquinhas").lower().strip()
 
-        # Nome do companheiro ou variação (ex: "luquinhas", "luquinha")
+        # 1. Nome do companheiro explicitamente citado (ex: "luquinhas", "luquinha", ou nome da ficha)
         base_name = comp.rstrip("s")
         if re.search(rf"\b{re.escape(base_name)}(?:s)?\b", clean):
             return True
 
-        # Chamados explícitos ao parceiro/companheiro pedindo informação, ajuda em combate ou fuga
-        direct_calls = [
-            r"\bmeu companheiro\b",
-            r"\bcompanheiro\b",
-            r"\bme ajuda\b",
-            r"\bnos ajude\b",
-            r"\bajuda a gente\b",
-            r"\bajuda aí\b",
-            r"\bajude aqui\b",
-            r"\bme dá uma mão\b",
-            r"\bo que você acha\b",
-            r"\bo que acha\b",
-            r"\bvocê sabe\b",
-            r"\bvocê tem\b",
-            r"\busa sua magia\b",
-            r"\busa seu poder\b",
-            r"\busa sua habilidade\b",
-            r"\bpra gente fugir\b",
-            r"\bpara fugir\b",
-            r"\bna fuga\b",
-            r"\bna luta\b",
+        # 2. Referência direta ao robô ou ao companheiro em vocativo/pergunta direta
+        direct_npc_calls = [
+            r"\brob[oô]\b",
+            r"\bcompanheiro\s*[,:]",
+            r"\b(?:ei|fala|pergunto\s+(?:ao?|para)|chamo\s+o?|peço\s+ajuda\s+ao?)\s+companheiro\b",
+            r"\bcom\s+o\s+companheiro\b",
         ]
-        for pat in direct_calls:
+        for pat in direct_npc_calls:
             if re.search(pat, clean):
                 return True
+
         return False
 
     async def handle_player_input(
@@ -311,8 +294,38 @@ class RPGSessionManager:
         norm_lower = re.sub(r"\s+", " ", clean_text.lower())
         if any(p in norm_lower for p in VOICE_QUIT_PHRASES):
             return await self.save_and_quit(uid)
-        if any(p in norm_lower for p in VOICE_PASS_PHRASES):
+
+        # Frases explícitas em que o jogador pede a ajuda ou opinião do companheiro por voz
+        ask_companion_phrases = (
+            "sua vez luquinhas",
+            "vai luquinhas",
+            "aja luquinhas",
+            "fala luquinhas",
+            "ajuda luquinhas",
+            "sua vez robo",
+            "sua vez robô",
+            "fala robo",
+            "fala robô",
+            "ajuda robo",
+            "ajuda robô",
+        )
+        if any(p in norm_lower for p in ask_companion_phrases):
             return await self.handle_pass_turn(uid)
+
+        # Se o jogador disser "passo a vez" ou "não faço nada", ele apenas aguarda sem agir (Luquinhas NÃO fala!)
+        pass_action_phrases = (
+            "passo a vez",
+            "passar a vez",
+            "passa a vez",
+            "não faço nada",
+            "nao faco nada",
+            "fico parado",
+            "apenas observo",
+            "passo meu turno",
+            "passar o turno",
+        )
+        if any(p == norm_lower or norm_lower.startswith(p) for p in pass_action_phrases):
+            clean_text = "Passo a minha vez. Fico apenas observando a situação sem tomar nenhuma ação imediata."
 
         lock = self._get_lock(uid)
         async with lock:
