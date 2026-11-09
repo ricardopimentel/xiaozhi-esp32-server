@@ -5253,25 +5253,25 @@ let _phForceHouseView = false; // Permite espiar a casinha mesmo quando ele est�
 let _phReturnFaceTimer = null;
 
 const _PH_ROOM_DOORS = {
-  office: { doorX: 54, doorY: 138, entryY: 118, name: "Escritório" },
-  living_room: { doorX: 178, doorY: 138, entryY: 118, name: "Sala de Estar" },
-  kitchen: { doorX: 100, doorY: 208, entryY: 208, name: "Cozinha" },
-  bedroom: { doorX: 54, doorY: 280, entryY: 304, name: "Quarto" },
+  office: { doorX: 54, doorY: 136, entryY: 114, name: "Escritório" },
+  living_room: { doorX: 118, doorY: 84, entryY: 84, name: "Sala de Estar" },
+  kitchen: { doorX: 98, doorY: 208, entryY: 208, name: "Cozinha" },
+  bedroom: { doorX: 56, doorY: 278, entryY: 304, name: "Quarto" },
   bathroom: { doorX: 138, doorY: 352, entryY: 352, name: "Banheiro" },
 };
 
 const _PH_PET_SPOTS = [
   { x: 34, y: 94, room: "office" },
   { x: 80, y: 94, room: "office" },
-  { x: 146, y: 96, room: "living_room" },
-  { x: 206, y: 96, room: "living_room" },
-  { x: 50, y: 190, room: "corridor" },
-  { x: 50, y: 240, room: "corridor" },
-  { x: 130, y: 234, room: "kitchen" },
-  { x: 204, y: 234, room: "kitchen" },
-  { x: 78, y: 380, room: "bedroom" },
-  { x: 110, y: 380, room: "bedroom" },
-  { x: 188, y: 356, room: "bathroom" },
+  { x: 146, y: 102, room: "living_room" },
+  { x: 206, y: 102, room: "living_room" },
+  { x: 54, y: 170, room: "corridor" },
+  { x: 54, y: 240, room: "corridor" },
+  { x: 126, y: 210, room: "kitchen" },
+  { x: 170, y: 240, room: "kitchen" },
+  { x: 56, y: 310, room: "bedroom" },
+  { x: 112, y: 380, room: "bedroom" },
+  { x: 180, y: 360, room: "bathroom" },
 ];
 
 let _phBotPos = {
@@ -5513,17 +5513,6 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
     return pts;
   }
 
-  // 1. Passagem lateral entre Escritório e Sala de Estar no Piso 1
-  if (
-    (startRoom === "office" && endRoom === "living_room") ||
-    (startRoom === "living_room" && endRoom === "office")
-  ) {
-    pts.push({ x: startRoom === "office" ? 104 : 132, y: 82 });
-    pts.push({ x: startRoom === "office" ? 132 : 104, y: 82 });
-    pts.push({ x: toX, y: toY });
-    return pts;
-  }
-
   // 2. Passagem DIRETA DA SUÍTE entre Quarto e Banheiro no Piso 3 (porta interna privativa!)
   if (
     (startRoom === "bedroom" && endRoom === "bathroom") ||
@@ -5535,23 +5524,53 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
     return pts;
   }
 
-  // 3. Circulação pelos andares através do Hall / Corredor Central (x = 54)
-  const dFrom = _PH_ROOM_DOORS[startRoom];
-  const dTo = _PH_ROOM_DOORS[endRoom];
-  if (dFrom) {
-    pts.push({ x: dFrom.doorX, y: dFrom.entryY });
-    pts.push({ x: dFrom.doorX, y: dFrom.doorY });
-  } else {
-    pts.push({ x: 54, y: fromY });
+  // Saída ordenada do cômodo de origem em direção ao corredor central
+  if (startRoom === "bathroom") {
+    pts.push({ x: 148, y: 352 });
+    pts.push({ x: 126, y: 352 });
+    pts.push({ x: 56, y: 304 });
+    pts.push({ x: 56, y: 278 });
+  } else if (startRoom === "living_room") {
+    pts.push({ x: 132, y: 84 });
+    pts.push({ x: 104, y: 84 });
+    pts.push({ x: 54, y: 114 });
+    pts.push({ x: 54, y: 136 });
+  } else if (startRoom === "office") {
+    pts.push({ x: 54, y: 114 });
+    pts.push({ x: 54, y: 136 });
+  } else if (startRoom === "kitchen") {
+    pts.push({ x: 120, y: 208 });
+    pts.push({ x: 98, y: 208 });
+  } else if (startRoom === "bedroom") {
+    pts.push({ x: 56, y: 304 });
+    pts.push({ x: 56, y: 278 });
   }
 
-  // Ponto de transição do corredor central
+  // Ponto de transição pelo Corredor Central (x = 54)
   pts.push({ x: 54, y: 208 });
 
-  if (dTo) {
-    pts.push({ x: dTo.doorX, y: dTo.doorY });
-    pts.push({ x: dTo.doorX, y: dTo.entryY });
+  // Entrada ordenada no cômodo de destino a partir do corredor
+  if (endRoom === "office") {
+    pts.push({ x: 54, y: 136 });
+    pts.push({ x: 54, y: 114 });
+  } else if (endRoom === "living_room") {
+    pts.push({ x: 54, y: 136 });
+    pts.push({ x: 54, y: 114 });
+    pts.push({ x: 104, y: 84 });
+    pts.push({ x: 132, y: 84 });
+  } else if (endRoom === "kitchen") {
+    pts.push({ x: 98, y: 208 });
+    pts.push({ x: 120, y: 208 });
+  } else if (endRoom === "bedroom") {
+    pts.push({ x: 56, y: 278 });
+    pts.push({ x: 56, y: 304 });
+  } else if (endRoom === "bathroom") {
+    pts.push({ x: 56, y: 278 });
+    pts.push({ x: 56, y: 304 });
+    pts.push({ x: 126, y: 352 });
+    pts.push({ x: 148, y: 352 });
   }
+
   pts.push({ x: toX, y: toY });
   return pts;
 }
@@ -6066,6 +6085,10 @@ function renderPixelHouseUI() {
 window.onPixelHouseObjectClicked = function (roomId, objId) {
   haptic(20);
   movePixelHouseRoom(roomId, objId);
+  if (objId === "nightstand" || objId === "bedside_lamp") {
+    window.sendHaLightToggle();
+    return;
+  }
   if (["fridge", "sink_mirror", "cabinet", "console_tv", "google_home", "ac_thermostat"].includes(objId)) {
     setTimeout(() => {
       window.openMiamiNightsMenu(objId);
@@ -6309,6 +6332,35 @@ window.playPlaylistOnTarget = async function (url, entityId) {
     await apiPost("/api/app/ha/media/play", { entity_id: entityId, url: url });
   } catch (err) {
     console.warn("Erro ao enviar playlist:", err);
+  }
+};
+
+window.sendHaLightToggle = async function (entityId = null) {
+  haptic(25);
+  if (typeof showToast === "function") {
+    showToast("💡 Alternando luz do quarto no Home Assistant...");
+  }
+  try {
+    const res = await fetch("/api/app/ha/light/control", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "toggle", entity_id: entityId || "light.pendente3" })
+    });
+    const data = await res.json();
+    if (data.success || data.ok) {
+      if (typeof showToast === "function") {
+        showToast(data.message || (data.is_on ? "💡 Luz do quarto acesa!" : "💡 Luz do quarto apagada!"));
+      }
+    } else {
+      if (typeof showToast === "function") {
+        showToast("⚠️ " + (data.error || "Não foi possível controlar a luz"), "warning");
+      }
+    }
+  } catch (err) {
+    console.error("sendHaLightToggle erro:", err);
+    if (typeof showToast === "function") {
+      showToast("⚠️ Erro de rede ao comunicar com Home Assistant", "error");
+    }
   }
 };
 
@@ -6810,8 +6862,15 @@ function drawPixelHouseScene(ctx, t) {
     isHw ? "#2d122b" : "#7c5841",
     isHw ? "#230d21" : "#6f4d38"
   );
-  _pxRect(ctx, 4, 280, 132, 16, topWallCol);
-  _pxRect(ctx, 4, 294, 132, 2, topWallTrim);
+  // Parede superior do quarto dividida para abrir o vão da porta do corredor (x: 46..68)
+  _pxRect(ctx, 4, 280, 42, 16, topWallCol);
+  _pxRect(ctx, 4, 294, 42, 2, topWallTrim);
+  _pxRect(ctx, 68, 280, 68, 16, topWallCol);
+  _pxRect(ctx, 68, 294, 68, 2, topWallTrim);
+  // Vão de passagem do corredor para o quarto aberto com batentes e soleira limpa
+  _pxRect(ctx, 45, 274, 1, 22, wallFill);
+  _pxRect(ctx, 68, 274, 1, 22, wallFill);
+  _pxRect(ctx, 46, 294, 22, 2, doorSill);
 
   // PISO 3 (Inferior): Banheiro da Suíte (x: 140..236, y: 280..422)
   _drawTiledFloor(
@@ -6832,24 +6891,25 @@ function drawPixelHouseScene(ctx, t) {
   const wallFill = isHw ? "#090412" : "#0f172a";
   const doorSill = isHw ? "#581c87" : "#94a3b8";
 
-  // Parede entre Escritório e Sala (x = 116..120) com porta lateral em y = 74..92
+  // Parede entre Escritório e Sala (x = 116..120) com porta lateral em y = 74..94
   _pxRect(ctx, 116, 4, 4, 70, wallFill);
-  _pxRect(ctx, 116, 74, 4, 18, doorSill);
-  _pxRect(ctx, 116, 92, 4, 42, wallFill);
+  _pxRect(ctx, 116, 74, 4, 20, doorSill);
+  _pxRect(ctx, 116, 94, 4, 40, wallFill);
 
-  // Parede divisória do Piso 1 (y = 134..140) com portas/escadas para o Piso 2
+  // Parede divisória do Piso 1 (y = 134..140): escada no Escritório (x: 44..66) e parede contínua na Sala
   _pxRect(ctx, 4, 134, 232, 6, wallFill);
-  _pxRect(ctx, 44, 134, 20, 6, doorSill);
-  _pxRect(ctx, 168, 134, 20, 6, doorSill);
+  _pxRect(ctx, 44, 134, 22, 6, doorSill);
 
-  // Parede entre Corredor e Cozinha (x = 96..100) com porta de acesso em y = 196..220
-  _pxRect(ctx, 96, 140, 4, 56, wallFill);
-  _pxRect(ctx, 96, 196, 4, 24, doorSill);
-  _pxRect(ctx, 96, 220, 4, 54, wallFill);
+  // Parede entre Corredor e Cozinha (x = 96..100) com amplo arco arquitetônico em y = 194..224
+  _pxRect(ctx, 96, 140, 4, 54, wallFill);
+  _pxRect(ctx, 94, 193, 8, 2, wallFill);
+  _pxRect(ctx, 96, 194, 4, 30, doorSill);
+  _pxRect(ctx, 94, 224, 8, 2, wallFill);
+  _pxRect(ctx, 96, 226, 4, 48, wallFill);
 
-  // Parede divisória do Piso 2 (y = 274..280) com descida para a Suíte
+  // Parede divisória do Piso 2 (y = 274..280) com descida aberta para o Quarto da Suíte
   _pxRect(ctx, 4, 274, 232, 6, wallFill);
-  _pxRect(ctx, 44, 274, 20, 6, doorSill);
+  _pxRect(ctx, 46, 274, 22, 6, doorSill);
 
   // Parede interna da SUÍTE entre Quarto e Banheiro (x = 136..140) com PORTA DIRETA DA SUÍTE em y = 340..364!
   _pxRect(ctx, 136, 280, 4, 60, wallFill);
@@ -7103,62 +7163,70 @@ function drawPixelHouseScene(ctx, t) {
   // ==========================================================================
   // 6. CÔMODO 4: QUARTO DO LUQUINHAS (Piso 3 Inferior-Left: x 4..136, y 280..422)
   // ==========================================================================
-  // Cama King de Casal & Recarga (x: 30..74, y: 334..384)
-  _drawCarpet(ctx, 24, 332, 58, 56, isHw ? "#3b0764" : "#312e81", rugBorder);
-  _pxRect(ctx, 30, 334, 46, 50, "#451a03");
-  _pxRect(ctx, 32, 336, 42, 5, "#78350f");
-  _pxRect(ctx, 33, 341, 40, 13, "#f8fafc");
-  _pxRect(ctx, 35, 343, 16, 8, "#cbd5e1");
-  _pxRect(ctx, 36, 344, 14, 6, "#ffffff");
-  _pxRect(ctx, 55, 343, 16, 8, "#cbd5e1");
-  _pxRect(ctx, 56, 344, 14, 6, "#ffffff");
-  const quiltCol = theme === "christmas" ? "#dc2626" : isHw ? "#7e22ce" : theme === "easter" ? "#ec4899" : "#0284c7";
-  _pxRect(ctx, 33, 352, 40, 30, quiltCol);
-  _pxRect(ctx, 33, 352, 40, 5, isHw ? "#f97316" : "#fbbf24");
-
-  // Criado-mudo com Abajur e Diário Secreto (x: 10..26, y: 346..366)
-  _pxRect(ctx, 10, 346, 16, 18, "#451a03");
-  _pxRect(ctx, 12, 348, 12, 14, "#fde047");
-  _pxRect(ctx, 15, 351, 6, 6, "#fef08a");
-
-  // Guarda-Roupa & Espelho no Quarto (x: 90..118, y: 294..318)
-  _pxRect(ctx, 90, 294, 28, 22, "#451a03");
-  _pxRect(ctx, 92, 296, 12, 17, "#78350f");
-  _pxRect(ctx, 105, 296, 11, 17, "#38bdf8");
-  _pxRect(ctx, 107, 298, 3, 12, "#e0f2fe");
-
-  // Ar-Condicionado Split & Termostato na parede superior do Quarto (x: 38..66, y: 284..296)
-  _pxRect(ctx, 38, 284, 28, 11, "#334155");
-  _pxRect(ctx, 39, 285, 26, 9, "#f8fafc");
-  _pxRect(ctx, 42, 291, 20, 2, "#94a3b8");
-  _pxRect(ctx, 58, 286, 5, 4, "#0f172a");
-  _pxRect(ctx, 59, 287, 3, 2, "#22d3ee");
+  // Ar-Condicionado Split & Termostato (Montado na parede superior direita, x: 88..116, y: 282..294 - LONGE DA PORTA!)
+  _pxRect(ctx, 88, 282, 26, 11, "#334155");
+  _pxRect(ctx, 89, 283, 24, 9, "#f8fafc");
+  _pxRect(ctx, 91, 289, 20, 2, "#94a3b8");
+  _pxRect(ctx, 107, 284, 5, 4, "#0f172a");
+  _pxRect(ctx, 108, 285, 3, 2, "#22d3ee");
   const acBreeze = Math.floor(t * 4) % 3;
-  _pxRect(ctx, 44 + acBreeze * 4, 294, 3, 2, "rgba(56, 189, 248, 0.7)");
+  _pxRect(ctx, 94 + acBreeze * 4, 292, 3, 2, "rgba(56, 189, 248, 0.7)");
 
-  // GOOGLE HOME SPEAKER no Quarto (x: 104..128, y: 342..370)
-  _pxRect(ctx, 104, 350, 24, 18, "#451a03");
-  _pxRect(ctx, 106, 352, 20, 14, "#78350f");
-  _pxRect(ctx, 108, 354, 16, 10, "#b45309");
+  // Guarda-Roupa & Espelho no Quarto (x: 106..130, y: 308..330)
+  _pxRect(ctx, 106, 308, 24, 22, "#451a03");
+  _pxRect(ctx, 108, 310, 10, 18, "#78350f");
+  _pxRect(ctx, 119, 310, 9, 18, "#38bdf8");
+  _pxRect(ctx, 120, 312, 2, 13, "#e0f2fe");
 
-  // Base acústica cinza + corpo branco cônico do Google Home
-  _pxRect(ctx, 110, 348, 12, 8, "#334155");
-  _pxRect(ctx, 111, 349, 10, 6, "#1e293b");
-  _pxRect(ctx, 110, 338, 12, 10, "#f8fafc");
-  _pxRect(ctx, 111, 336, 10, 4, "#ffffff");
+  // Cama King de Casal & Recarga Centralizada (x: 36..78, y: 338..388)
+  _drawCarpet(ctx, 30, 334, 54, 54, isHw ? "#3b0764" : "#312e81", rugBorder);
+  _pxRect(ctx, 36, 336, 42, 50, "#451a03");
+  _pxRect(ctx, 38, 338, 38, 5, "#78350f");
+  _pxRect(ctx, 39, 343, 16, 7, "#f8fafc");
+  _pxRect(ctx, 40, 344, 14, 5, "#ffffff");
+  _pxRect(ctx, 59, 343, 16, 7, "#f8fafc");
+  _pxRect(ctx, 60, 344, 14, 5, "#ffffff");
+  const quiltCol = theme === "christmas" ? "#dc2626" : isHw ? "#7e22ce" : theme === "easter" ? "#ec4899" : "#0284c7";
+  _pxRect(ctx, 38, 352, 38, 32, quiltCol);
+  _pxRect(ctx, 38, 352, 38, 4, isHw ? "#f97316" : "#fbbf24");
 
-  // 4 LEDs Google (Azul, Vermelho, Amarelo, Verde)
+  // Criado-Mudo Esquerdo com ABAJUR INTELIGENTE (Home Assistant) (x: 18..32, y: 350..368)
+  _pxRect(ctx, 18, 352, 14, 16, "#451a03");
+  _pxRect(ctx, 19, 353, 12, 14, "#78350f");
+  _pxRect(ctx, 23, 357, 4, 1, "#fbbf24");
+
+  const isBedLightOn = Boolean(window.APP_STATE && window.APP_STATE.house && window.APP_STATE.house.state && window.APP_STATE.house.state.bedroom_light_on);
+  // Base e haste do abajur
+  _pxRect(ctx, 22, 350, 6, 2, "#64748b");
+  _pxRect(ctx, 24, 345, 2, 5, "#94a3b8");
+  // Cúpula iluminada do abajur
+  _pxRect(ctx, 20, 337, 10, 8, isBedLightOn ? "#fde047" : "#cbd5e1");
+  _pxRect(ctx, 22, 335, 6, 2, isBedLightOn ? "#fef08a" : "#e2e8f0");
+  if (isBedLightOn) {
+    _pxRect(ctx, 16, 333, 18, 18, "rgba(253, 224, 71, 0.22)");
+  }
+
+  // Criado-Mudo Direito com MINI GOOGLE HOME (Delicado 8x9 px) (x: 82..96, y: 350..368)
+  _pxRect(ctx, 82, 352, 14, 16, "#451a03");
+  _pxRect(ctx, 83, 353, 12, 14, "#78350f");
+  _pxRect(ctx, 87, 357, 4, 1, "#fbbf24");
+
+  // Mini Google Home Speaker
+  _pxRect(ctx, 86, 349, 6, 2, "#475569");
+  _pxRect(ctx, 85, 344, 8, 5, "#f8fafc");
+  _pxRect(ctx, 86, 342, 6, 2, "#ffffff");
+  // 4 Micro-LEDs Google (Azul, Vermelho, Amarelo, Verde)
   const ghGlow = Math.floor(t * 4) % 4;
-  _pxRect(ctx, 112, 337, 2, 2, ghGlow === 0 ? "#60a5fa" : "#3b82f6");
-  _pxRect(ctx, 114, 337, 2, 2, ghGlow === 1 ? "#f87171" : "#ef4444");
-  _pxRect(ctx, 116, 337, 2, 2, ghGlow === 2 ? "#fde047" : "#fbbc05");
-  _pxRect(ctx, 118, 337, 2, 2, ghGlow === 3 ? "#4ade80" : "#22c55e");
+  _pxRect(ctx, 86, 342, 1, 1, ghGlow === 0 ? "#60a5fa" : "#3b82f6");
+  _pxRect(ctx, 88, 342, 1, 1, ghGlow === 1 ? "#f87171" : "#ef4444");
+  _pxRect(ctx, 89, 342, 1, 1, ghGlow === 2 ? "#fde047" : "#fbbc05");
+  _pxRect(ctx, 91, 342, 1, 1, ghGlow === 3 ? "#4ade80" : "#22c55e");
 
   const ghHasMusic = (window.APP_STATE && window.APP_STATE.islandStack && window.APP_STATE.islandStack.some(s => s.type === "home_music" && s.state === "playing"));
   if (ghHasMusic) {
-    const ghNoteY = 330 - (Math.floor(t * 4) % 5);
-    _pxRect(ctx, 115, ghNoteY, 3, 3, "#a855f7");
-    _pxRect(ctx, 120, ghNoteY + 2, 2, 2, "#38bdf8");
+    const ghNoteY = 336 - (Math.floor(t * 4) % 4);
+    _pxRect(ctx, 88, ghNoteY, 2, 2, "#a855f7");
+    _pxRect(ctx, 92, ghNoteY + 1, 1, 1, "#38bdf8");
   }
 
   _drawPottedPlant(ctx, 8, 404, 0, isHw);

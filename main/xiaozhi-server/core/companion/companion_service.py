@@ -2326,6 +2326,67 @@ class CompanionService:
                 pass
         return {"success": False, "error": f"Não foi possível executar {action} em {entity_id}."}
 
+    async def ha_control_light(self, entity_id: Optional[str] = None, action: str = "toggle") -> Dict[str, Any]:
+        """Controla luzes ou interruptor do quarto via Home Assistant REST API."""
+        base_url, api_key = self.get_ha_credentials()
+        if not base_url or not api_key:
+            return {"success": False, "error": "Home Assistant não configurado."}
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+
+        target_entity = entity_id
+        if not target_entity or target_entity in ("default", "quarto", "bedroom", "abajur"):
+            target_entity = "light.pendente3"
+
+        act_clean = str(action or "toggle").lower().strip()
+        service_name = "toggle"
+        if act_clean in ("turn_on", "on", "ligar"):
+            service_name = "turn_on"
+        elif act_clean in ("turn_off", "off", "desligar"):
+            service_name = "turn_off"
+
+        domain = "light" if target_entity.startswith("light.") else "switch" if target_entity.startswith("switch.") else "homeassistant"
+        url = f"{base_url}/api/services/{domain}/{service_name}"
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.0)) as client:
+                resp = await client.post(url, headers=headers, json={"entity_id": target_entity})
+                if resp.status_code == 200:
+                    state_res = await client.get(f"{base_url}/api/states/{target_entity}", headers=headers)
+                    new_state = "on" if service_name == "turn_on" else "off" if service_name == "turn_off" else "unknown"
+                    if state_res.status_code == 200:
+                        new_state = state_res.json().get("state", new_state)
+                    is_on = (new_state == "on")
+                    if hasattr(self, "house_manager") and self.house_manager:
+                        self.house_manager.state["bedroom_light_on"] = is_on
+                        await self.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+                    return {
+                        "success": True,
+                        "state": new_state,
+                        "is_on": is_on,
+                        "entity_id": target_entity,
+                        "message": f"Luz do quarto {'ligada' if is_on else 'desligada'}!"
+                    }
+                else:
+                    logger.bind(tag=TAG).warning(f"HA Light HTTP {resp.status_code}: {resp.text}")
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Erro ao chamar HA Light (usando fallback local): {e}")
+
+        # Fallback local se HA offline ou indisponível
+        current_on = False
+        if hasattr(self, "house_manager") and self.house_manager:
+            current_on = bool(self.house_manager.state.get("bedroom_light_on", False))
+            new_on = not current_on if service_name == "toggle" else (service_name == "turn_on")
+            self.house_manager.state["bedroom_light_on"] = new_on
+            await self.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+            return {
+                "success": True,
+                "simulated": True,
+                "is_on": new_on,
+                "state": "on" if new_on else "off",
+                "entity_id": target_entity,
+                "message": f"💡 Luz do quarto {'acesa' if new_on else 'apagada'}!"
+            }
+        return {"success": False, "error": "Não foi possível controlar iluminação"}
+
     def get_playlists(self, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
         prof = self.get_profile(user_id=user_id)
         pls = prof.get("playlists")

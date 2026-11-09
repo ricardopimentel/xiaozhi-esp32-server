@@ -89,6 +89,7 @@ class CompanionHandler:
             ("POST", "/api/app/bot/transfer_coins", self.handle_post_bot_transfer_coins),
             ("GET", "/api/app/bot/expenses", self.handle_get_bot_expenses),
             ("POST", "/api/app/ha/climate/control", self.handle_post_ha_climate_control),
+            ("POST", "/api/app/ha/light/control", self.handle_post_ha_light_control),
             ("POST", "/api/app/interact", self.handle_post_interact),
             ("POST", "/api/app/timer", self.handle_post_timer),
             ("GET", "/api/app/ha/shopping_list", self.handle_get_ha_shopping_list),
@@ -1118,6 +1119,14 @@ class CompanionHandler:
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"Erro ao chamar HA Climate: {e}")
             return self._json({"success": True, "simulated": True, "message": f"❄️ Ar-condicionado {desc_action} (modo local)", "action": action, "temperature": target_temp})
+
+    async def handle_post_ha_light_control(self, request: web.Request) -> web.Response:
+        body = await self._read_body(request)
+        entity_id = body.get("entity_id")
+        action = body.get("action", "toggle")
+        res = await self.service.ha_control_light(entity_id=entity_id, action=action)
+        return self._json(res)
+
 
 
 
