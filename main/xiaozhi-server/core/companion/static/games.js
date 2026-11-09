@@ -5513,6 +5513,17 @@ function _buildHousePath(fromX, fromY, fromRoom, toX, toY, toRoom) {
     return pts;
   }
 
+  // 1. Passagem lateral entre Escritório e Sala de Estar no Piso 1
+  if (
+    (startRoom === "office" && endRoom === "living_room") ||
+    (startRoom === "living_room" && endRoom === "office")
+  ) {
+    pts.push({ x: startRoom === "office" ? 104 : 132, y: 84 });
+    pts.push({ x: startRoom === "office" ? 132 : 104, y: 84 });
+    pts.push({ x: toX, y: toY });
+    return pts;
+  }
+
   // 2. Passagem DIRETA DA SUÍTE entre Quarto e Banheiro no Piso 3 (porta interna privativa!)
   if (
     (startRoom === "bedroom" && endRoom === "bathroom") ||
@@ -6562,8 +6573,12 @@ function startPixelHouseLoop() {
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.imageSmoothingEnabled = false;
-      updatePixelHouseSimulation(dt, now / 1000);
-      drawPixelHouseScene(ctx, now / 1000);
+      try {
+        updatePixelHouseSimulation(dt, now / 1000);
+        drawPixelHouseScene(ctx, now / 1000);
+      } catch (renderErr) {
+        console.error('Erro no ciclo de animação da casinha:', renderErr);
+      }
     }
     _phAnimRaf = requestAnimationFrame(frame);
   }
@@ -6797,6 +6812,8 @@ function drawPixelHouseScene(ctx, t) {
   const rugBorder = isHw ? "#f97316" : "#fbbf24";
   const topWallCol = isHw ? "#2e1065" : "#cbd5e1";
   const topWallTrim = isHw ? "#f97316" : "#64748b";
+  const wallFill = isHw ? "#090412" : "#0f172a";
+  const doorSill = isHw ? "#581c87" : "#94a3b8";
 
   // ==========================================================================
   // 1. PISOS QUADRICULADOS TOP-DOWN (Planta 9:16 Vertical em 3 Pisos)
@@ -6888,8 +6905,7 @@ function drawPixelHouseScene(ctx, t) {
   // ==========================================================================
   // 2. PAREDES INTERNAS, ESCADAS E ABERTURAS DE PORTAS
   // ==========================================================================
-  const wallFill = isHw ? "#090412" : "#0f172a";
-  const doorSill = isHw ? "#581c87" : "#94a3b8";
+  // (wallFill e doorSill declarados no topo)
 
   // Parede entre Escritório e Sala (x = 116..120) com porta lateral em y = 74..94
   _pxRect(ctx, 116, 4, 4, 70, wallFill);
