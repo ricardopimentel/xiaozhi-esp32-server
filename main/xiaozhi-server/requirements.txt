@@ -23,7 +23,7 @@ loguru
 requests
 cozepy
 mem0ai
-powermem>=0.3.1
+powermem>=1.1.7
 bs4
 modelscope
 sherpa_onnx
