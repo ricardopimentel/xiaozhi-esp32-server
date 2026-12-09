@@ -46,6 +46,7 @@ class ProactiveService:
         self.console_handler = console_handler
         self.config_file = os.path.join(self.data_dir, "proactive_config.json")
         self.events_file = os.path.join(self.data_dir, "proactive_events.json")
+        self.vitals_file = os.path.join(self.data_dir, "tamagotchi_vitals.json")
         self._lock = threading.Lock()
         self._running_task = None
         self._is_triggering = False
@@ -79,6 +80,7 @@ class ProactiveService:
         }
 
         self._ensure_files()
+        self._load_vitals()
 
     def _ensure_files(self):
         os.makedirs(self.data_dir, exist_ok=True)
@@ -89,6 +91,45 @@ class ProactiveService:
             if not os.path.exists(self.events_file):
                 with open(self.events_file, "w", encoding="utf-8") as f:
                     json.dump([], f, ensure_ascii=False, indent=2)
+            if not os.path.exists(self.vitals_file):
+                default_vitals = {
+                    "hunger": 85,
+                    "playfulness": 75,
+                    "health": 100,
+                    "bond_points": 45,
+                    "is_sick": False,
+                    "updated_at": time.time(),
+                }
+                with open(self.vitals_file, "w", encoding="utf-8") as f:
+                    json.dump(default_vitals, f, ensure_ascii=False, indent=2)
+
+    def _load_vitals(self):
+        try:
+            if os.path.exists(self.vitals_file):
+                with open(self.vitals_file, "r", encoding="utf-8") as f:
+                    v = json.load(f)
+                if isinstance(v, dict):
+                    for k in ("hunger", "playfulness", "health", "bond_points", "is_sick"):
+                        if k in v:
+                            self.robot_state[k] = v[k]
+        except Exception as e:
+            logger.bind(tag=TAG).debug(f"Falha ao carregar vitals: {e}")
+
+    def _save_vitals(self):
+        with self._lock:
+            try:
+                v = {
+                    "hunger": self.robot_state.get("hunger", 85),
+                    "playfulness": self.robot_state.get("playfulness", 75),
+                    "health": self.robot_state.get("health", 100),
+                    "bond_points": self.robot_state.get("bond_points", 45),
+                    "is_sick": self.robot_state.get("is_sick", False),
+                    "updated_at": time.time(),
+                }
+                with open(self.vitals_file, "w", encoding="utf-8") as f:
+                    json.dump(v, f, ensure_ascii=False, indent=2)
+            except Exception as e:
+                logger.bind(tag=TAG).debug(f"Falha ao salvar vitals: {e}")
 
     def get_config(self) -> Dict[str, Any]:
         with self._lock:
@@ -158,8 +199,16 @@ class ProactiveService:
             from core.companion.companion_service import get_companion_service
             comp = get_companion_service(self.data_dir)
             hm = getattr(comp, "house_manager", None)
-            if hm:
+            if hm and getattr(hm, "state", None):
                 return int(hm.state.get("bot_wallet", 0))
+        except Exception:
+            pass
+        try:
+            house_file = os.path.join(self.data_dir, "companion_house.json")
+            if os.path.exists(house_file):
+                with open(house_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    return int(data.get("bot_wallet", 0))
         except Exception:
             pass
         return 0
@@ -235,18 +284,9 @@ class ProactiveService:
         elif "ambiente está escuro" not in system_prompt and self.robot_state.get("light_percent", 80) < 15:
             self.robot_state["light_percent"] = 80
 
-        # Fome
-        if "[FOME CRÍTICA]" in system_prompt:
-            self.robot_state["hunger"] = min(self.robot_state.get("hunger", 20), 18)
-        elif "[FOME MODERADA]" in system_prompt:
-            self.robot_state["hunger"] = 40
-        elif "[BARRIGA CHEIA]" in system_prompt:
-            self.robot_state["hunger"] = max(self.robot_state.get("hunger", 80), 75)
-
-        # Saúde e diversão
-        self.robot_state["is_sick"] = "[DOENTE]" in system_prompt
-        if "[ENTEDIADO]" in system_prompt:
-            self.robot_state["playfulness"] = min(self.robot_state.get("playfulness", 25), 25)
+        # Fome, Saúde e Diversão são gerenciados de forma contínua e persistente
+        # pelo servidor (tamagotchi_vitals.json e CompanionService), evitando que tags
+        # de exemplo do prompt sobrescrevam os sinais vitais reais do robô.
 
         # Vínculo
         m_vinc = re.search(r"\((-?\d+) pontos\)", system_prompt)
@@ -305,9 +345,24 @@ class ProactiveService:
             if raw_json:
                 data = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
                 if isinstance(data, dict):
-                    self.robot_state.update(data)
+                    # Filtra atributos virtuais de Tamagotchi (fome, saúde, diversão, etc.)
+                    # que são controlados e persistidos pelo servidor e vêm zerados do firmware do robô
+                    tamagotchi_virtual_keys = {"hunger", "playfulness", "health", "bond_points", "is_sick"}
+                    hw_data = {k: v for k, v in data.items() if k not in tamagotchi_virtual_keys}
+                    self.robot_state.update(hw_data)
                     self.robot_state["connected"] = True
                     self.robot_state["last_seen"] = int(time.time() * 1000)
+
+                    # Notifica a casinha imediatamente sobre o sensor de luz física
+                    if "light_percent" in data:
+                        try:
+                            from core.companion.companion_service import get_companion_service
+                            _cs = get_companion_service()
+                            _hm = getattr(_cs, "house_manager", None)
+                            if _hm:
+                                asyncio.create_task(_hm.check_light_and_sleep(data["light_percent"]))
+                        except Exception:
+                            pass
                     # Mantém a atividade da conexão viva enquanto monitora
                     conn.last_activity_time = time.time() * 1000
 
@@ -441,7 +496,7 @@ class ProactiveService:
                 if bot_wallet >= 10:
                     needs.append(f"fome ({fome}%), mas você tem {bot_wallet} BotCoins na sua carteira — comente com o {speaker} que vai até a cozinha lanchar na geladeira por conta própria com suas próprias moedas!")
                 else:
-                    needs.append(f"muita fome crítica ({fome}%) e sua carteira está ZERADA ({bot_wallet} BotCoins) — peça para o {speaker} transferir uma mesada em BotCoins ou dar comida!")
+                    needs.append(f"muita fome crítica ({fome}%) e sua carteira está zerada ({bot_wallet} BotCoins) — peça para o {speaker} transferir uma mesada em BotCoins ou dar comida!")
             if diversao <= 25:
                 needs.append(f"muito tédio ({diversao}% de diversão) — peça para brincar ou conversar")
             if doente:
@@ -449,6 +504,7 @@ class ProactiveService:
             needs_str = ", ".join(needs) if needs else "carente de atenção e precisando de cuidados"
             return (
                 base_ctx
+                + f"ATENÇÃO FINANCEIRA: Você possui atualmente {bot_wallet} BotCoins na sua própria carteira.\n"
                 + f"MOTIVO: Você está sentindo {needs_str}. "
                 f"Chame o {speaker} pelo nome por iniciativa própria e expresse o que está sentindo com sua personalidade ({pers})! Máximo 2 a 3 frases."
             )
@@ -476,6 +532,11 @@ class ProactiveService:
             return False
         if getattr(conn, "client_is_speaking", False) or getattr(conn, "client_have_voice", False):
             return True
+        if getattr(conn, "is_companion_turn", False) or getattr(conn, "is_proactive_turn", False):
+            return True
+        arc = getattr(conn, "audio_rate_controller", None)
+        if arc and hasattr(arc, "queue_empty_event") and not arc.queue_empty_event.is_set():
+            return True
         tts = getattr(conn, "tts", None)
         if tts is not None:
             tq = getattr(tts, "tts_text_queue", None)
@@ -484,6 +545,13 @@ class ProactiveService:
                 return True
             if aq is not None and not aq.empty():
                 return True
+        try:
+            from core.companion.companion_service import get_companion_service
+            cs = get_companion_service()
+            if cs and getattr(cs, "_is_speaking_now", False):
+                return True
+        except Exception:
+            pass
         return False
 
     def is_game_active(self) -> bool:
@@ -512,13 +580,16 @@ class ProactiveService:
             return False
 
         now = time.time()
-        # Intervalo mínimo global entre quaisquer gatilhos automáticos para nunca atropelar o TTS
-        if now - self.last_any_trigger_time < 45:
-            return False
-
-        cooldown_sec = max(1, int(cfg.get("cooldown_minutes", 15))) * 60
-        if event_type == "shock":
-            cooldown_sec = 60  # Choque físico tem cooldown curto de 1 minuto
+        # Para eventos físicos imediatos de contato (choque ou carinho), intervalo mínimo curto de 8s
+        if event_type in ("shock", "pet"):
+            if now - self.last_any_trigger_time < 8:
+                return False
+            cooldown_sec = 15  # Cooldown curto de 15s para contato físico
+        else:
+            # Intervalo mínimo global entre quaisquer outros gatilhos automáticos
+            if now - self.last_any_trigger_time < 45:
+                return False
+            cooldown_sec = max(1, int(cfg.get("cooldown_minutes", 15))) * 60
 
         last_t = self.last_trigger_times.get(event_type, 0)
         if now - last_t < cooldown_sec:
@@ -664,6 +735,51 @@ class ProactiveService:
 
             logger.bind(tag=TAG).info(f"Disparando iniciativa proativa [{event_type}] para '{speaker}' (Na mesa: {active_conn is not None})")
 
+            # PRIORIDADE: Sincroniza cômodo e visor LCD conforme o tipo do evento proativo
+            try:
+                from core.companion.companion_service import get_companion_service
+                _comp = get_companion_service()
+                _hm = getattr(_comp, "house_manager", None)
+                if _hm:
+                    if event_type == "lights_off":
+                        # REGRA 3 & 4: Quando a luz apaga, se não estiver em jogo, vai para a cama dormir
+                        # (sem puxar de volta para o escritório!).
+                        if not _hm.is_user_playing_game():
+                            _hm.mark_active_reaction(duration_sec=8.0)
+                            await _hm.clear_lcd_away_sign(fallback_emotion="sleepy", reaction_duration_sec=8.0)
+                            if _hm.state.get("current_room") != "bedroom" or _hm.state.get("current_object") != "bed":
+                                await _hm.move_to_room(
+                                    "bedroom",
+                                    object_id="bed",
+                                    reason="sleep_night",
+                                    custom_bubble="😴 Escureceu! Indo pra caminha dormir... Zzz",
+                                )
+                            _hm.state["is_sleeping"] = True
+                    elif event_type == "lights_on":
+                        # REGRA 5: Quando a luz acende, acorda, mostra aviso rápido de ida ao PC e volta ao escritório
+                        await _hm.wake_up_and_go_to_office(source="proactive_lights_on")
+                        _hm.mark_active_reaction(duration_sec=9.0)
+                    else:
+                        # REGRA 2: Choque/impacto ou iniciativa proativa -> remove a placa e mostra o rosto no LCD!
+                        emotion_to_show = "shocked" if event_type == "shock" else "happy"
+                        _hm.mark_active_reaction(duration_sec=10.0)
+                        await _hm.clear_lcd_away_sign(fallback_emotion=emotion_to_show, reaction_duration_sec=10.0)
+                        _hm.state["is_sleeping"] = False
+                        bubble_hint = "😱 Ai que susto na mesa!" if event_type == "shock" else "💻 Vim pro PC do Escritório falar com você!"
+                        if _hm.state.get("current_room") != "office" or _hm.state.get("current_object") != "pc_desk":
+                            await _hm.move_to_room(
+                                "office",
+                                object_id="pc_desk",
+                                reason="call_to_office",
+                                custom_bubble=bubble_hint,
+                            )
+                        else:
+                            _hm.state["bubble_text"] = bubble_hint
+                            _hm.state["bubble_updated_at"] = int(time.time() * 1000)
+                            await _hm.broadcast_state()
+            except Exception as _e_move:
+                logger.bind(tag=TAG).warning(f"Erro ao sincronizar Luquinhas na casinha no evento [{event_type}]: {_e_move}")
+
             await asyncio.to_thread(conn_to_use.chat, prompt_instruction)
 
             # Se estiver usando a conexão real do robô na mesa, aguarda o texto da resposta e a fila de TTS avançar
@@ -693,6 +809,34 @@ class ProactiveService:
 
             if robot_response:
                 self._record_event(event_type, label, robot_response, active_conn is not None)
+                # Atualiza o balão do robô na casinha com a resposta falada real
+                try:
+                    from core.companion.companion_service import get_companion_service
+                    _comp = get_companion_service()
+                    _hm = getattr(_comp, "house_manager", None)
+                    if _hm:
+                        _hm.state["bubble_text"] = robot_response
+                        _hm.state["bubble_updated_at"] = int(time.time() * 1000)
+                        await _hm.broadcast_state()
+                        if event_type == "lights_off" and not _hm.is_user_playing_game():
+                            _hm.state["is_sleeping"] = True
+                            await _hm.set_robot_sleep_screen(force=True)
+                            _hm.schedule_sleep_screen_fix()
+                        elif event_type != "lights_off":
+                            _hm.schedule_away_sign_restore(delay=3.5)
+                except Exception:
+                    pass
+            else:
+                try:
+                    from core.companion.companion_service import get_companion_service
+                    _comp = get_companion_service()
+                    _hm = getattr(_comp, "house_manager", None)
+                    if _hm and event_type == "lights_off" and not _hm.is_user_playing_game():
+                        _hm.state["is_sleeping"] = True
+                        await _hm.set_robot_sleep_screen(force=True)
+                        _hm.schedule_sleep_screen_fix()
+                except Exception:
+                    pass
                 if active_conn is None:
                     self.pending_speech = {
                         "text": robot_response,
@@ -749,18 +893,33 @@ class ProactiveService:
                             if cfg.get("sensor_triggers_enabled", True):
                                 # A) Choque / Batida na mesa
                                 if self.robot_state.get("shock_detected") and self.can_trigger("shock", cfg):
+                                    self.robot_state["shock_detected"] = False
                                     await self.trigger_proactive_event("shock", conn_override=active_conn)
-                                    await asyncio.sleep(20)
+                                    await asyncio.sleep(12)
                                     continue
 
-                                # B) Mudança brusca de luz (Apagou / Acendeu)
+                                # B) Carinho físico na cabeça / proximidade
+                                if self.robot_state.get("obstacle_detected") and self.can_trigger("pet", cfg):
+                                    self.robot_state["obstacle_detected"] = False
+                                    logger.bind(tag=TAG).info("[Sensor Físico] Carinho detectado na cabeça do robô! Exibindo olhinhos de amor no LCD e reagindo.")
+                                    try:
+                                        from core.companion.companion_service import get_companion_service
+                                        _cs = get_companion_service(self.data_dir)
+                                        _pet_speaker = (cfg.get("target_speaker") or "Ricardo").strip()
+                                        await _cs.handle_pet(speaker_name=_pet_speaker)
+                                    except Exception as _pe:
+                                        logger.bind(tag=TAG).warning(f"Erro ao processar carinho físico: {_pe}")
+                                    await asyncio.sleep(10)
+                                    continue
+
+                                # B) Mudança brusca de luz (Apagou <= 5% / Acendeu >= 9%)
                                 if self.prev_light_percent is not None:
-                                    if self.prev_light_percent >= 30 and curr_light < 12 and self.can_trigger("lights_off", cfg):
+                                    if self.prev_light_percent >= 9 and curr_light <= 5 and self.can_trigger("lights_off", cfg):
                                         self.prev_light_percent = curr_light
                                         await self.trigger_proactive_event("lights_off", conn_override=active_conn)
                                         await asyncio.sleep(20)
                                         continue
-                                    elif self.prev_light_percent < 12 and curr_light >= 35 and self.can_trigger("lights_on", cfg):
+                                    elif self.prev_light_percent <= 5 and curr_light >= 9 and self.can_trigger("lights_on", cfg):
                                         self.prev_light_percent = curr_light
                                         await self.trigger_proactive_event("lights_on", conn_override=active_conn)
                                         await asyncio.sleep(20)
@@ -775,13 +934,13 @@ class ProactiveService:
                                 # Se o único motivo for fome e o robô tiver BotCoins, não dispara pet_needs pedindo comida;
                                 # a autonomia da casa cuida de mandá-lo à cozinha para comer na geladeira!
                                 only_hunger_with_money = (hunger <= 25 and play > 25 and not sick and bot_wallet >= 10)
-                                if (hunger <= 20 or play <= 20 or sick) and not only_hunger_with_money and curr_light >= 12 and self.can_trigger("pet_needs", cfg):
+                                if (hunger <= 20 or play <= 20 or sick) and not only_hunger_with_money and curr_light >= 9 and self.can_trigger("pet_needs", cfg):
                                     await self.trigger_proactive_event("pet_needs", conn_override=active_conn)
                                     await asyncio.sleep(20)
                                     continue
 
                             # Verifica Ponte Sensores -> Home Assistant (Calor / Frio)
-                            if cfg.get("ha_bridge_enabled", True) and curr_light >= 12:
+                            if cfg.get("ha_bridge_enabled", True) and curr_light >= 9:
                                 temp = float(self.robot_state.get("temperature_celsius", 25.0))
                                 heat_lim = float(cfg.get("ha_heat_threshold", 28.5))
                                 cold_lim = float(cfg.get("ha_cold_threshold", 19.0))
@@ -804,7 +963,7 @@ class ProactiveService:
                     idle_sec = time.time() - self.last_interaction_time
                     curr_light = self.robot_state.get("light_percent", 80)
 
-                    if idle_sec >= interval_sec and curr_light >= 12 and self.can_trigger("spontaneous_chat", cfg):
+                    if idle_sec >= interval_sec and curr_light >= 9 and self.can_trigger("spontaneous_chat", cfg):
                         await self.trigger_proactive_event("spontaneous_chat", conn_override=active_conn)
 
             except Exception as e:

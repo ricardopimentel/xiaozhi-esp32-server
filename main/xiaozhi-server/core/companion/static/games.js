@@ -487,14 +487,25 @@ function svgJokenpoHand(choice, who) {
 // GERENCIAMENTO DE ARENA E PROTEÇÃO ANTI-CONFLITO WEBSOCKET
 // ============================================================================
 window.getActiveArenaGame = function() {
-  return CURRENT_GAME || null;
+  const arenaView = document.getElementById("game-arena-view");
+  if (!arenaView || arenaView.style.display === "none") {
+    return null;
+  }
+  if (!CURRENT_GAME || CURRENT_GAME === "pixel_house") {
+    return null;
+  }
+  if (window.APP_STATE && window.APP_STATE.currentTab !== "games") {
+    return null;
+  }
+  return CURRENT_GAME;
 };
 
 window.notifyGameFocus = function(gameType) {
   try {
     const ws = window.APP_STATE && window.APP_STATE.ws;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ cmd: "game_focus", game_type: gameType || null }));
+      const gt = (gameType && gameType !== "pixel_house") ? gameType : null;
+      ws.send(JSON.stringify({ cmd: "game_focus", game_type: gt }));
     }
   } catch (_) {}
 };
@@ -1009,9 +1020,9 @@ function enqueueGameTransition(gameType, prevState, nextState) {
         while (GAME_ANIM_QUEUE.length > 0) {
           const task = GAME_ANIM_QUEUE.shift();
           await task();
-          // Pausa visual entre duas jogadas encadeadas (ex: Bloqueio seguido da 2ª carta do robô)
+          // Pausa visual entre duas jogadas encadeadas rápida e fluida
           if (GAME_ANIM_QUEUE.length > 0) {
-            await sleep(340);
+            await sleep(80);
           }
         }
       } finally {
@@ -1029,10 +1040,7 @@ function enqueueGameTransition(gameType, prevState, nextState) {
 async function sendGameAction(gameType, action, payload = {}) {
   if (action !== "call_uno") {
     if (BUSY_ACTION || IS_ANIMATING) return;
-    if (window.IS_ROBOT_SPEAKING && action !== "robot_turn") {
-      showToast("🗣️ Aguarde o robô terminar de falar...");
-      return;
-    }
+    // Permite que o jogador jogue normalmente no seu turno mesmo enquanto o robo fala
   }
   const isParallelCallUno = (action === "call_uno" && (BUSY_ACTION || IS_ANIMATING));
   if (!isParallelCallUno) {
@@ -3053,6 +3061,15 @@ window.playUnoCard = function(cardId, cardColor) {
   const calledUno = Boolean(window.USER_UNO_CALLED_PENDING);
   window.USER_UNO_CALLED_PENDING = false;
 
+  // Feedback instantâneo na carta clicada (zero percepção de atraso)
+  const myCardEl = document.querySelector(`.uno-hand-item[data-card-id="${cardId}"]`);
+  if (myCardEl) {
+    myCardEl.style.transition = "transform 0.16s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.16s ease";
+    myCardEl.style.transform = "translateY(-22px) scale(1.08)";
+    myCardEl.style.filter = "brightness(1.2)";
+    myCardEl.style.pointerEvents = "none";
+  }
+
   if (cardColor === "wild") {
     openUnoColorPicker(cardId, calledUno);
   } else {
@@ -3487,7 +3504,7 @@ function renderUno(container, st) {
   userHand.forEach((card) => {
     const playable = !isForcedDrawTargetMe && isUnoPlayable(card, st.top_card, st.current_color);
     if (playable) playableCount++;
-    const canClick = playable && isUserTurn && !window.IS_ROBOT_SPEAKING && !isForcedDrawTargetMe;
+    const canClick = playable && isUserTurn && !isForcedDrawTargetMe;
     userCardsHtml += `
       <div class="uno-hand-item ${playable ? 'is-playable' : 'is-unplayable'}"
            data-card-id="${card.id}"
@@ -3754,13 +3771,13 @@ async function animateUnoTurn(container, prevState, nextState) {
               { transform: `translate(${dx}px, ${dy}px) scale(1) rotate(${landRot}deg)`, opacity: 1 }
             ];
         const flyAnim = flyCard.animate(keyframes, {
-          duration: isMe ? 430 : 560,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          duration: isMe ? 220 : 280,
+          easing: "cubic-bezier(0.2, 0.9, 0.3, 1)",
           fill: "forwards"
         });
         await flyAnim.finished;
       } else {
-        await sleep(420);
+        await sleep(200);
       }
 
       // Atualiza imediatamente a carta do topo da mesa ANTES de remover o card voador (evita piscar a carta antiga!)
@@ -3930,7 +3947,7 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
       { transform: "translate(0, 0) scale(0.7) rotate(-12deg)", opacity: 0.6 },
       { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 }
     ], {
-      duration: fastMode ? 280 : 420,
+      duration: fastMode ? 140 : 200,
       easing: "cubic-bezier(0.18, 0.9, 0.3, 1.15)",
       fill: "forwards"
     });
@@ -3944,12 +3961,12 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
         { transform: `translate(${dxCenter}px, ${dyCenter - 8}px) scale(1.65) rotate(1deg)` },
         { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(1.6) rotate(0deg)` }
       ], {
-        duration: fastMode ? 480 : 760,
+        duration: fastMode ? 180 : 260,
         easing: "ease-in-out"
       });
       await hoverCenter.finished;
     } else {
-      await new Promise(r => setTimeout(r, fastMode ? 180 : 340));
+      await new Promise(r => setTimeout(r, fastMode ? 100 : 180));
     }
 
     // FASE 3: Desliza fluidamente do centro até a mão do jogador
@@ -3958,13 +3975,13 @@ async function animateCardFromDeck(layer, fromPos, toPos, centerPos, cardObj, is
       { transform: `translate(${dxCenter}px, ${dyCenter}px) scale(${hasFace ? 1.6 : 1.25}) rotate(0deg)`, opacity: 1 },
       { transform: `translate(${dxDest}px, ${dyDest}px) scale(0.9) rotate(${isUser ? 3 : -3}deg)`, opacity: 0.15 }
     ], {
-      duration: fastMode ? 300 : 440,
+      duration: fastMode ? 140 : 220,
       easing: "cubic-bezier(0.25, 1, 0.5, 1)",
       fill: "forwards"
     });
     await flyToDest.finished;
   } else {
-    await new Promise(r => setTimeout(r, 600));
+    await new Promise(r => setTimeout(r, 250));
   }
   cardEl.remove();
 }
@@ -5315,26 +5332,26 @@ const _PH_ROOM_CENTERS = {
 };
 
 let _phCamera = {
-  zoom: 1.85,
-  targetZoom: 1.85,
-  x: 60,
-  y: 70,
-  targetX: 60,
-  targetY: 70,
+  zoom: 1.0,
+  targetZoom: 1.0,
+  x: 120,
+  y: 213,
+  targetX: 120,
+  targetY: 213,
   isDragging: false,
   dragDistance: 0,
   initialPinchDist: 0,
-  initialPinchZoom: 1.85,
+  initialPinchZoom: 1.0,
   userInteracted: false,
   userInteractedTimer: null,
 };
 
 function _updatePixelHouseCamera(dt) {
   if (!_phCamera.userInteracted && !_phCamera.isDragging) {
-    const curR = _phBotPos.room || "office";
-    const center = _PH_ROOM_CENTERS[curR] || { x: _phBotPos.x, y: _phBotPos.y };
-    _phCamera.targetX = center.x;
-    _phCamera.targetY = center.y;
+    // Padrão solicitado: Zoom out total constante, exibindo todos os cômodos (240x426)
+    _phCamera.targetZoom = 1.0;
+    _phCamera.targetX = 120;
+    _phCamera.targetY = 213;
   }
 
   const panSpeed = Math.min(1.0, dt * 5.0);
@@ -5364,12 +5381,13 @@ function _bindPixelHouseCameraEvents(canvas) {
   let dragStartClientY = 0;
   let dragStartCamX = 0;
   let dragStartCamY = 0;
+  let touchStartTime = 0;
 
-  // Touch Events (1 dedo = pan arrastar / 2 dedos = pinch zoom)
+  // Touch Events otimizados para smartphones (Galaxy S23 Ultra)
   canvas.addEventListener("touchstart", (e) => {
-    if (e.cancelable) e.preventDefault();
+    touchStartTime = Date.now();
     if (e.touches.length === 1) {
-      _phCamera.isDragging = true;
+      _phCamera.isDragging = false;
       _phCamera.dragDistance = 0;
       dragStartClientX = e.touches[0].clientX;
       dragStartClientY = e.touches[0].clientY;
@@ -5378,6 +5396,7 @@ function _bindPixelHouseCameraEvents(canvas) {
       _phCamera.userInteracted = true;
       clearTimeout(_phCamera.userInteractedTimer);
     } else if (e.touches.length === 2) {
+      if (e.cancelable) e.preventDefault();
       _phCamera.isDragging = false;
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -5386,20 +5405,32 @@ function _bindPixelHouseCameraEvents(canvas) {
       _phCamera.userInteracted = true;
       clearTimeout(_phCamera.userInteractedTimer);
     }
-  }, { passive: false });
+  }, { passive: true });
 
   canvas.addEventListener("touchmove", (e) => {
-    if (e.cancelable) e.preventDefault();
-    if (_phCamera.isDragging && e.touches.length === 1) {
+    if (e.touches.length === 1) {
       const deltaX = e.touches[0].clientX - dragStartClientX;
       const deltaY = e.touches[0].clientY - dragStartClientY;
-      _phCamera.dragDistance += Math.hypot(deltaX, deltaY);
-      const rect = canvas.getBoundingClientRect();
-      const scaleX = (240 / rect.width) / _phCamera.zoom;
-      const scaleY = (426 / rect.height) / _phCamera.zoom;
-      _phCamera.targetX = dragStartCamX - deltaX * scaleX;
-      _phCamera.targetY = dragStartCamY - deltaY * scaleY;
+      const dist = Math.hypot(deltaX, deltaY);
+      _phCamera.dragDistance = dist;
+
+      // Se estiver com o zoom out total (<= 1.05), NUNCA bloqueia o deslizamento vertical da página!
+      if (_phCamera.zoom <= 1.05) {
+        return; // Permite scroll nativo fluido da página no mobile
+      }
+
+      // Se estiver ampliado (zoom in) e arrastando:
+      if (dist > 8) {
+        _phCamera.isDragging = true;
+        if (e.cancelable) e.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = (240 / rect.width) / _phCamera.zoom;
+        const scaleY = (426 / rect.height) / _phCamera.zoom;
+        _phCamera.targetX = dragStartCamX - deltaX * scaleX;
+        _phCamera.targetY = dragStartCamY - deltaY * scaleY;
+      }
     } else if (e.touches.length === 2 && _phCamera.initialPinchDist > 0) {
+      if (e.cancelable) e.preventDefault();
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
       const dist = Math.hypot(dx, dy);
@@ -5408,7 +5439,19 @@ function _bindPixelHouseCameraEvents(canvas) {
     }
   }, { passive: false });
 
-  canvas.addEventListener("touchend", () => {
+  canvas.addEventListener("touchend", (e) => {
+    if (e.changedTouches && e.changedTouches.length === 1) {
+      const elapsed = Date.now() - touchStartTime;
+      const endX = e.changedTouches[0].clientX;
+      const endY = e.changedTouches[0].clientY;
+      const dist = Math.hypot(endX - dragStartClientX, endY - dragStartClientY);
+
+      // Detecta Tap direto e ágil no smartphone (sem arrasto e toque rápido)
+      if (dist < 14 && elapsed < 420) {
+        window._phLastTapTime = Date.now();
+        window._triggerPixelHouseInteraction(endX, endY, canvas);
+      }
+    }
     _phCamera.isDragging = false;
     _phCamera.initialPinchDist = 0;
     _phCamera.userInteractedTimer = setTimeout(() => {
@@ -5437,7 +5480,7 @@ function _bindPixelHouseCameraEvents(canvas) {
     _phCamera.dragDistance += Math.hypot(deltaX, deltaY);
     const rect = canvas.getBoundingClientRect();
     const scaleX = (240 / rect.width) / _phCamera.zoom;
-    const scaleY = (200 / rect.height) / _phCamera.zoom;
+    const scaleY = (426 / rect.height) / _phCamera.zoom;
     _phCamera.targetX = dragStartCamX - deltaX * scaleX;
     _phCamera.targetY = dragStartCamY - deltaY * scaleY;
   });
@@ -5445,22 +5488,20 @@ function _bindPixelHouseCameraEvents(canvas) {
   window.addEventListener("mouseup", () => {
     if (_phCamera.isDragging) {
       _phCamera.isDragging = false;
-      canvas.style.cursor = "grab";
+      canvas.style.cursor = "pointer";
       _phCamera.userInteractedTimer = setTimeout(() => {
         _phCamera.userInteracted = false;
       }, 18000);
     }
   });
 
-  // Mouse Wheel Zoom (Ctrl + Scroll ou Scroll normal)
+  // Wheel Zoom (Mouse Desktop)
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     _phCamera.userInteracted = true;
     clearTimeout(_phCamera.userInteractedTimer);
     const zoomDelta = e.deltaY > 0 ? -0.2 : 0.2;
     _phCamera.targetZoom = Math.max(1.0, Math.min(3.0, _phCamera.targetZoom + zoomDelta));
-    const zBtn = document.getElementById("ph-zoom-toggle-btn");
-    if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
     _phCamera.userInteractedTimer = setTimeout(() => {
       _phCamera.userInteracted = false;
     }, 18000);
@@ -5471,11 +5512,13 @@ window.togglePixelHouseZoom = function () {
   haptic(20);
   _phCamera.userInteracted = true;
   clearTimeout(_phCamera.userInteractedTimer);
-  if (_phCamera.targetZoom > 1.4) {
+  if (_phCamera.targetZoom > 1.35) {
+    // Retorna para o Zoom Out Total (todos os cômodos visíveis)
     _phCamera.targetZoom = 1.0;
     _phCamera.targetX = 120;
-    _phCamera.targetY = 100;
+    _phCamera.targetY = 213;
   } else {
+    // Aplica Zoom In no cômodo atual do robô
     const curR = _phBotPos.room || "office";
     const center = _PH_ROOM_CENTERS[curR] || { x: _phBotPos.x, y: _phBotPos.y };
     _phCamera.targetZoom = 1.85;
@@ -5483,10 +5526,10 @@ window.togglePixelHouseZoom = function () {
     _phCamera.targetY = center.y;
   }
   const zBtn = document.getElementById("ph-zoom-toggle-btn");
-  if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
+  if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.35 ? "🔍 Geral" : "🔍 Cômodo";
   _phCamera.userInteractedTimer = setTimeout(() => {
-    _phCamera.userInteracted = false;
-  }, 18000);
+    // Permanece estável
+  }, 30000);
 };
 
 function _detectRoomAtCoord(x, y) {
@@ -5671,10 +5714,7 @@ window.syncMainStageHouseView = function () {
     if (!_phAnimRaf) {
       startPixelHouseLoop();
     }
-    if (st.bubble_text) {
-      const spk = document.getElementById("robot-speech-text");
-      if (spk) spk.textContent = st.bubble_text;
-    }
+
   } else {
     mainStage.style.display = "none";
     oledBezel.style.display = "";
@@ -5690,7 +5730,6 @@ window.sendLuquinhasOutOrPeekHouse = async function () {
   haptic(20);
   _phForceHouseView = true;
   window.syncMainStageHouseView();
-  await triggerPixelHouseRoamNow(true);
 };
 
 window.closePeekHouseToFace = function () {
@@ -5907,6 +5946,26 @@ async function pushAwaySignToLcdNow() {
   }
 }
 
+function _getHouseLightPercent() {
+  const r1 = window.APP_STATE?.robot?.light_percent;
+  const r2 = window.APP_STATE?.snapshot?.robot?.light_percent;
+  if (typeof r1 === "number") return r1;
+  if (typeof r2 === "number") return r2;
+  return 50;
+}
+
+function _isBedLightOn() {
+  const stOn = window.APP_STATE?.house?.state?.bedroom_light_on;
+  if (typeof stOn === "boolean") return stOn;
+  const r1 = window.APP_STATE?.robot?.light_percent;
+  const r2 = window.APP_STATE?.snapshot?.robot?.light_percent;
+  const curLight = (typeof r1 === "number") ? r1 : ((typeof r2 === "number") ? r2 : null);
+  if (curLight !== null) {
+    return curLight >= 18;
+  }
+  return false;
+}
+
 function renderPixelHouseUI() {
   const container = _getHouseStageContainer();
   if (!container) return;
@@ -5935,9 +5994,9 @@ function renderPixelHouseUI() {
     objects: [],
   };
 
-  const robotLive = (window.APP_STATE && window.APP_STATE.robot) || {};
-  const lightPct = Number(robotLive.light_percent ?? 50);
-  const isDarkRoom = lightPct > 0 && lightPct < 15;
+  const lightPct = _getHouseLightPercent();
+  const isBedLightOn = _isBedLightOn();
+  const isDarkRoom = !isBedLightOn && (lightPct <= 5);
 
   const themesBarHtml = themes
     .map((t) => {
@@ -5977,20 +6036,16 @@ function renderPixelHouseUI() {
     const wVal = container.querySelector("#ph-wallet-val");
     if (wVal) wVal.textContent = botCoins;
 
-    const zBtn = container.querySelector("#ph-zoom-toggle-btn");
-    if (zBtn) zBtn.textContent = _phCamera.targetZoom > 1.4 ? "🔍 1.0x" : "🔍 1.8x";
+    
 
-    if (st.bubble_text) {
-      const spk = document.getElementById("robot-speech-text");
-      if (spk) spk.textContent = st.bubble_text;
-    }
+
     syncOledStatusBarLocation(true);
     return;
   }
 
   // Posição inicial precisa projetada pela câmera para a Tag Flutuante do robô no formato vertical 9:16 (240x426)
   const initScreenX = ((_phBotPos.x || 40) - _phCamera.x) * _phCamera.zoom + 120;
-  const initScreenY = (((_phBotPos.y || 64) - 18) - _phCamera.y) * _phCamera.zoom + 213;
+  const initScreenY = (((_phBotPos.y || 64) - 26) - _phCamera.y) * _phCamera.zoom + 213;
   const initPctX = Math.max(10, Math.min(90, (initScreenX / 240) * 100));
   const initPctY = Math.max(8, Math.min(92, (initScreenY / 426) * 100));
 
@@ -6016,10 +6071,7 @@ function renderPixelHouseUI() {
 
       <!-- Palco Pixel Art Top-Down em Proporção 9:16 Vertical para Smartphones -->
       <div class="ph-stage-container theme-${escapeHtml(st.active_theme)}" id="ph-stage-container">
-        <!-- Botão Flutuante de Zoom -->
-        <button type="button" id="ph-zoom-toggle-btn" class="ph-zoom-floating-btn" onclick="togglePixelHouseZoom()" title="Alternar entre Zoom no Cômodo e Visão Geral">
-          🔍 ${_phCamera.targetZoom > 1.4 ? "1.0x" : "1.8x"}
-        </button>
+        
 
         <!-- Tag Flutuante Estilo AI-Agent Office em cima do Robô -->
         <div class="ph-agent-tag" id="ph-agent-tag" style="left:${initPctX}%;top:${initPctY}%;">
@@ -6036,28 +6088,22 @@ function renderPixelHouseUI() {
     </div>
   `;
 
-  if (st.bubble_text) {
-    const spk = document.getElementById("robot-speech-text");
-    if (spk) spk.textContent = st.bubble_text;
-  }
+
 
   syncOledStatusBarLocation(true);
 
   const canvas = document.getElementById("pixel-house-canvas");
   if (canvas) {
     _bindPixelHouseCameraEvents(canvas);
-    canvas.onclick = (ev) => {
-      // Se estava arrastando a tela para mover a câmera, não considera clique
-      if (_phCamera.dragDistance > 8) {
-        return;
-      }
-
-      const rect = canvas.getBoundingClientRect();
+    // Função universal de interação (Tap em Smartphones e Clique no Mouse)
+    window._triggerPixelHouseInteraction = function (clientX, clientY, cEl) {
+      if (!cEl) return;
+      const rect = cEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
       // Converte coordenadas do clique para a tela virtual 9:16 (240x426)
-      const screenX = ((ev.clientX - rect.left) / rect.width) * 240;
-      const screenY = ((ev.clientY - rect.top) / rect.height) * 426;
+      const screenX = ((clientX - rect.left) / rect.width) * 240;
+      const screenY = ((clientY - rect.top) / rect.height) * 426;
 
       // Inversão da transformação da câmera para achar coordenadas no mapa
       const mapX = ((screenX - 120) / _phCamera.zoom) + _phCamera.x;
@@ -6078,7 +6124,14 @@ function renderPixelHouseUI() {
         });
       });
 
-      if (bestRoomId && bestObjId && bestDist < 26) {
+      // Se clicou na região do abajur do quarto (x: 16..36, y: 334..372):
+      if (mapX >= 16 && mapX <= 36 && mapY >= 334 && mapY <= 372) {
+        onPixelHouseObjectClicked("bedroom", "nightstand");
+        return;
+      }
+
+      // Tolerância ampla para o toque no mobile (32px virtuais)
+      if (bestRoomId && bestObjId && bestDist < 32) {
         onPixelHouseObjectClicked(bestRoomId, bestObjId);
         return;
       }
@@ -6090,16 +6143,27 @@ function renderPixelHouseUI() {
         refreshPixelHouseThought();
       }
     };
+
+    canvas.onclick = (ev) => {
+      // Se foi disparado logo após um touchend no mobile, ignora o clique fantasma
+      if (Date.now() - (window._phLastTapTime || 0) < 450) {
+        return;
+      }
+      if (_phCamera.dragDistance > 8) {
+        return;
+      }
+      window._triggerPixelHouseInteraction(ev.clientX, ev.clientY, canvas);
+    };
   }
 }
 
 window.onPixelHouseObjectClicked = function (roomId, objId) {
   haptic(20);
-  movePixelHouseRoom(roomId, objId);
   if (objId === "nightstand" || objId === "bedside_lamp") {
     window.sendHaLightToggle();
     return;
   }
+  movePixelHouseRoom(roomId, objId);
   if (["fridge", "sink_mirror", "cabinet", "console_tv", "google_home", "ac_thermostat"].includes(objId)) {
     setTimeout(() => {
       window.openMiamiNightsMenu(objId);
@@ -6158,6 +6222,17 @@ window.openMiamiNightsMenu = function (targetType) {
       { id: "pill", name: "Remédio", emoji: "💊", cost: 40, health: 60 },
       { id: "nanobots", name: "Nanobots", emoji: "💉", cost: 60, health: 100 },
     ];
+    const botWalletCoins = (window.APP_STATE && window.APP_STATE.house && window.APP_STATE.house.bot_wallet) !== undefined ? window.APP_STATE.house.bot_wallet : 0;
+    const botAutoHealBtn = `
+      <button type="button" class="miami-item-btn" onclick="botAutoHealAction(); window.closeMiamiNightsMenu();" title="Luquinhas compra o remédio que precisa usando suas próprias moedas!">
+        <div class="miami-circle-icon med" style="background: radial-gradient(circle, rgba(16,185,129,0.35), rgba(15,23,42,0.9)); border-color: #10b981;">
+          <span>🤖💊</span>
+          <span class="miami-item-cost" style="color:#10b981;">🪙 ${botWalletCoins}</span>
+        </div>
+        <span class="miami-item-label" style="color:#34d399;font-weight:700;">Robô Paga</span>
+      </button>
+    `;
+
     const medsButtons = meds.map((m) => `
       <button type="button" class="miami-item-btn" onclick="healRobot('${m.id}', '${m.emoji}'); window.closeMiamiNightsMenu();" title="${escapeHtml(m.name)} (${m.cost} BotCoins)">
         <div class="miami-circle-icon med">
@@ -6177,7 +6252,7 @@ window.openMiamiNightsMenu = function (targetType) {
         <span class="miami-item-label">Scan Geral</span>
       </button>
     `;
-    itemsHtml = medsButtons + scanBtn;
+    itemsHtml = botAutoHealBtn + medsButtons + scanBtn;
   } else if (targetType === "console_tv") {
     titleHtml = `<span>📺 Smart TV da Sala</span>`;
     subHint = "Toque para reproduzir na TV via Home Assistant:";
@@ -6355,12 +6430,37 @@ window.sendHaLightToggle = async function (entityId = null) {
     const res = await fetch("/api/app/ha/light/control", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "toggle", entity_id: entityId || "light.pendente3" })
+      body: JSON.stringify({
+        action: "toggle",
+        entity_id: entityId || "switch.luz_do_quarto_sonoff_1001da7cfd"
+      })
     });
     const data = await res.json();
     if (data.success || data.ok) {
+      const isNowOn = (data.is_on !== undefined) ? Boolean(data.is_on) : (data.state === "on");
+      if (window.APP_STATE && window.APP_STATE.house && window.APP_STATE.house.state) {
+        window.APP_STATE.house.state.bedroom_light_on = isNowOn;
+        if (isNowOn && window.APP_STATE.house.state.is_sleeping) {
+          window.APP_STATE.house.state.is_sleeping = false;
+          window.APP_STATE.house.state.pose = "standing";
+          window.APP_STATE.house.state.status_tag = "🚶 Indo pro PC";
+          window.APP_STATE.house.state.activity_label = "Indo para o Escritório";
+          if (typeof apiPost === "function") {
+            apiPost("/api/app/house/action", { action: "wake_up_to_office" }).then(res => {
+              if (res && res.success && window.APP_STATE) {
+                window.APP_STATE.house = res;
+                if (typeof _setPixelHouseTarget === "function" && res.state) {
+                  _setPixelHouseTarget(res.state.x || 40, res.state.y || 64, true);
+                }
+              }
+            }).catch(() => {});
+          } else if (typeof movePixelHouseRoom === "function") {
+            movePixelHouseRoom("office", "pc_desk");
+          }
+        }
+      }
       if (typeof showToast === "function") {
-        showToast(data.message || (data.is_on ? "💡 Luz do quarto acesa!" : "💡 Luz do quarto apagada!"));
+        showToast(isNowOn ? "💡 Luz do quarto acesa!" : "💡 Luz do quarto apagada!");
       }
     } else {
       if (typeof showToast === "function") {
@@ -6412,32 +6512,94 @@ window.sendHaClimateAction = async function (action, temperature = null, hvac_mo
 window.openBotWalletModal = async function () {
   haptic(20);
   let expenses = [];
+  let userCoins = Number(
+    window.APP_STATE.profile?.botcoins ??
+    window.APP_STATE.snapshot?.profile?.botcoins ??
+    document.getElementById("botcoins-val")?.textContent ??
+    0
+  );
+  let botCoins = (window.APP_STATE.house?.state?.bot_wallet) ?? 50;
+
   try {
-    const res = await fetch("/api/app/bot/expenses");
+    const token = localStorage.getItem("companion_auth_token");
+    const headers = {};
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch("/api/app/bot/expenses", { headers });
     const data = await res.json();
-    if (data.success || data.ok) expenses = data.expenses || [];
+    if (data.success || data.ok) {
+      expenses = data.expenses || [];
+      if (data.bot_wallet !== undefined) {
+        botCoins = Number(data.bot_wallet);
+        if (window.APP_STATE.house && window.APP_STATE.house.state) {
+          window.APP_STATE.house.state.bot_wallet = botCoins;
+        }
+        const bEl = document.getElementById("header-bot-wallet-val");
+        if (bEl) bEl.textContent = botCoins;
+      }
+      if (data.user_botcoins !== undefined) {
+        userCoins = Number(data.user_botcoins);
+        if (!window.APP_STATE.profile) window.APP_STATE.profile = {};
+        window.APP_STATE.profile.botcoins = userCoins;
+        const uEl = document.getElementById("botcoins-val");
+        if (uEl) uEl.textContent = userCoins;
+      }
+    }
   } catch (e) {
     console.error("Erro ao carregar extrato do robô:", e);
   }
 
-  const hData = window.APP_STATE.house || {};
-  const botCoins = hData.state?.bot_wallet ?? 50;
-  // Saldo real do usuário em BotCoins no banco de dados
-  const userCoins = Number(window.APP_STATE.profile?.botcoins ?? window.APP_STATE.profile?.coins ?? 0);
+  function formatTxDate(ts) {
+    if (!ts) return "";
+    const d = new Date(ts * 1000);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    const timeStr = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (isToday) return `Hoje às ${timeStr}`;
+    const day = String(d.getDate()).padStart(2, "0");
+    const mon = String(d.getMonth() + 1).padStart(2, "0");
+    return `${day}/${mon} às ${timeStr}`;
+  }
 
   const expListHtml = expenses.length > 0
-    ? expenses.map(e => `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.08);font-size:0.73rem;">
-          <div>
-            <div style="color:#f8fafc;font-weight:700;">${escapeHtml(e.description || e.title || "Gasto")}</div>
-            <div style="color:#64748b;font-size:0.62rem;margin-top:1px;">${new Date(e.timestamp * 1000).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</div>
+    ? expenses.map(e => {
+        const isExpense = Number(e.amount) < 0;
+        const icon = e.icon || (isExpense ? "💸" : "🪙");
+        const typeBadge = isExpense
+          ? `<span style="background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.3);font-size:0.56rem;padding:2px 6px;border-radius:6px;font-weight:800;letter-spacing:0.04em;">SAÍDA</span>`
+          : `<span style="background:rgba(34,197,94,0.18);color:#86efac;border:1px solid rgba(34,197,94,0.3);font-size:0.56rem;padding:2px 6px;border-radius:6px;font-weight:800;letter-spacing:0.04em;">ENTRADA</span>`;
+
+        return `
+          <div style="display:flex;align-items:center;gap:10px;padding:9px 10px;background:rgba(30,41,59,0.55);border:1px solid rgba(255,255,255,0.06);border-radius:12px;margin-bottom:7px;transition:background 0.2s ease;">
+            <div style="width:34px;height:34px;min-width:34px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:1.15rem;background:${isExpense ? 'rgba(239,68,68,0.14)' : 'rgba(34,197,94,0.14)'};border:1px solid ${isExpense ? 'rgba(239,68,68,0.3)' : 'rgba(34,197,94,0.3)'};">
+              ${icon}
+            </div>
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;">
+                <span style="color:#f8fafc;font-weight:800;font-size:0.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                  ${escapeHtml(e.title || (isExpense ? "Gasto do Robô" : "Transferência"))}
+                </span>
+                ${typeBadge}
+              </div>
+              <div style="color:#94a3b8;font-size:0.63rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                ${escapeHtml(e.description || "")}
+              </div>
+              <div style="color:#64748b;font-size:0.58rem;margin-top:2px;font-weight:600;">
+                🕒 ${formatTxDate(e.timestamp)}
+              </div>
+            </div>
+            <div style="text-align:right;white-space:nowrap;">
+              <div style="color:${isExpense ? '#f87171' : '#4ade80'};font-weight:900;font-size:0.86rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+                ${isExpense ? '' : '+'}${e.amount} 🪙
+              </div>
+            </div>
           </div>
-          <span style="color:${e.amount < 0 ? '#ef4444' : '#22c55e'};font-weight:800;font-size:0.8rem;">
-            ${e.amount < 0 ? '' : '+'}${e.amount} 🪙
-          </span>
-        </div>
-      `).join("")
-    : `<div style="text-align:center;color:#94a3b8;font-size:0.72rem;padding:12px 0;">Nenhum gasto registrado ainda.</div>`;
+        `;
+      }).join("")
+    : `<div style="text-align:center;color:#94a3b8;font-size:0.75rem;padding:24px 12px;background:rgba(30,41,59,0.3);border-radius:12px;border:1px dashed rgba(255,255,255,0.1);">
+         <span style="font-size:1.6rem;display:block;margin-bottom:6px;">🧾</span>
+         Nenhuma transação registrada ainda.<br>
+         <span style="font-size:0.65rem;color:#64748b;">As compras de comida, remédios e mesadas aparecerão aqui.</span>
+       </div>`;
 
   const existing = document.getElementById("bot-wallet-modal");
   if (existing) existing.remove();
@@ -6446,60 +6608,107 @@ window.openBotWalletModal = async function () {
   let buttonsHtml = "";
   if (userCoins >= 10) {
     buttonsHtml = `
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(5)">+5 🪙</button>
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(10)">+10 🪙</button>
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);background:rgba(253,224,71,0.08);color:#fde047;border-radius:10px;" onclick="transferBotCoins(5)">+5 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);background:rgba(253,224,71,0.08);color:#fde047;border-radius:10px;" onclick="transferBotCoins(10)">+10 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);background:rgba(253,224,71,0.08);color:#fde047;border-radius:10px;" onclick="transferBotCoins(25)">+25 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(254,240,138,0.5);background:linear-gradient(135deg,rgba(253,224,71,0.22),rgba(234,179,8,0.15));color:#fef08a;border-radius:10px;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
     `;
   } else if (userCoins > 0) {
     buttonsHtml = `
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(1)">+1 🪙</button>
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${Math.max(1, Math.floor(userCoins / 2))})">+${Math.max(1, Math.floor(userCoins / 2))} 🪙</button>
-      <button type="button" class="btn btn-ghost" style="padding:8px 4px;font-size:0.75rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);color:#fde047;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);background:rgba(253,224,71,0.08);color:#fde047;border-radius:10px;" onclick="transferBotCoins(1)">+1 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(253,224,71,0.35);background:rgba(253,224,71,0.08);color:#fde047;border-radius:10px;" onclick="transferBotCoins(${Math.max(1, Math.floor(userCoins / 2))})">+${Math.max(1, Math.floor(userCoins / 2))} 🪙</button>
+      <button type="button" class="btn btn-ghost" style="padding:9px 4px;font-size:0.78rem;font-weight:800;border:1px solid rgba(254,240,138,0.5);background:linear-gradient(135deg,rgba(253,224,71,0.22),rgba(234,179,8,0.15));color:#fef08a;border-radius:10px;" onclick="transferBotCoins(${userCoins})">Tudo (${userCoins} 🪙)</button>
     `;
   } else {
     buttonsHtml = `
-      <div style="grid-column: span 3; text-align:center; padding: 6px; font-size:0.72rem; color:#f87171; font-weight:700;">
-        Você está sem BotCoins no momento!
+      <div style="grid-column: 1 / -1; text-align:center; padding: 10px; font-size:0.75rem; color:#f87171; font-weight:700; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.25); border-radius:10px;">
+        ⚠️ Você está com 0 BotCoins. Ganhe moedas jogando ou cumprindo rotinas com o Luquinhas!
       </div>
     `;
   }
 
   const modalHtml = `
-    <div class="modal-overlay active" id="bot-wallet-modal" style="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.85);backdrop-filter:blur(12px);padding:16px;" onclick="if(event.target===this) this.remove()">
-      <div class="modal-card" style="margin:auto;width:100%;max-width:370px;background:rgba(15,23,42,0.96);backdrop-filter:blur(24px);border:1px solid rgba(253,224,71,0.35);box-shadow:0 16px 45px rgba(0,0,0,0.7);border-radius:20px;padding:18px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-          <div style="display:flex;align-items:center;gap:8px;">
-            <span style="font-size:1.5rem;">🪙</span>
+    <div class="modal-overlay active" id="bot-wallet-modal" style="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(2,6,23,0.85);backdrop-filter:blur(14px);padding:14px;" onclick="if(event.target===this) this.remove()">
+      <div class="modal-card" style="margin:auto;width:100%;max-width:390px;background:linear-gradient(180deg, rgba(15,23,42,0.98), rgba(11,17,32,0.98));backdrop-filter:blur(24px);border:1.5px solid rgba(253,224,71,0.35);box-shadow:0 20px 50px rgba(0,0,0,0.75), 0 0 25px rgba(253,224,71,0.12);border-radius:22px;padding:20px;max-height:92vh;display:flex;flex-direction:column;">
+        
+        <!-- Header do Modal -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:38px;height:38px;border-radius:12px;background:radial-gradient(circle, rgba(253,224,71,0.25), rgba(234,179,8,0.08));border:1.5px solid rgba(253,224,71,0.45);display:flex;align-items:center;justify-content:center;font-size:1.35rem;">
+              🪙
+            </div>
             <div>
-              <div style="font-size:0.92rem;font-weight:900;color:#fde047;letter-spacing:0.02em;">Carteira do Luquinhas</div>
-              <div style="font-size:0.66rem;color:#cbd5e1;">Autonomia financeira para comer e gastar</div>
+              <div style="font-size:0.98rem;font-weight:900;color:#fde047;letter-spacing:0.02em;">Carteira do Luquinhas</div>
+              <div style="font-size:0.68rem;color:#cbd5e1;">Mesadas, autonomia financeira e extrato</div>
             </div>
           </div>
-          <button type="button" class="btn btn-ghost" style="padding:2px 8px;font-size:0.85rem;" onclick="document.getElementById('bot-wallet-modal').remove()">✕</button>
+          <button type="button" class="btn btn-ghost" style="padding:4px 10px;font-size:0.95rem;color:#94a3b8;border-radius:8px;" onclick="document.getElementById('bot-wallet-modal').remove()">✕</button>
         </div>
 
-        <div style="display:flex;gap:8px;margin-bottom:14px;">
-          <div style="flex:1;background:rgba(254,240,138,0.12);border:1px solid rgba(253,224,71,0.3);border-radius:14px;padding:10px;text-align:center;">
-            <div style="font-size:0.64rem;color:#fde047;font-weight:800;text-transform:uppercase;">Saldo do Robô</div>
-            <div style="font-size:1.35rem;font-weight:900;color:#fef08a;margin-top:2px;">${botCoins} <span style="font-size:0.8rem;">🪙</span></div>
+        <!-- Cards de Saldo Lado a Lado -->
+        <div style="display:flex;gap:10px;margin-bottom:16px;">
+          <!-- Saldo do Luquinhas -->
+          <div style="flex:1;background:linear-gradient(135deg, rgba(254,240,138,0.14), rgba(234,179,8,0.06));border:1.5px solid rgba(253,224,71,0.38);border-radius:16px;padding:12px 10px;text-align:center;box-shadow:inset 0 1px 1px rgba(255,255,255,0.1);">
+            <div style="display:flex;align-items:center;justify-content:center;gap:5px;font-size:0.66rem;color:#fde047;font-weight:800;text-transform:uppercase;letter-spacing:0.03em;">
+              <span>🤖</span> Saldo Robô
+            </div>
+            <div style="font-size:1.45rem;font-weight:900;color:#fef08a;margin-top:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+              ${botCoins} <span style="font-size:0.85rem;">🪙</span>
+            </div>
+            <div style="font-size:0.58rem;color:#ca8a04;font-weight:700;margin-top:2px;">Disponível p/ gastar</div>
           </div>
-          <div style="flex:1;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:14px;padding:10px;text-align:center;">
-            <div style="font-size:0.64rem;color:#94a3b8;font-weight:800;text-transform:uppercase;">Seu Saldo</div>
-            <div style="font-size:1.35rem;font-weight:900;color:#f8fafc;margin-top:2px;">${userCoins} <span style="font-size:0.8rem;">🪙</span></div>
+
+          <!-- Seu Saldo Disponível -->
+          <div style="flex:1;background:linear-gradient(135deg, rgba(56,189,248,0.14), rgba(30,58,138,0.1));border:1.5px solid rgba(56,189,248,0.38);border-radius:16px;padding:12px 10px;text-align:center;box-shadow:inset 0 1px 1px rgba(255,255,255,0.1);">
+            <div style="display:flex;align-items:center;justify-content:center;gap:5px;font-size:0.66rem;color:#38bdf8;font-weight:800;text-transform:uppercase;letter-spacing:0.03em;">
+              <span>👤</span> Seu Saldo
+            </div>
+            <div style="font-size:1.45rem;font-weight:900;color:#f0f9ff;margin-top:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">
+              ${userCoins} <span style="font-size:0.85rem;">🪙</span>
+            </div>
+            <div style="font-size:0.58rem;color:#38bdf8;font-weight:700;margin-top:2px;">Sua conta principal</div>
           </div>
         </div>
 
-        <div style="font-size:0.72rem;font-weight:800;color:#e2e8f0;margin-bottom:6px;">Transferir Mesada para o Robô:</div>
-        <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:6px;margin-bottom:14px;">
-          ${buttonsHtml}
+        <!-- Seção de Transferência -->
+        <div style="background:rgba(15,23,42,0.6);border:1px solid rgba(255,255,255,0.08);border-radius:16px;padding:12px;margin-bottom:16px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <span style="font-size:0.74rem;font-weight:800;color:#e2e8f0;display:flex;align-items:center;gap:5px;">
+              <span>🎁</span> Enviar Mesada para o Robô:
+            </span>
+          </div>
+
+          <!-- Botões rápidos de transferência -->
+          <div style="display:grid;grid-template-columns:${userCoins >= 10 ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)'};gap:6px;margin-bottom:10px;">
+            ${buttonsHtml}
+          </div>
+
+          <!-- Campo de valor personalizado -->
+          ${userCoins > 0 ? `
+            <div style="display:flex;gap:6px;align-items:center;background:rgba(2,6,23,0.5);border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:4px 6px;">
+              <input type="number" id="custom-transfer-input" min="1" max="${userCoins}" placeholder="Outro valor..." style="flex:1;background:transparent;border:none;color:#f8fafc;font-size:0.75rem;padding:4px 6px;outline:none;font-weight:700;" />
+              <button type="button" class="btn btn-primary" style="padding:5px 12px;font-size:0.72rem;font-weight:800;border-radius:8px;background:#eab308;color:#0f172a;border:none;" onclick="
+                const inp = document.getElementById('custom-transfer-input');
+                const val = parseInt(inp ? inp.value : 0, 10);
+                if (val > 0) transferBotCoins(val);
+                else if (typeof showToast === 'function') showToast('Digite um valor válido de BotCoins!', 'warning');
+              ">Enviar 🪙</button>
+            </div>
+          ` : ''}
         </div>
 
-        <div style="font-size:0.72rem;font-weight:800;color:#cbd5e1;margin-bottom:6px;display:flex;align-items:center;gap:4px;">
-          <span>📋 Extrato de Gastos do Luquinhas:</span>
+        <!-- Extrato de Gastos e Atividades do Luquinhas -->
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+          <div style="font-size:0.76rem;font-weight:800;color:#cbd5e1;display:flex;align-items:center;gap:6px;">
+            <span>📋</span> Extrato de Transações:
+          </div>
+          <span style="font-size:0.62rem;color:#64748b;font-weight:700;">Últimas atividades</span>
         </div>
-        <div style="max-height:140px;overflow-y:auto;background:rgba(0,0,0,0.35);border-radius:10px;padding:6px 10px;">
+
+        <div style="flex:1;min-height:120px;max-height:220px;overflow-y:auto;background:rgba(2,6,23,0.45);border:1px solid rgba(255,255,255,0.06);border-radius:14px;padding:8px;box-shadow:inset 0 2px 6px rgba(0,0,0,0.4);">
           ${expListHtml}
         </div>
+
       </div>
     </div>
   `;
@@ -6517,10 +6726,13 @@ window.transferBotCoins = async function (amount) {
   }
 
   try {
+    const token = localStorage.getItem("companion_auth_token");
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
     const res = await fetch("/api/app/bot/transfer_coins", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount: amount })
+      headers: headers,
+      body: JSON.stringify({ amount: amount, token: token })
     });
     const data = await res.json();
     if (data.success || data.ok || res.ok) {
@@ -6636,13 +6848,7 @@ function updatePixelHouseSimulation(dt, t) {
   // 1. Movimento por Waypoints do Robô Luquinhas (pelas portas e corredores)
   if (!_stepEntityWaypoints(_phBotPos, 36, dt)) {
     _phBotPos.room = st.current_room || _phBotPos.room || "office";
-    if (st.auto_roam !== false && !_phBusy) {
-      _phAutoWalkTimer += dt;
-      if (_phAutoWalkTimer > 25) {
-        _phAutoWalkTimer = 0;
-        triggerPixelHouseRoamNow(true);
-      }
-    }
+    // O passeio autonomo (Regra dos 10 minutos no PC) e controlado 100% pelo servidor (_autonomous_house_loop).
   }
 
   // 2. Movimento com Pathfinding do Gatinho (BitCat) e do Cachorrinho (BitDog) — SEM atravessar paredes!
@@ -6656,7 +6862,7 @@ function updatePixelHouseSimulation(dt, t) {
   const subEl = document.getElementById("ph-agent-tag-sub");
   if (tagEl) {
     const screenX = (_phBotPos.x - _phCamera.x) * _phCamera.zoom + 120;
-    const screenY = ((_phBotPos.y - 18) - _phCamera.y) * _phCamera.zoom + 213;
+    const screenY = ((_phBotPos.y - 26) - _phCamera.y) * _phCamera.zoom + 213;
     const pctX = (screenX / 240) * 100;
     const pctY = (screenY / 426) * 100;
 
@@ -6720,15 +6926,10 @@ function _drawWallPlaque(ctx, x, y, w, accentCol = "#fbbf24", bgCol = "#1e293b")
   }
 }
 
-function _drawPottedPlant(ctx, x, y, variant = 0, isHalloween = false) {
-  _pxRect(ctx, x + 2, y + 7, 6, 5, isHalloween ? "#4c1d95" : "#78350f");
-  _pxRect(ctx, x + 1, y + 6, 8, 2, isHalloween ? "#6d28d9" : "#92400e");
-  if (isHalloween) {
-    // Planta carnívora / galhos roxos de Halloween
-    _pxRect(ctx, x + 2, y + 2, 6, 4, "#581c87");
-    _pxRect(ctx, x + 3, y, 4, 3, "#a855f7");
-    _pxRect(ctx, x + 4, y + 1, 2, 1, "#f97316");
-  } else if (variant === 1) {
+function _drawPottedPlant(ctx, x, y, variant = 0) {
+  _pxRect(ctx, x + 2, y + 7, 6, 5, "#78350f");
+  _pxRect(ctx, x + 1, y + 6, 8, 2, "#92400e");
+  if (variant === 1) {
     _pxRect(ctx, x + 4, y + 1, 2, 6, "#16a34a");
     _pxRect(ctx, x + 2, y + 3, 2, 2, "#22c55e");
     _pxRect(ctx, x + 6, y + 2, 2, 2, "#22c55e");
@@ -6739,26 +6940,48 @@ function _drawPottedPlant(ctx, x, y, variant = 0, isHalloween = false) {
   }
 }
 
-function _drawSpiderWeb(ctx, x, y, flipX = false) {
-  const c = "rgba(226, 232, 240, 0.55)";
+function _drawSpiderWeb(ctx, x, y, flipX = false, flipY = false, size = 12) {
+  const c = "rgba(241, 245, 249, 0.75)";
+  const cSoft = "rgba(203, 213, 225, 0.52)";
   const dx = flipX ? -1 : 1;
-  for (let i = 0; i < 9; i++) {
+  const dy = flipY ? -1 : 1;
+  for (let i = 0; i < size; i++) {
     _pxRect(ctx, x + i * dx, y, 1, 1, c);
-    _pxRect(ctx, x, y + i, 1, 1, c);
-    if (i < 7) _pxRect(ctx, x + i * dx, y + i, 1, 1, c);
+    _pxRect(ctx, x, y + i * dy, 1, 1, c);
+    if (i < size - 2) _pxRect(ctx, x + i * dx, y + i * dy, 1, 1, c);
   }
-  _pxRect(ctx, x + 4 * dx, y + 1, 1, 3, c);
-  _pxRect(ctx, x + 1 * dx, y + 4, 3, 1, c);
-  _pxRect(ctx, x + 7 * dx, y + 2, 1, 4, c);
-  _pxRect(ctx, x + 2 * dx, y + 7, 4, 1, c);
+  const rings = [4, 8];
+  for (let ri = 0; ri < rings.length; ri++) {
+    const r = rings[ri];
+    if (r < size) {
+      for (let s = 1; s < r; s++) {
+        _pxRect(ctx, x + r * dx, y + s * dy, 1, 1, cSoft);
+        _pxRect(ctx, x + s * dx, y + r * dy, 1, 1, cSoft);
+      }
+    }
+  }
+}
+
+function _drawHangingSpider(ctx, x, y, threadLen = 6, t = 0) {
+  const bob = Math.round(Math.sin(t * 2.5 + x) * 1.5);
+  const len = Math.max(3, threadLen + bob);
+  _pxRect(ctx, x + 1, y, 1, len, "rgba(226, 232, 240, 0.65)");
+  const sy = y + len;
+  _pxRect(ctx, x, sy, 3, 3, "#0f172a");
+  _pxRect(ctx, x - 1, sy + 1, 5, 1, "#1e293b");
+  _pxRect(ctx, x, sy + 1, 1, 1, "#ef4444");
+  _pxRect(ctx, x + 2, sy + 1, 1, 1, "#ef4444");
 }
 
 function _drawJackOLantern(ctx, x, y, t) {
+  // Halo luminoso quente no chão
+  _pxRect(ctx, x - 2, y - 1, 14, 11, "rgba(249, 115, 22, 0.18)");
   // Sombra
   _pxRect(ctx, x + 1, y + 8, 8, 2, "rgba(0,0,0,0.45)");
   // Corpo da abóbora com gomos
-  _pxRect(ctx, x, y + 1, 10, 7, "#ea580c");
+  _pxRect(ctx, x, y + 1, 10, 7, "#c2410c");
   _pxRect(ctx, x + 1, y, 8, 8, "#f97316");
+  _pxRect(ctx, x + 3, y, 4, 8, "#fb923c");
   _pxRect(ctx, x + 4, y - 2, 2, 2, "#15803d"); // Cabinho verde
   // Olhos e boca iluminados piscando
   const glow = Math.floor(t * 5 + x) % 2 === 0 ? "#fde047" : "#fef08a";
@@ -6769,10 +6992,72 @@ function _drawJackOLantern(ctx, x, y, t) {
 }
 
 function _drawPixelSkull(ctx, x, y) {
-  _pxRect(ctx, x + 1, y, 5, 4, "#f1f5f9");
+  _pxRect(ctx, x, y + 5, 7, 2, "rgba(0,0,0,0.3)");
+  _pxRect(ctx, x + 1, y, 5, 4, "#f8fafc");
+  _pxRect(ctx, x, y + 1, 7, 3, "#f1f5f9");
   _pxRect(ctx, x + 2, y + 4, 3, 2, "#cbd5e1");
-  _pxRect(ctx, x + 2, y + 2, 1, 1, "#0f172a");
-  _pxRect(ctx, x + 4, y + 2, 1, 1, "#0f172a");
+  _pxRect(ctx, x + 1, y + 2, 2, 2, "#0f172a");
+  _pxRect(ctx, x + 4, y + 2, 2, 2, "#0f172a");
+  _pxRect(ctx, x + 3, y + 3, 1, 1, "#334155");
+}
+
+function _drawPixelBone(ctx, x, y, vertical = false) {
+  if (!vertical) {
+    _pxRect(ctx, x, y + 2, 9, 2, "rgba(0,0,0,0.25)");
+    _pxRect(ctx, x, y, 2, 1, "#f8fafc");
+    _pxRect(ctx, x, y + 2, 2, 1, "#e2e8f0");
+    _pxRect(ctx, x + 1, y + 1, 7, 1, "#f1f5f9");
+    _pxRect(ctx, x + 7, y, 2, 1, "#f8fafc");
+    _pxRect(ctx, x + 7, y + 2, 2, 1, "#e2e8f0");
+  } else {
+    _pxRect(ctx, x, y, 1, 2, "#f8fafc");
+    _pxRect(ctx, x + 2, y, 1, 2, "#e2e8f0");
+    _pxRect(ctx, x + 1, y + 1, 1, 6, "#f1f5f9");
+    _pxRect(ctx, x, y + 6, 1, 2, "#f8fafc");
+    _pxRect(ctx, x + 2, y + 6, 1, 2, "#e2e8f0");
+  }
+}
+
+function _drawCrossedBones(ctx, x, y) {
+  for (let i = 0; i < 6; i++) {
+    _pxRect(ctx, x + i, y + i, 2, 1, "#f1f5f9");
+    _pxRect(ctx, x + 5 - i, y + i, 2, 1, "#e2e8f0");
+  }
+  _pxRect(ctx, x - 1, y - 1, 2, 2, "#ffffff");
+  _pxRect(ctx, x + 6, y - 1, 2, 2, "#ffffff");
+  _pxRect(ctx, x - 1, y + 5, 2, 2, "#cbd5e1");
+  _pxRect(ctx, x + 6, y + 5, 2, 2, "#cbd5e1");
+}
+
+function _drawPixelBat(ctx, x, y, wingUp = true) {
+  _pxRect(ctx, x + 4, y + 1, 3, 3, "#0f172a");
+  _pxRect(ctx, x + 4, y, 1, 1, "#0f172a");
+  _pxRect(ctx, x + 6, y, 1, 1, "#0f172a");
+  _pxRect(ctx, x + 4, y + 2, 1, 1, "#ef4444");
+  _pxRect(ctx, x + 6, y + 2, 1, 1, "#ef4444");
+  if (wingUp) {
+    _pxRect(ctx, x, y, 4, 2, "#1e1b4b");
+    _pxRect(ctx, x + 1, y + 2, 3, 1, "#311042");
+    _pxRect(ctx, x + 7, y, 4, 2, "#1e1b4b");
+    _pxRect(ctx, x + 7, y + 2, 3, 1, "#311042");
+  } else {
+    _pxRect(ctx, x, y + 2, 4, 2, "#1e1b4b");
+    _pxRect(ctx, x + 1, y + 1, 3, 1, "#311042");
+    _pxRect(ctx, x + 7, y + 2, 4, 2, "#1e1b4b");
+    _pxRect(ctx, x + 7, y + 1, 3, 1, "#311042");
+  }
+}
+
+function _drawPixelCandle(ctx, x, y, tall = true, t = 0) {
+  const h = tall ? 5 : 3;
+  const flick = Math.floor(t * 6 + x) % 2 === 0;
+  _pxRect(ctx, x - 3, y - 5, 8, 8, flick ? "rgba(251, 191, 36, 0.24)" : "rgba(249, 115, 22, 0.18)");
+  _pxRect(ctx, x - 1, y - 3, 4, 4, "rgba(254, 240, 138, 0.36)");
+  _pxRect(ctx, x - 1, y + h, 4, 1, "#d97706");
+  _pxRect(ctx, x, y, 2, h, "#fef3c7");
+  _pxRect(ctx, x, y, 1, h, "#fffbeb");
+  _pxRect(ctx, x, y - 2, 2, 2, "#f97316");
+  _pxRect(ctx, x + (flick ? 0 : 1), y - 3, 1, 2, "#fef08a");
 }
 
 function drawPixelHouseScene(ctx, t) {
@@ -6804,81 +7089,48 @@ function drawPixelHouseScene(ctx, t) {
   const isHw = theme === "halloween";
   const activeRoom = st.current_room || "office";
 
-  // Fundo base das paredes divisórias (planta 9:16 vertical 240x426)
-  _pxRect(ctx, 0, 0, 240, 426, isHw ? "#12071f" : "#1e293b");
+  // Paleta FIXA e NATURAL para paredes, pisos, tapetes e móveis em TODOS os temas (inclusive Halloween!)
+  _pxRect(ctx, 0, 0, 240, 426, "#1e293b");
 
-  // Paleta de Tapetes (Roxo/Laranja no Halloween, Vermelho/Dourado nos demais)
-  const rugMain = isHw ? "#4c1d95" : "#991b1b";
-  const rugBorder = isHw ? "#f97316" : "#fbbf24";
-  const topWallCol = isHw ? "#2e1065" : "#cbd5e1";
-  const topWallTrim = isHw ? "#f97316" : "#64748b";
-  const wallFill = isHw ? "#090412" : "#0f172a";
-  const doorSill = isHw ? "#581c87" : "#94a3b8";
+  const rugMain = "#991b1b";
+  const rugBorder = "#fbbf24";
+  const topWallCol = "#cbd5e1";
+  const topWallTrim = "#64748b";
+  const wallFill = "#0f172a";
+  const doorSill = "#94a3b8";
 
   // ==========================================================================
   // 1. PISOS QUADRICULADOS TOP-DOWN (Planta 9:16 Vertical em 3 Pisos)
   // ==========================================================================
   // PISO 1 (Topo): Escritório (x: 4..116, y: 4..134)
-  _drawTiledFloor(
-    ctx,
-    4,
-    20,
-    112,
-    114,
-    isHw ? "#2a1b3d" : "#8fa2b4",
-    isHw ? "#221533" : "#8295a7"
-  );
+  _drawTiledFloor(ctx, 4, 20, 112, 114, "#8fa2b4", "#8295a7");
   _pxRect(ctx, 4, 4, 112, 16, topWallCol);
   _pxRect(ctx, 4, 18, 112, 2, topWallTrim);
 
   // PISO 1 (Topo): Sala de Estar (x: 120..236, y: 4..134)
-  _drawTiledFloor(
-    ctx,
-    120,
-    20,
-    116,
-    114,
-    isHw ? "#1f2924" : "#92afa5",
-    isHw ? "#18211d" : "#85a298"
-  );
+  _drawTiledFloor(ctx, 120, 20, 116, 114, "#92afa5", "#85a298");
   _pxRect(ctx, 120, 4, 116, 16, topWallCol);
   _pxRect(ctx, 120, 18, 116, 2, topWallTrim);
 
   // PISO 2 (Meio): Corredor & Hall de Circulação (x: 4..96, y: 140..274)
-  _drawTiledFloor(
-    ctx,
-    4,
-    140,
-    92,
-    134,
-    isHw ? "#1e1b2e" : "#57667a",
-    isHw ? "#161324" : "#475569"
-  );
-  _drawCarpet(ctx, 42, 150, 22, 114, rugMain, rugBorder);
+  _drawTiledFloor(ctx, 4, 140, 92, 134, "#57667a", "#475569");
+  // Parede superior do corredor dividida para abrir o vão da porta do escritório (x: 44..66)
+  _pxRect(ctx, 4, 140, 40, 16, topWallCol);
+  _pxRect(ctx, 4, 154, 40, 2, topWallTrim);
+  _pxRect(ctx, 66, 140, 30, 16, topWallCol);
+  _pxRect(ctx, 66, 154, 30, 2, topWallTrim);
+  // Vão de passagem do escritório para o corredor com batentes e soleira limpa
+  _pxRect(ctx, 43, 134, 1, 22, wallFill);
+  _pxRect(ctx, 66, 134, 1, 22, wallFill);
+  _pxRect(ctx, 44, 154, 22, 2, doorSill);
 
   // PISO 2 (Meio): Cozinha Gourmet & Copa (x: 100..236, y: 140..274)
-  _drawTiledFloor(
-    ctx,
-    100,
-    156,
-    136,
-    118,
-    isHw ? "#361f14" : "#b8ab96",
-    isHw ? "#2b180f" : "#ab9e89"
-  );
+  _drawTiledFloor(ctx, 100, 156, 136, 118, "#b8ab96", "#ab9e89");
   _pxRect(ctx, 100, 140, 136, 16, topWallCol);
   _pxRect(ctx, 100, 154, 136, 2, topWallTrim);
 
   // PISO 3 (Inferior): Quarto do Luquinhas / Suíte (x: 4..136, y: 280..422)
-  _drawTiledFloor(
-    ctx,
-    4,
-    296,
-    132,
-    126,
-    isHw ? "#2d122b" : "#7c5841",
-    isHw ? "#230d21" : "#6f4d38"
-  );
+  _drawTiledFloor(ctx, 4, 296, 132, 126, "#7c5841", "#6f4d38");
   // Parede superior do quarto dividida para abrir o vão da porta do corredor (x: 46..68)
   _pxRect(ctx, 4, 280, 42, 16, topWallCol);
   _pxRect(ctx, 4, 294, 42, 2, topWallTrim);
@@ -6890,23 +7142,13 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 46, 294, 22, 2, doorSill);
 
   // PISO 3 (Inferior): Banheiro da Suíte (x: 140..236, y: 280..422)
-  _drawTiledFloor(
-    ctx,
-    140,
-    296,
-    96,
-    126,
-    isHw ? "#133337" : "#78b0be",
-    isHw ? "#0e272a" : "#6ba3b1"
-  );
+  _drawTiledFloor(ctx, 140, 296, 96, 126, "#78b0be", "#6ba3b1");
   _pxRect(ctx, 140, 280, 96, 16, topWallCol);
   _pxRect(ctx, 140, 294, 96, 2, topWallTrim);
 
   // ==========================================================================
   // 2. PAREDES INTERNAS, ESCADAS E ABERTURAS DE PORTAS
   // ==========================================================================
-  // (wallFill e doorSill declarados no topo)
-
   // Parede entre Escritório e Sala (x = 116..120) com porta lateral em y = 74..94
   _pxRect(ctx, 116, 4, 4, 70, wallFill);
   _pxRect(ctx, 116, 74, 4, 20, doorSill);
@@ -6941,39 +7183,32 @@ function drawPixelHouseScene(ctx, t) {
     bathroom: [140, 280, 96, 142],
   }[activeRoom];
   if (roomBounds) {
-    ctx.strokeStyle = isHw ? "rgba(249, 115, 22, 0.65)" : "rgba(56, 189, 248, 0.55)";
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
     ctx.lineWidth = 1;
     ctx.strokeRect(roomBounds[0] + 0.5, roomBounds[1] + 0.5, roomBounds[2] - 1, roomBounds[3] - 1);
   }
 
   // Placas decorativas nas paredes superiores dos pisos
-  _drawWallPlaque(ctx, 40, 5, 38, isHw ? "#f97316" : "#38bdf8", isHw ? "#1e1b4b" : "#1e293b");
-  _drawWallPlaque(ctx, 158, 5, 38, isHw ? "#a855f7" : "#fbbf24", isHw ? "#1e1b4b" : "#1e293b");
-  _drawWallPlaque(ctx, 150, 141, 38, isHw ? "#22c55e" : "#f87171", isHw ? "#1e1b4b" : "#1e293b");
+  _drawWallPlaque(ctx, 40, 5, 38, "#38bdf8", "#1e293b");
+  _drawWallPlaque(ctx, 158, 5, 38, "#fbbf24", "#1e293b");
+  _drawWallPlaque(ctx, 150, 141, 38, "#f87171", "#1e293b");
 
-  // Luzinhas ou Pisca-piscas nas paredes
-  if (theme === "christmas") {
-    const bulbCols = ["#ef4444", "#22c55e", "#fbbf24", "#38bdf8"];
-    for (let lx = 8; lx < 232; lx += 9) {
-      const col = bulbCols[(((lx / 9) | 0) + Math.floor(t * 3)) % bulbCols.length];
-      _pxRect(ctx, lx, 18, 2, 2, col);
-      _pxRect(ctx, lx, 154, 2, 2, col);
-      _pxRect(ctx, lx, 294, 2, 2, col);
+  // Luzinhas / Bandeirinhas nas paredes (pulando os vãos de portas abertas)
+  if (theme === "christmas" || theme === "easter" || theme === "carnival") {
+    const palette =
+      theme === "christmas"
+        ? ["#ef4444", "#22c55e", "#fbbf24", "#38bdf8"]
+        : theme === "easter"
+        ? ["#f472b6", "#a78bfa", "#fde047", "#34d399"]
+        : ["#ec4899", "#facc15", "#22d3ee", "#a855f7", "#22c55e"];
+    const step = theme === "carnival" ? 7 : theme === "easter" ? 8 : 9;
+    const bw = theme === "carnival" ? 4 : theme === "easter" ? 3 : 2;
+    for (let lx = 8; lx < 232; lx += step) {
+      const col = palette[(((lx / step) | 0) + Math.floor(t * 3)) % palette.length];
+      if (lx < 114 || lx > 120) _pxRect(ctx, lx, 18, bw, 2, col);
+      if ((lx < 42 || lx > 67) && (lx < 94 || lx > 101)) _pxRect(ctx, lx, 154, bw, 2, col);
+      if ((lx < 44 || lx > 69) && (lx < 134 || lx > 141)) _pxRect(ctx, lx, 294, bw, 2, col);
     }
-  } else if (isHw) {
-    const hwCols = ["#f97316", "#a855f7", "#22c55e", "#fde047"];
-    for (let lx = 8; lx < 232; lx += 8) {
-      const col = hwCols[(((lx / 8) | 0) + Math.floor(t * 4)) % hwCols.length];
-      _pxRect(ctx, lx, 18, 3, 2, col);
-      _pxRect(ctx, lx, 154, 3, 2, col);
-      _pxRect(ctx, lx, 294, 3, 2, col);
-    }
-    _drawSpiderWeb(ctx, 4, 20, false);
-    _drawSpiderWeb(ctx, 115, 20, true);
-    _drawSpiderWeb(ctx, 120, 20, false);
-    _drawSpiderWeb(ctx, 235, 20, true);
-    _drawSpiderWeb(ctx, 4, 296, false);
-    _drawSpiderWeb(ctx, 235, 296, true);
   }
 
   // ==========================================================================
@@ -6993,7 +7228,6 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 11, 31, 5, 5, "#f59e0b");
   _pxRect(ctx, 17, 31, 6, 5, "#a855f7");
   _pxRect(ctx, 24, 31, 5, 5, "#06b6d4");
-  if (isHw) _drawPixelSkull(ctx, 22, 15);
 
   // Rack Servidor IA na parede direita do escritório (x: 84..112, y: 20..38)
   _pxRect(ctx, 84, 20, 26, 18, "#0f172a");
@@ -7013,7 +7247,7 @@ function drawPixelHouseScene(ctx, t) {
   // Gabinete PC Gamer com LED RGB (x: 40..46, y: 46..58)
   _pxRect(ctx, 40, 46, 7, 12, "#0f172a");
   _pxRect(ctx, 41, 47, 5, 10, "#1e293b");
-  _pxRect(ctx, 42, 48, 3, 8, isHw ? "#f97316" : "#22d3ee");
+  _pxRect(ctx, 42, 48, 3, 8, "#22d3ee");
 
   // Monitor Ultrawide com Base (x: 49..71, y: 42..55)
   _pxRect(ctx, 58, 53, 4, 3, "#64748b");
@@ -7046,11 +7280,11 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 52, 76, 14, 4, "#15803d");
 
   // Cantinho Auxiliar do Café no Escritório (x: 12..34, y: 84..104)
-  _drawCarpet(ctx, 12, 84, 24, 20, isHw ? "#311042" : "#1e3a8a", isHw ? "#a855f7" : "#38bdf8");
+  _drawCarpet(ctx, 12, 84, 24, 20, "#1e3a8a", "#38bdf8");
   _pxRect(ctx, 16, 88, 16, 12, "#0284c7");
   _pxRect(ctx, 18, 90, 12, 8, "#38bdf8");
-  _drawPottedPlant(ctx, 8, 116, 0, isHw);
-  _drawPottedPlant(ctx, 96, 116, 1, isHw);
+  _drawPottedPlant(ctx, 8, 116, 0);
+  _drawPottedPlant(ctx, 96, 116, 1);
 
   // ==========================================================================
   // 4. CÔMODO 2: SALA DE ESTAR (Piso 1 Top-Right: x 120..236, y 4..134)
@@ -7067,10 +7301,10 @@ function drawPixelHouseScene(ctx, t) {
 
   // TV Widescreen Grande (x: 164..192, y: 18..32)
   _pxRect(ctx, 164, 18, 28, 14, "#0f172a");
-  _pxRect(ctx, 165, 19, 26, 11, isHw ? "#3b0764" : "#0284c7");
-  _pxRect(ctx, 165, 27, 26, 3, isHw ? "#4c1d95" : "#16a34a");
+  _pxRect(ctx, 165, 19, 26, 11, "#0284c7");
+  _pxRect(ctx, 165, 27, 26, 3, "#16a34a");
   const tvHeroX = 168 + (Math.floor(t * 8) % 18);
-  _pxRect(ctx, tvHeroX, 23, 3, 3, isHw ? "#f97316" : "#facc15");
+  _pxRect(ctx, tvHeroX, 23, 3, 3, "#facc15");
   _pxRect(ctx, 174, 33, 8, 4, "#334155");
 
   // Mesinha de Centro com Pipoca e Controle (x: 166..190, y: 56..64)
@@ -7080,10 +7314,10 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 181, 59, 4, 2, "#1e293b");
 
   // SOFÁ DE 3 LUGARES (x: 154..202, y: 72..92)
-  const sofaDark = isHw ? "#3b0764" : "#7f1d1d";
-  const sofaMain = isHw ? "#6b21a8" : "#dc2626";
-  const sofaCushion = isHw ? "#9333ea" : "#ef4444";
-  const pillowCol = isHw ? "#f97316" : "#fde047";
+  const sofaDark = "#7f1d1d";
+  const sofaMain = "#dc2626";
+  const sofaCushion = "#ef4444";
+  const pillowCol = "#fde047";
 
   _pxRect(ctx, 154, 72, 48, 20, "#1e1b4b");
   _pxRect(ctx, 160, 73, 36, 13, sofaCushion);
@@ -7098,7 +7332,7 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 161, 81, 5, 4, pillowCol);
   _pxRect(ctx, 190, 81, 5, 4, pillowCol);
 
-  // Decoração Sazonal (Árvore de Natal ou Caldeirão Halloween) na esquerda (x: 126..144, y: 28..56)
+  // Decoração Sazonal na esquerda da Sala (x: 126..144, y: 24..56)
   if (theme === "christmas") {
     _pxRect(ctx, 128, 36, 16, 16, "#15803d");
     _pxRect(ctx, 130, 31, 12, 13, "#16a34a");
@@ -7107,79 +7341,250 @@ function drawPixelHouseScene(ctx, t) {
     const bOn = Math.floor(t * 3) % 2 === 0;
     _pxRect(ctx, 131, 39, 2, 2, bOn ? "#ef4444" : "#fde047");
     _pxRect(ctx, 139, 37, 2, 2, bOn ? "#38bdf8" : "#ef4444");
+    _pxRect(ctx, 134, 43, 2, 2, bOn ? "#fde047" : "#22c55e");
     _pxRect(ctx, 129, 50, 6, 5, "#ef4444");
+    _pxRect(ctx, 131, 50, 2, 5, "#fbbf24");
     _pxRect(ctx, 137, 51, 5, 4, "#3b82f6");
+    _pxRect(ctx, 139, 51, 1, 4, "#fde047");
   } else if (isHw) {
-    _pxRect(ctx, 128, 36, 14, 3, "#ef4444");
-    _pxRect(ctx, 127, 27, 16, 10, "#1e293b");
-    _pxRect(ctx, 126, 26, 18, 2, "#334155");
-    _pxRect(ctx, 128, 26, 14, 3, "#22c55e");
+    // Caldeirão de bruxa arredondado + Abóbora iluminada
+    _pxRect(ctx, 129, 36, 12, 3, "#f97316");
+    _pxRect(ctx, 131, 37, 8, 2, "#fef08a");
+    _pxRect(ctx, 128, 28, 14, 8, "#0f172a");
+    _pxRect(ctx, 127, 29, 16, 6, "#1e293b");
+    _pxRect(ctx, 127, 26, 16, 2, "#334155");
+    _pxRect(ctx, 129, 26, 12, 3, "#22c55e");
     const bubY = 23 - (Math.floor(t * 5) % 4);
     _pxRect(ctx, 131, bubY, 2, 2, "#4ade80");
-    _drawJackOLantern(ctx, 128, 44, t);
+    _pxRect(ctx, 136, 24, 2, 2, "#86efac");
+    _drawJackOLantern(ctx, 130, 44, t);
+  } else if (theme === "easter") {
+    // Cesta Gigante de Páscoa & Coelhinho
+    _pxRect(ctx, 127, 36, 16, 10, "#92400e");
+    _pxRect(ctx, 128, 37, 14, 8, "#d97706");
+    _pxRect(ctx, 129, 29, 12, 8, "#b45309");
+    _pxRect(ctx, 131, 31, 8, 5, "#92afa5");
+    _pxRect(ctx, 129, 34, 4, 4, "#f472b6");
+    _pxRect(ctx, 133, 33, 4, 5, "#a78bfa");
+    _pxRect(ctx, 137, 34, 4, 4, "#fde047");
+    _pxRect(ctx, 131, 48, 8, 7, "#f8fafc");
+    _pxRect(ctx, 132, 43, 2, 5, "#f8fafc");
+    _pxRect(ctx, 136, 43, 2, 5, "#f8fafc");
+    _pxRect(ctx, 133, 44, 1, 3, "#f472b6");
+    _pxRect(ctx, 136, 44, 1, 3, "#f472b6");
+  } else if (theme === "carnival") {
+    // Estandarte / Trio de Carnaval Colorido
+    _pxRect(ctx, 128, 28, 14, 20, "#4c1d95");
+    _pxRect(ctx, 129, 29, 12, 18, "#ec4899");
+    _pxRect(ctx, 131, 31, 8, 6, "#facc15");
+    _pxRect(ctx, 131, 39, 8, 6, "#22d3ee");
   } else {
     _pxRect(ctx, 129, 32, 12, 18, "#1e293b");
     _pxRect(ctx, 131, 35, 8, 12, "#22d3ee");
   }
 
   // Vitrola / Jukebox na direita da Sala (x: 210..228, y: 32..50)
-  _pxRect(ctx, 210, 32, 18, 18, isHw ? "#4c1d95" : "#b45309");
-  _pxRect(ctx, 213, 34, 12, 8, isHw ? "#22c55e" : "#fde047");
+  _pxRect(ctx, 210, 32, 18, 18, "#b45309");
+  _pxRect(ctx, 213, 34, 12, 8, "#fde047");
   _pxRect(ctx, 213, 43, 12, 5, "#1e1b4b");
 
-  _drawPottedPlant(ctx, 124, 116, 0, isHw);
-  _drawPottedPlant(ctx, 222, 116, 1, isHw);
+  _drawPottedPlant(ctx, 124, 116, 0);
+  _drawPottedPlant(ctx, 222, 116, 1);
 
   // ==========================================================================
-  // 5. CÔMODO 3: COZINHA GOURMET & COPA (Piso 2 Meio-Right: x 100..236, y 140..274)
+  // 5. CORREDOR DECORADO & COZINHA GOURMET (Piso 2: y 140..274)
   // ==========================================================================
-  // Geladeira Duplex Miami Nights (x: 112..136, y: 156..186)
-  _pxRect(ctx, 112, 156, 24, 30, "#334155");
-  _pxRect(ctx, 114, 158, 20, 26, isHw ? "#cbd5e1" : "#f8fafc");
-  _pxRect(ctx, 114, 169, 20, 2, "#64748b");
-  _pxRect(ctx, 130, 161, 2, 5, "#475569");
-  _pxRect(ctx, 130, 173, 2, 8, "#475569");
+  // CORREDOR: Passadeira Persa Luxuosa com Franjas e Medalhões (x: 44..66, y: 158..266)
+  for (let fx = 45; fx < 66; fx += 2) {
+    _pxRect(ctx, fx, 156, 1, 2, "#fde68a");
+    _pxRect(ctx, fx, 266, 1, 2, "#fde68a");
+  }
+  _drawCarpet(ctx, 44, 158, 22, 108, rugMain, rugBorder);
+  _pxRect(ctx, 47, 162, 16, 100, "#7f1d1d");
+  _pxRect(ctx, 48, 163, 14, 98, "#991b1b");
+  for (let my = 168; my <= 248; my += 20) {
+    _pxRect(ctx, 52, my, 6, 8, "#fbbf24");
+    _pxRect(ctx, 53, my + 1, 4, 6, "#1e3a8a");
+    _pxRect(ctx, 54, my + 2, 2, 4, "#fde047");
+  }
 
-  // Bancada com Pia e Cafeteira Expresso (x: 144..180, y: 158..182)
-  _pxRect(ctx, 144, 158, 36, 24, "#451a03");
-  _pxRect(ctx, 145, 159, 34, 21, "#d97706");
-  _pxRect(ctx, 147, 162, 10, 10, "#cbd5e1");
-  _pxRect(ctx, 149, 164, 7, 7, "#38bdf8");
-  _pxRect(ctx, 162, 162, 14, 14, "#dc2626");
-  _pxRect(ctx, 165, 166, 8, 8, "#0f172a");
+  // CORREDOR: Aparador / Console de Hall na parede esquerda (x: 8..23, y: 184..228)
+  _pxRect(ctx, 9, 186, 16, 44, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 8, 184, 15, 44, "#451a03");
+  _pxRect(ctx, 9, 185, 13, 42, "#92400e");
+  _pxRect(ctx, 10, 186, 11, 40, "#b45309");
+  _pxRect(ctx, 22, 194, 1, 4, "#fbbf24");
+  _pxRect(ctx, 22, 214, 1, 4, "#fbbf24");
+  // Bonsai florido + Porta-chaves + Correspondências sobre o aparador
+  _pxRect(ctx, 11, 190, 8, 8, "#78350f");
+  _pxRect(ctx, 12, 191, 6, 6, "#15803d");
+  _pxRect(ctx, 13, 192, 4, 4, "#4ade80");
+  _pxRect(ctx, 14, 193, 2, 2, "#f43f5e");
+  _pxRect(ctx, 12, 204, 7, 6, "#1e293b");
+  _pxRect(ctx, 13, 205, 5, 4, "#334155");
+  _pxRect(ctx, 14, 206, 3, 2, "#fbbf24");
+  _pxRect(ctx, 11, 215, 8, 5, "#f8fafc");
+  _pxRect(ctx, 12, 216, 6, 1, "#ef4444");
+  _pxRect(ctx, 13, 218, 6, 5, "#e2e8f0");
+
+  // CORREDOR: Porta-Guarda-Chuvas + Banco Estofado de Hall (x: 78..92, y: 158..194)
+  _pxRect(ctx, 81, 158, 10, 10, "#1e293b");
+  _pxRect(ctx, 82, 159, 8, 8, "#475569");
+  _pxRect(ctx, 83, 157, 3, 4, "#ef4444");
+  _pxRect(ctx, 87, 157, 3, 4, "#38bdf8");
+  _pxRect(ctx, 85, 161, 2, 3, "#facc15");
+  _pxRect(ctx, 79, 172, 14, 22, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 78, 170, 14, 22, "#451a03");
+  _pxRect(ctx, 79, 172, 12, 18, "#d97706");
+  _pxRect(ctx, 80, 174, 10, 14, "#0284c7");
+  _pxRect(ctx, 81, 175, 8, 12, "#38bdf8");
+  _pxRect(ctx, 83, 178, 1, 1, "#0284c7");
+  _pxRect(ctx, 83, 183, 1, 1, "#0284c7");
+
+  // CORREDOR: Mesinha de Canto & Luminária no canto inferior direito (x: 77..91, y: 234..248)
+  _pxRect(ctx, 78, 236, 14, 14, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 77, 234, 14, 14, "#451a03");
+  _pxRect(ctx, 78, 235, 12, 12, "#92400e");
+  _pxRect(ctx, 80, 237, 8, 8, "#fde68a");
+  _pxRect(ctx, 82, 239, 4, 4, "#fef08a");
+
+  _drawPottedPlant(ctx, 8, 158, 0);
+  _drawPottedPlant(ctx, 8, 252, 1);
+
+  // COZINHA: 1) Geladeira Duplex French-Door Inox (x: 108..134, y: 154..186)
+  _pxRect(ctx, 109, 156, 26, 32, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 108, 154, 26, 32, "#334155");
+  _pxRect(ctx, 109, 155, 24, 6, "#64748b");
+  _pxRect(ctx, 110, 156, 22, 4, "#94a3b8");
+  _pxRect(ctx, 109, 161, 11, 15, "#e2e8f0");
+  _pxRect(ctx, 110, 162, 9, 13, "#f8fafc");
+  _pxRect(ctx, 121, 161, 12, 15, "#e2e8f0");
+  _pxRect(ctx, 122, 162, 10, 13, "#f8fafc");
+  _pxRect(ctx, 109, 177, 24, 8, "#cbd5e1");
+  _pxRect(ctx, 110, 178, 22, 6, "#f1f5f9");
+  _pxRect(ctx, 112, 165, 5, 6, "#0f172a");
+  _pxRect(ctx, 113, 166, 3, 2, "#38bdf8");
+  _pxRect(ctx, 113, 169, 3, 1, "#64748b");
+  _pxRect(ctx, 118, 164, 1, 9, "#64748b");
+  _pxRect(ctx, 122, 164, 1, 9, "#64748b");
+  _pxRect(ctx, 114, 179, 14, 1, "#64748b");
+  _pxRect(ctx, 125, 164, 2, 2, "#ef4444");
+  _pxRect(ctx, 128, 165, 2, 2, "#22c55e");
+  _pxRect(ctx, 125, 168, 4, 4, "#fef08a");
+
+  // COZINHA: 2) Bancada Gourmet Integrada (Pia Dupla + Cafeteira Barista + Tábua de Corte) (x: 138..200, y: 156..184)
+  _pxRect(ctx, 139, 158, 62, 28, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 138, 156, 62, 28, "#451a03");
+  _pxRect(ctx, 139, 180, 60, 3, "#78350f");
+  const cabHandles = [146, 162, 178, 192];
+  for (let hi = 0; hi < cabHandles.length; hi++) {
+    _pxRect(ctx, cabHandles[hi], 181, 4, 1, "#fbbf24");
+  }
+  _pxRect(ctx, 139, 157, 60, 23, "#cbd5e1");
+  _pxRect(ctx, 140, 158, 58, 21, "#f1f5f9");
+  // Cuba Dupla Inox + Torneira Gourmet
+  _pxRect(ctx, 142, 161, 22, 15, "#64748b");
+  _pxRect(ctx, 143, 162, 10, 13, "#94a3b8");
+  _pxRect(ctx, 144, 163, 8, 11, "#38bdf8");
+  _pxRect(ctx, 145, 164, 3, 3, "#bae6fd");
+  _pxRect(ctx, 154, 162, 9, 13, "#94a3b8");
+  _pxRect(ctx, 155, 163, 7, 11, "#475569");
+  for (let py = 164; py < 173; py += 3) {
+    _pxRect(ctx, 156, py, 5, 2, "#f8fafc");
+  }
+  _pxRect(ctx, 151, 158, 4, 3, "#475569");
+  _pxRect(ctx, 152, 159, 2, 5, "#e2e8f0");
+  _pxRect(ctx, 143, 158, 2, 2, "#22c55e");
+  _pxRect(ctx, 146, 159, 3, 2, "#facc15");
+
+  // Cafeteira Expresso Barista Italiana
+  _pxRect(ctx, 167, 159, 16, 17, "#7f1d1d");
+  _pxRect(ctx, 168, 160, 14, 15, "#dc2626");
+  _pxRect(ctx, 169, 161, 12, 4, "#e2e8f0");
+  _pxRect(ctx, 174, 162, 2, 2, "#0f172a");
+  _pxRect(ctx, 170, 166, 10, 8, "#0f172a");
+  _pxRect(ctx, 173, 166, 4, 3, "#94a3b8");
+  _pxRect(ctx, 171, 170, 3, 3, "#f8fafc");
+  _pxRect(ctx, 172, 171, 1, 1, "#451a03");
+  _pxRect(ctx, 176, 170, 3, 3, "#f8fafc");
+  _pxRect(ctx, 177, 171, 1, 1, "#451a03");
   const steamOff = Math.floor(t * 5) % 4;
-  _pxRect(ctx, 168, 156 - steamOff, 2, 2, "rgba(255,255,255,0.85)");
+  _pxRect(ctx, 174, 156 - steamOff, 2, 2, "rgba(255,255,255,0.85)");
 
-  // Fogão 4 Bocas com Panela Especial (x: 202..230, y: 158..182)
-  _pxRect(ctx, 202, 158, 28, 24, "#475569");
-  _pxRect(ctx, 204, 160, 24, 20, "#e2e8f0");
-  _pxRect(ctx, 207, 163, 6, 6, "#0f172a");
-  _pxRect(ctx, 218, 163, 6, 6, "#0f172a");
-  _pxRect(ctx, 207, 171, 6, 6, "#0f172a");
-  _pxRect(ctx, 218, 171, 6, 6, "#0f172a");
-  _pxRect(ctx, 206, 162, 8, 8, isHw ? "#22c55e" : "#ef4444");
+  // Tábua de Corte de Bambu com Pão & Tomate
+  _pxRect(ctx, 186, 162, 11, 14, "#b45309");
+  _pxRect(ctx, 187, 163, 9, 12, "#f59e0b");
+  _pxRect(ctx, 188, 165, 5, 4, "#d97706");
+  _pxRect(ctx, 189, 166, 3, 2, "#fef3c7");
+  _pxRect(ctx, 193, 170, 3, 3, "#ef4444");
+  _pxRect(ctx, 188, 172, 6, 1, "#cbd5e1");
 
-  // Mesa de Jantar da Cozinha / Copa (x: 144..196, y: 214..252)
-  _drawCarpet(ctx, 144, 214, 52, 38, rugMain, rugBorder);
-  _pxRect(ctx, 146, 224, 8, 16, "#15803d");
-  _pxRect(ctx, 186, 224, 8, 16, "#15803d");
-  _pxRect(ctx, 152, 218, 36, 26, "#451a03");
-  _pxRect(ctx, 154, 220, 32, 22, "#d97706");
-  _pxRect(ctx, 162, 226, 9, 9, "#f8fafc");
-  _pxRect(ctx, 164, 228, 5, 5, "#f59e0b");
-  _pxRect(ctx, 175, 227, 6, 7, "#ef4444");
-  if (isHw) _drawJackOLantern(ctx, 165, 224, t);
+  // COZINHA: 3) Fogão Cooktop 4 Bocas Inox & Forno (x: 202..232, y: 156..184)
+  _pxRect(ctx, 203, 158, 30, 28, "rgba(0,0,0,0.35)");
+  _pxRect(ctx, 202, 156, 30, 28, "#334155");
+  _pxRect(ctx, 203, 157, 28, 23, "#cbd5e1");
+  _pxRect(ctx, 204, 158, 26, 20, "#e2e8f0");
+  _pxRect(ctx, 203, 179, 28, 4, "#1e293b");
+  for (let bx = 206; bx < 229; bx += 5) {
+    _pxRect(ctx, bx, 180, 2, 2, "#94a3b8");
+  }
+  _pxRect(ctx, 205, 159, 24, 18, "#0f172a");
+  _pxRect(ctx, 206, 160, 10, 9, "#b91c1c");
+  _pxRect(ctx, 207, 161, 8, 7, "#ef4444");
+  _pxRect(ctx, 208, 162, 6, 5, "#fca5a5");
+  _pxRect(ctx, 210, 163, 2, 2, "#f8fafc");
+  _pxRect(ctx, 219, 161, 7, 7, "#1e293b");
+  _pxRect(ctx, 221, 163, 3, 3, "#38bdf8");
+  _pxRect(ctx, 222, 164, 1, 1, "#fef08a");
+  _pxRect(ctx, 207, 170, 7, 6, "#1e293b");
+  _pxRect(ctx, 209, 172, 3, 2, "#475569");
+  _pxRect(ctx, 218, 169, 9, 8, "#1e293b");
+  _pxRect(ctx, 219, 170, 7, 6, "#334155");
+  _pxRect(ctx, 220, 171, 5, 4, "#f8fafc");
+  _pxRect(ctx, 222, 172, 2, 2, "#facc15");
 
-  _drawPottedPlant(ctx, 222, 254, 0, isHw);
+  // COZINHA: 4) Mesa de Jantar da Copa com 4 Cadeiras Estofadas (x: 138..204, y: 210..256)
+  _drawCarpet(ctx, 138, 210, 66, 46, rugMain, rugBorder);
+  const chairYs = [218, 236];
+  for (let ci = 0; ci < chairYs.length; ci++) {
+    const cy = chairYs[ci];
+    _pxRect(ctx, 142, cy, 9, 12, "#451a03");
+    _pxRect(ctx, 143, cy + 1, 7, 10, "#15803d");
+    _pxRect(ctx, 144, cy + 2, 5, 8, "#22c55e");
+    _pxRect(ctx, 191, cy, 9, 12, "#451a03");
+    _pxRect(ctx, 192, cy + 1, 7, 10, "#15803d");
+    _pxRect(ctx, 193, cy + 2, 5, 8, "#22c55e");
+  }
+  _pxRect(ctx, 150, 216, 44, 36, "rgba(0,0,0,0.4)");
+  _pxRect(ctx, 149, 214, 44, 36, "#451a03");
+  _pxRect(ctx, 150, 215, 42, 34, "#92400e");
+  _pxRect(ctx, 151, 216, 40, 32, "#d97706");
+  _pxRect(ctx, 167, 216, 8, 32, "#fef3c7");
+  _pxRect(ctx, 169, 216, 4, 32, "#fde68a");
+  _pxRect(ctx, 155, 226, 10, 10, "#f8fafc");
+  _pxRect(ctx, 156, 227, 8, 8, "#e2e8f0");
+  _pxRect(ctx, 157, 228, 6, 6, "#f59e0b");
+  _pxRect(ctx, 158, 229, 2, 2, "#ef4444");
+  _pxRect(ctx, 153, 227, 1, 7, "#cbd5e1");
+  _pxRect(ctx, 177, 226, 10, 10, "#f8fafc");
+  _pxRect(ctx, 178, 227, 8, 8, "#e2e8f0");
+  _pxRect(ctx, 179, 228, 6, 6, "#f59e0b");
+  _pxRect(ctx, 181, 229, 2, 2, "#22c55e");
+  _pxRect(ctx, 188, 227, 1, 7, "#cbd5e1");
+  if (!isHw) {
+    _pxRect(ctx, 167, 228, 8, 8, "#78350f");
+    _pxRect(ctx, 168, 229, 3, 3, "#ef4444");
+    _pxRect(ctx, 171, 229, 3, 3, "#facc15");
+    _pxRect(ctx, 169, 232, 3, 3, "#a855f7");
+  }
+  _pxRect(ctx, 177, 219, 5, 5, "#f97316");
+  _pxRect(ctx, 178, 220, 3, 3, "#fde047");
 
-  // Decorações no Hall do Corredor (x: 4..96, y: 140..274)
-  _drawPottedPlant(ctx, 8, 150, 0, isHw);
-  _drawPottedPlant(ctx, 8, 252, 1, isHw);
+  _drawPottedPlant(ctx, 222, 254, 0);
 
   // ==========================================================================
   // 6. CÔMODO 4: QUARTO DO LUQUINHAS (Piso 3 Inferior-Left: x 4..136, y 280..422)
   // ==========================================================================
-  // Ar-Condicionado Split & Termostato (Montado na parede superior direita, x: 88..116, y: 282..294 - LONGE DA PORTA!)
   _pxRect(ctx, 88, 282, 26, 11, "#334155");
   _pxRect(ctx, 89, 283, 24, 9, "#f8fafc");
   _pxRect(ctx, 91, 289, 20, 2, "#94a3b8");
@@ -7195,43 +7600,38 @@ function drawPixelHouseScene(ctx, t) {
   _pxRect(ctx, 120, 312, 2, 13, "#e0f2fe");
 
   // Cama King de Casal & Recarga Centralizada (x: 36..78, y: 338..388)
-  _drawCarpet(ctx, 30, 334, 54, 54, isHw ? "#3b0764" : "#312e81", rugBorder);
+  _drawCarpet(ctx, 30, 334, 54, 54, "#312e81", rugBorder);
   _pxRect(ctx, 36, 336, 42, 50, "#451a03");
   _pxRect(ctx, 38, 338, 38, 5, "#78350f");
   _pxRect(ctx, 39, 343, 16, 7, "#f8fafc");
   _pxRect(ctx, 40, 344, 14, 5, "#ffffff");
   _pxRect(ctx, 59, 343, 16, 7, "#f8fafc");
   _pxRect(ctx, 60, 344, 14, 5, "#ffffff");
-  const quiltCol = theme === "christmas" ? "#dc2626" : isHw ? "#7e22ce" : theme === "easter" ? "#ec4899" : "#0284c7";
-  _pxRect(ctx, 38, 352, 38, 32, quiltCol);
-  _pxRect(ctx, 38, 352, 38, 4, isHw ? "#f97316" : "#fbbf24");
+  _pxRect(ctx, 38, 352, 38, 32, "#dc2626");
+  _pxRect(ctx, 38, 352, 38, 4, "#fbbf24");
 
   // Criado-Mudo Esquerdo com ABAJUR INTELIGENTE (Home Assistant) (x: 18..32, y: 350..368)
   _pxRect(ctx, 18, 352, 14, 16, "#451a03");
   _pxRect(ctx, 19, 353, 12, 14, "#78350f");
   _pxRect(ctx, 23, 357, 4, 1, "#fbbf24");
 
-  const isBedLightOn = Boolean(window.APP_STATE && window.APP_STATE.house && window.APP_STATE.house.state && window.APP_STATE.house.state.bedroom_light_on);
-  // Base e haste do abajur
+  const isBedLightOn = _isBedLightOn();
   _pxRect(ctx, 22, 350, 6, 2, "#64748b");
   _pxRect(ctx, 24, 345, 2, 5, "#94a3b8");
-  // Cúpula iluminada do abajur
   _pxRect(ctx, 20, 337, 10, 8, isBedLightOn ? "#fde047" : "#cbd5e1");
   _pxRect(ctx, 22, 335, 6, 2, isBedLightOn ? "#fef08a" : "#e2e8f0");
   if (isBedLightOn) {
     _pxRect(ctx, 16, 333, 18, 18, "rgba(253, 224, 71, 0.22)");
   }
 
-  // Criado-Mudo Direito com MINI GOOGLE HOME (Delicado 8x9 px) (x: 82..96, y: 350..368)
+  // Criado-Mudo Direito com MINI GOOGLE HOME (x: 82..96, y: 350..368)
   _pxRect(ctx, 82, 352, 14, 16, "#451a03");
   _pxRect(ctx, 83, 353, 12, 14, "#78350f");
   _pxRect(ctx, 87, 357, 4, 1, "#fbbf24");
 
-  // Mini Google Home Speaker
   _pxRect(ctx, 86, 349, 6, 2, "#475569");
   _pxRect(ctx, 85, 344, 8, 5, "#f8fafc");
   _pxRect(ctx, 86, 342, 6, 2, "#ffffff");
-  // 4 Micro-LEDs Google (Azul, Vermelho, Amarelo, Verde)
   const ghGlow = Math.floor(t * 4) % 4;
   _pxRect(ctx, 86, 342, 1, 1, ghGlow === 0 ? "#60a5fa" : "#3b82f6");
   _pxRect(ctx, 88, 342, 1, 1, ghGlow === 1 ? "#f87171" : "#ef4444");
@@ -7245,51 +7645,217 @@ function drawPixelHouseScene(ctx, t) {
     _pxRect(ctx, 92, ghNoteY + 1, 1, 1, "#38bdf8");
   }
 
-  _drawPottedPlant(ctx, 8, 404, 0, isHw);
-  _drawPottedPlant(ctx, 116, 404, 1, isHw);
+  _drawPottedPlant(ctx, 8, 404, 0);
+  _drawPottedPlant(ctx, 116, 404, 1);
 
   // ==========================================================================
-  // 7. CÔMODO 5: BANHEIRO DA SUÍTE (Piso 3 Inferior-Right: x 140..236, y 280..422)
+  // 7. CÔMODO 5: BANHEIRO SPA DA SUÍTE (Piso 3 Inferior-Right: x 140..236, y 280..422)
   // ==========================================================================
-  // Pia de Mármore com Espelho iluminado (x: 154..186, y: 294..322)
-  _pxRect(ctx, 158, 292, 20, 14, "#0284c7");
-  _pxRect(ctx, 160, 294, 16, 10, "#bae6fd");
-  _pxRect(ctx, 156, 306, 24, 16, "#f8fafc");
-  _pxRect(ctx, 160, 310, 16, 9, "#38bdf8");
+  // 1) Gabinete de Pia (Vanity) em Mármore Carrara & Espelho LED (x: 148..190, y: 280..318)
+  _pxRect(ctx, 152, 280, 34, 15, "rgba(186, 230, 253, 0.45)");
+  _pxRect(ctx, 154, 281, 30, 13, "#0284c7");
+  _pxRect(ctx, 155, 282, 28, 11, "#7dd3fc");
+  _pxRect(ctx, 156, 283, 26, 9, "#bae6fd");
+  _pxRect(ctx, 159, 284, 4, 7, "#e0f2fe");
+  _pxRect(ctx, 165, 284, 2, 7, "#f0f9ff");
 
-  // Vaso Sanitário High-Tech (x: 154..176, y: 380..408)
-  _pxRect(ctx, 156, 380, 18, 9, "#94a3b8");
-  _pxRect(ctx, 158, 381, 14, 7, "#f8fafc");
-  _pxRect(ctx, 157, 389, 16, 16, "#cbd5e1");
-  _pxRect(ctx, 158, 390, 14, 14, "#ffffff");
-  _pxRect(ctx, 161, 393, 8, 9, isHw ? "#4ade80" : "#bae6fd");
+  _pxRect(ctx, 149, 297, 42, 22, "rgba(0,0,0,0.3)");
+  _pxRect(ctx, 148, 295, 42, 22, "#451a03");
+  _pxRect(ctx, 149, 313, 40, 3, "#78350f");
+  _pxRect(ctx, 156, 314, 5, 1, "#fbbf24");
+  _pxRect(ctx, 177, 314, 5, 1, "#fbbf24");
+  _pxRect(ctx, 149, 296, 40, 17, "#e2e8f0");
+  _pxRect(ctx, 150, 297, 38, 15, "#f8fafc");
+  _pxRect(ctx, 159, 299, 20, 11, "#cbd5e1");
+  _pxRect(ctx, 160, 300, 18, 9, "#ffffff");
+  _pxRect(ctx, 162, 301, 14, 7, "#38bdf8");
+  _pxRect(ctx, 164, 302, 5, 3, "#7dd3fc");
+  _pxRect(ctx, 168, 296, 2, 4, "#fbbf24");
+  _pxRect(ctx, 152, 299, 4, 5, "#0d9488");
+  _pxRect(ctx, 153, 298, 2, 1, "#cbd5e1");
+  _pxRect(ctx, 182, 300, 4, 5, "#e2e8f0");
+  _pxRect(ctx, 182, 298, 1, 2, "#ef4444");
+  _pxRect(ctx, 184, 298, 1, 2, "#3b82f6");
 
-  // Banheira de Espuma com Patinho de Borracha (x: 196..230, y: 336..386)
-  _pxRect(ctx, 196, 336, 34, 48, "#64748b");
-  _pxRect(ctx, 198, 338, 30, 44, "#f8fafc");
-  _pxRect(ctx, 201, 341, 24, 38, isHw ? "#a855f7" : "#38bdf8");
-  for (let by = 344; by < 375; by += 8) {
-    _pxRect(ctx, 203, by, 8, 6, "#ffffff");
-    _pxRect(ctx, 213, by + 2, 9, 6, "#ffffff");
+  // Armário / Bancada de Toalhas Spa no canto superior direito (x: 202..228, y: 296..312)
+  _pxRect(ctx, 203, 298, 26, 15, "rgba(0,0,0,0.28)");
+  _pxRect(ctx, 202, 296, 26, 15, "#451a03");
+  _pxRect(ctx, 203, 297, 24, 13, "#92400e");
+  _pxRect(ctx, 204, 298, 22, 11, "#b45309");
+  _pxRect(ctx, 206, 300, 7, 4, "#f8fafc");
+  _pxRect(ctx, 206, 305, 7, 3, "#e0f2fe");
+  _pxRect(ctx, 215, 300, 9, 7, "#38bdf8");
+  _pxRect(ctx, 216, 301, 7, 5, "#bae6fd");
+
+  // 2) Tapete Felpudo Arredondado (x: 150..186, y: 338..362)
+  _pxRect(ctx, 152, 338, 32, 24, "#e0f2fe");
+  _pxRect(ctx, 150, 340, 36, 20, "#e0f2fe");
+  _pxRect(ctx, 152, 340, 32, 20, "#0284c7");
+  _pxRect(ctx, 153, 341, 30, 18, "#0ea5e9");
+  for (let tx = 156; tx < 181; tx += 5) {
+    for (let ty = 344; ty < 357; ty += 5) {
+      _pxRect(ctx, tx, ty, 2, 2, "#7dd3fc");
+    }
   }
-  const duckY = 356 + Math.floor(Math.sin(t * 2.5) * 2);
-  _pxRect(ctx, 210, duckY, 6, 5, "#facc15");
-  _pxRect(ctx, 214, duckY + 1, 2, 2, "#f97316");
 
-  // Tapete felpudo antiderrapante do banheiro
-  _drawCarpet(ctx, 152, 344, 32, 20, isHw ? "#4c1d95" : "#0284c7", isHw ? "#f97316" : "#e0f2fe");
+  // 3) Banheira Spa Jacuzzi com Bordas Arredondadas & Bandeja (x: 194..232, y: 324..388)
+  _pxRect(ctx, 196, 327, 36, 62, "rgba(0,0,0,0.32)");
+  _pxRect(ctx, 197, 324, 32, 62, "#94a3b8");
+  _pxRect(ctx, 195, 326, 36, 58, "#94a3b8");
+  _pxRect(ctx, 198, 325, 30, 60, "#f8fafc");
+  _pxRect(ctx, 196, 327, 34, 56, "#f8fafc");
+  _pxRect(ctx, 199, 328, 28, 54, "#e2e8f0");
+  _pxRect(ctx, 200, 330, 26, 50, "#0284c7");
+  _pxRect(ctx, 201, 331, 24, 48, "#38bdf8");
+  _pxRect(ctx, 203, 333, 20, 44, "#7dd3fc");
+  _pxRect(ctx, 210, 325, 6, 3, "#64748b");
+  _pxRect(ctx, 212, 326, 2, 4, "#cbd5e1");
+  const foamBlobs = [
+    [202, 334, 9, 5], [204, 333, 5, 7],
+    [214, 336, 9, 5], [216, 335, 5, 7],
+    [201, 347, 8, 5], [216, 349, 8, 6],
+    [203, 360, 10, 5], [213, 362, 9, 5],
+  ];
+  for (let fi = 0; fi < foamBlobs.length; fi++) {
+    const fb = foamBlobs[fi];
+    _pxRect(ctx, fb[0], fb[1], fb[2], fb[3], "#f0f9ff");
+    _pxRect(ctx, fb[0] + 1, fb[1] + 1, fb[2] - 2, fb[3] - 2, "#ffffff");
+  }
+  _pxRect(ctx, 196, 368, 34, 6, "#78350f");
+  _pxRect(ctx, 197, 369, 32, 4, "#b45309");
+  _pxRect(ctx, 203, 369, 6, 4, "#f43f5e");
+  _pxRect(ctx, 216, 369, 7, 4, "#fef08a");
+  const duckY = 351 + Math.floor(Math.sin(t * 2.5) * 2);
+  _pxRect(ctx, 209, duckY, 6, 5, "#facc15");
+  _pxRect(ctx, 210, duckY - 2, 4, 3, "#fde047");
+  _pxRect(ctx, 213, duckY - 1, 1, 1, "#0f172a");
+  _pxRect(ctx, 214, duckY, 2, 2, "#f97316");
 
-  // Extras de Halloween pelo Corredor (Abóboras, Fantasminha Flutuante e Morcegos!)
+  // 4) Vaso Sanitário Moderno + Porta-Papel & Cesto de Roupas em Vime (x: 144..190, y: 380..414)
+  _pxRect(ctx, 144, 388, 6, 6, "#64748b");
+  _pxRect(ctx, 145, 389, 4, 5, "#ffffff");
+  _pxRect(ctx, 154, 382, 20, 30, "rgba(0,0,0,0.3)");
+  _pxRect(ctx, 153, 380, 20, 9, "#94a3b8");
+  _pxRect(ctx, 154, 381, 18, 7, "#f8fafc");
+  _pxRect(ctx, 161, 383, 4, 2, "#38bdf8");
+  _pxRect(ctx, 155, 389, 16, 19, "#cbd5e1");
+  _pxRect(ctx, 154, 391, 18, 15, "#cbd5e1");
+  _pxRect(ctx, 156, 390, 14, 17, "#ffffff");
+  _pxRect(ctx, 155, 392, 16, 13, "#ffffff");
+  _pxRect(ctx, 158, 393, 10, 11, "#e2e8f0");
+  _pxRect(ctx, 159, 394, 8, 9, "#7dd3fc");
+
+  _pxRect(ctx, 179, 394, 12, 18, "rgba(0,0,0,0.3)");
+  _pxRect(ctx, 178, 392, 12, 18, "#78350f");
+  _pxRect(ctx, 179, 393, 10, 16, "#d97706");
+  for (let wy = 395; wy < 408; wy += 3) {
+    _pxRect(ctx, 180, wy, 8, 1, "#92400e");
+  }
+  _pxRect(ctx, 180, 391, 6, 3, "#f43f5e");
+
+  // ==========================================================================
+  // 8. DECORAÇÕES DE TEMAS (HALLOWEEN, NATAL, PÁSCOA E CARNAVAL)
+  // ==========================================================================
   if (isHw) {
-    _drawJackOLantern(ctx, 8, 108, t);
-    _drawJackOLantern(ctx, 222, 108, t);
-    // Fantasminha camarada flutuando pelo corredor/sala!
-    const gx = Math.round(116 + Math.sin(t * 1.1) * 55);
-    const gy = Math.round(104 + Math.cos(t * 2.2) * 6);
-    _pxRect(ctx, gx + 1, gy, 7, 8, "rgba(248, 250, 252, 0.78)");
-    _pxRect(ctx, gx, gy + 2, 9, 6, "rgba(224, 242, 254, 0.72)");
-    _pxRect(ctx, gx + 2, gy + 3, 2, 2, "#090d16");
-    _pxRect(ctx, gx + 6, gy + 3, 2, 2, "#090d16");
+    // A) TEIAS DE ARANHA NOS CANTOS DOS CÔMODOS + ARANHAS PENDURADAS
+    _drawSpiderWeb(ctx, 4, 20, false, false, 13);
+    _drawSpiderWeb(ctx, 115, 20, true, false, 11);
+    _drawSpiderWeb(ctx, 120, 20, false, false, 12);
+    _drawSpiderWeb(ctx, 235, 20, true, false, 13);
+    _drawSpiderWeb(ctx, 4, 156, false, false, 12);
+    _drawSpiderWeb(ctx, 95, 156, true, false, 11);
+    _drawSpiderWeb(ctx, 100, 156, false, false, 12);
+    _drawSpiderWeb(ctx, 235, 156, true, false, 13);
+    _drawSpiderWeb(ctx, 4, 296, false, false, 13);
+    _drawSpiderWeb(ctx, 140, 296, false, false, 11);
+    _drawSpiderWeb(ctx, 235, 296, true, false, 13);
+    _drawHangingSpider(ctx, 32, 20, 7, t);
+    _drawHangingSpider(ctx, 198, 156, 6, t);
+    _drawHangingSpider(ctx, 130, 296, 8, t);
+
+    // B) ABÓBORAS ILUMINADAS (JACK-O'-LANTERNS)
+    _drawJackOLantern(ctx, 82, 108, t);
+    _drawJackOLantern(ctx, 208, 108, t);
+    _drawJackOLantern(ctx, 24, 158, t);
+    _drawJackOLantern(ctx, 74, 254, t);
+    _drawJackOLantern(ctx, 106, 250, t);
+    _drawJackOLantern(ctx, 166, 226, t);
+    _drawJackOLantern(ctx, 24, 304, t);
+    _drawJackOLantern(ctx, 144, 366, t);
+
+    // C) OSSOS E CAVEIRAS
+    _drawPixelSkull(ctx, 20, 14);
+    _drawPixelSkull(ctx, 12, 198);
+    _drawPixelSkull(ctx, 212, 292);
+    _drawCrossedBones(ctx, 24, 62);
+    _drawPixelBone(ctx, 50, 178, false);
+    _drawPixelBone(ctx, 54, 234, true);
+    _drawCrossedBones(ctx, 120, 212);
+    _drawPixelBone(ctx, 146, 106, false);
+    _drawPixelBone(ctx, 96, 388, false);
+
+    // D) MORCEGOS NAS PAREDES E VOANDO PELO CORREDOR
+    const batFlap = Math.floor(t * 6) % 2 === 0;
+    _drawPixelBat(ctx, 82, 9, batFlap);
+    _drawPixelBat(ctx, 140, 9, !batFlap);
+    _drawPixelBat(ctx, 204, 11, batFlap);
+    _drawPixelBat(ctx, 50 + Math.round(Math.sin(t * 2) * 3), 200, batFlap);
+    _drawPixelBat(ctx, 126, 144, !batFlap);
+    _drawPixelBat(ctx, 196, 143, batFlap);
+    _drawPixelBat(ctx, 18, 284, batFlap);
+    _drawPixelBat(ctx, 186, 284, !batFlap);
+
+    // E) VELAS ACESAS COM BRILHO QUENTE
+    _drawPixelCandle(ctx, 42, 54, true, t);
+    _drawPixelCandle(ctx, 176, 57, false, t);
+    _drawPixelCandle(ctx, 14, 187, true, t);
+    _drawPixelCandle(ctx, 14, 221, false, t);
+    _drawPixelCandle(ctx, 169, 219, true, t);
+    _drawPixelCandle(ctx, 170, 241, false, t);
+    _drawPixelCandle(ctx, 152, 297, false, t);
+    _drawPixelCandle(ctx, 224, 367, true, t);
+  } else if (theme === "christmas") {
+    const wreaths = [[21, 144], [78, 144], [21, 284]];
+    for (let wi = 0; wi < wreaths.length; wi++) {
+      const wx = wreaths[wi][0], wy = wreaths[wi][1];
+      _pxRect(ctx, wx, wy, 6, 6, "#15803d");
+      _pxRect(ctx, wx + 1, wy + 1, 4, 4, "#22c55e");
+      _pxRect(ctx, wx + 2, wy + 2, 2, 2, topWallCol);
+      _pxRect(ctx, wx + 2, wy, 2, 2, "#ef4444");
+    }
+    _drawPixelCandle(ctx, 169, 220, true, t);
+  } else if (theme === "easter") {
+    const eggs = [
+      [28, 114, "#f472b6", "#fde047"],
+      [22, 240, "#a78bfa", "#34d399"],
+      [82, 210, "#38bdf8", "#f472b6"],
+      [114, 248, "#fde047", "#ec4899"],
+      [168, 228, "#a78bfa", "#fde047"],
+      [102, 396, "#34d399", "#f472b6"],
+      [184, 326, "#f472b6", "#38bdf8"],
+    ];
+    for (let ei = 0; ei < eggs.length; ei++) {
+      const eg = eggs[ei];
+      _pxRect(ctx, eg[0], eg[1] + 1, 5, 5, eg[2]);
+      _pxRect(ctx, eg[0] + 1, eg[1], 3, 6, eg[2]);
+      _pxRect(ctx, eg[0] + 1, eg[1] + 2, 3, 2, eg[3]);
+    }
+    for (let py = 166; py < 255; py += 18) {
+      _pxRect(ctx, 52, py, 2, 3, "rgba(255,255,255,0.65)");
+      _pxRect(ctx, 57, py + 6, 2, 3, "rgba(255,255,255,0.65)");
+    }
+  } else if (theme === "carnival") {
+    const confetti = [
+      [24, 66, "#ec4899"], [78, 92, "#facc15"], [144, 86, "#22d3ee"],
+      [52, 168, "#facc15"], [56, 188, "#ec4899"], [50, 212, "#22c55e"],
+      [58, 242, "#a855f7"], [124, 206, "#22d3ee"], [168, 202, "#ec4899"],
+      [212, 224, "#facc15"], [88, 324, "#ec4899"], [172, 370, "#22d3ee"],
+    ];
+    for (let ci = 0; ci < confetti.length; ci++) {
+      const cf = confetti[ci];
+      _pxRect(ctx, cf[0], cf[1], 3, 2, cf[2]);
+      _pxRect(ctx, cf[0] + 2, cf[1] + 2, 2, 2, cf[2]);
+    }
   }
 
   // ==========================================================================
@@ -7342,15 +7908,112 @@ function drawPixelHouseScene(ctx, t) {
   );
 
   // ==========================================================================
-  // 10. EFEITO DE LUZ APAGADA (Modo Noturno quando Sensor LDR < 15%)
+  // 10. EFEITO DE LUZ APAGADA & FOCOS DE LUZ NOS EQUIPAMENTOS LIGADOS (Modo Noite)
   // ==========================================================================
-  const robotLive = (window.APP_STATE && window.APP_STATE.robot) || {};
-  const lightPct = Number(robotLive.light_percent ?? 50);
-  if (lightPct > 0 && lightPct < 15) {
-    _pxRect(ctx, 0, 0, 240, 426, "rgba(6, 11, 28, 0.58)");
-    _pxRect(ctx, 6, 138, 22, 20, "rgba(253, 224, 71, 0.18)");
-    _pxRect(ctx, 30, 35, 20, 16, "rgba(56, 189, 248, 0.16)");
-    _pxRect(ctx, 106, 18, 28, 16, "rgba(56, 189, 248, 0.16)");
+  const curLight = (typeof _getHouseLightPercent === "function") ? _getHouseLightPercent() : 50;
+  // O modo escuro e os focos de luz só ativam se a luz do quarto estiver apagada E o sensor marcar escuro (< 8%)
+  const isDarkScene = !isBedLightOn && (curLight <= 5);
+
+  if (isDarkScene) {
+    // 1. VÉU NOTURNO PROFUNDO: Escurece suavemente toda a casa preservando o charme pixel art
+    _pxRect(ctx, 0, 0, 240, 426, "rgba(6, 12, 28, 0.66)");
+
+    ctx.save();
+
+    // ------------------------------------------------------------------------
+    // 2. FOCO DE LUZ NO PC GAMER DO ESCRITÓRIO (Monitor Ultrawide ligado x: 60, y: 52)
+    // ------------------------------------------------------------------------
+    const pcPulse = 0.44 + Math.sin(t * 3.2) * 0.07;
+    // Feixe radial de luz ciano translúcida sobre o teclado, mousepad e cadeira
+    const pcGlow = ctx.createRadialGradient(60, 52, 2, 60, 68, 30);
+    pcGlow.addColorStop(0, `rgba(56, 189, 248, ${pcPulse})`);
+    pcGlow.addColorStop(0.35, `rgba(34, 211, 238, ${pcPulse * 0.6})`);
+    pcGlow.addColorStop(0.7, `rgba(34, 197, 94, ${pcPulse * 0.25})`);
+    pcGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+    ctx.fillStyle = pcGlow;
+    ctx.beginPath();
+    ctx.arc(60, 64, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brilho intenso da tela iluminada cortando a escuridão
+    _pxRect(ctx, 50, 43, 20, 10, "rgba(56, 189, 248, 0.42)");
+    _pxRect(ctx, 52, 45, 16, 6, "rgba(255, 255, 255, 0.28)");
+    // LED RGB do gabinete pulsando no escuro
+    _pxRect(ctx, 42, 48, 3, 8, "rgba(34, 211, 238, 0.65)");
+
+    // ------------------------------------------------------------------------
+    // 3. FOCO DE LUZ NA SMART TV DA SALA (Cone de cinema projetando sobre o tapete)
+    // ------------------------------------------------------------------------
+    const tvPulse = 0.46 + Math.sin(t * 2.5) * 0.08 + Math.cos(t * 4.2) * 0.05;
+    // Foco cônico de luz da tela iluminando a sala de estar
+    const tvGlow = ctx.createRadialGradient(178, 28, 4, 178, 62, 48);
+    tvGlow.addColorStop(0, `rgba(96, 165, 250, ${tvPulse})`);
+    tvGlow.addColorStop(0.45, `rgba(168, 85, 247, ${tvPulse * 0.45})`);
+    tvGlow.addColorStop(0.8, `rgba(56, 189, 248, ${tvPulse * 0.2})`);
+    tvGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+    ctx.fillStyle = tvGlow;
+    ctx.beginPath();
+    // Projeção trapezoidal alargando em direção ao tapete e sofá
+    ctx.moveTo(164, 30);
+    ctx.lineTo(192, 30);
+    ctx.lineTo(216, 80);
+    ctx.lineTo(140, 80);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brilho intenso da tela da TV ligada
+    _pxRect(ctx, 165, 19, 26, 12, "rgba(96, 165, 250, 0.45)");
+    _pxRect(ctx, 168, 21, 20, 8, "rgba(255, 255, 255, 0.25)");
+
+    // ------------------------------------------------------------------------
+    // 4. FOCO DE LUZ NO GOOGLE HOME SPEAKER NO QUARTO (Halo dos 4 LEDs coloridos)
+    // ------------------------------------------------------------------------
+    const ghPulse = 0.42 + Math.sin(t * 4.0) * 0.08;
+    // Halo suave circular translúcido ao redor do alto-falante
+    const ghGlow = ctx.createRadialGradient(89, 344, 1, 89, 344, 20);
+    ghGlow.addColorStop(0, `rgba(255, 255, 255, ${ghPulse * 1.1})`);
+    ghGlow.addColorStop(0.3, `rgba(96, 165, 250, ${ghPulse * 0.75})`);
+    ghGlow.addColorStop(0.65, `rgba(253, 224, 71, ${ghPulse * 0.35})`);
+    ghGlow.addColorStop(1, "rgba(96, 165, 250, 0)");
+    ctx.fillStyle = ghGlow;
+    ctx.beginPath();
+    ctx.arc(89, 344, 20, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Micro-LEDs brilhantes do Google cortando a penumbra
+    _pxRect(ctx, 86, 342, 1, 1, "rgba(96, 165, 250, 0.95)");
+    _pxRect(ctx, 88, 342, 1, 1, "rgba(248, 113, 113, 0.95)");
+    _pxRect(ctx, 89, 342, 1, 1, "rgba(253, 224, 71, 0.95)");
+    _pxRect(ctx, 91, 342, 1, 1, "rgba(74, 222, 128, 0.95)");
+
+    // ------------------------------------------------------------------------
+    // 5. ABAJUR INTELIGENTE DO QUARTO (Se a lâmpada estiver acesa via Home Assistant)
+    // ------------------------------------------------------------------------
+    if (isBedLightOn) {
+      const lampGlow = ctx.createRadialGradient(25, 342, 2, 25, 342, 34);
+      lampGlow.addColorStop(0, "rgba(253, 224, 71, 0.62)");
+      lampGlow.addColorStop(0.4, "rgba(251, 191, 36, 0.32)");
+      lampGlow.addColorStop(1, "rgba(253, 224, 71, 0)");
+      ctx.fillStyle = lampGlow;
+      ctx.beginPath();
+      ctx.arc(25, 342, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. BRILHO SUAVE DAS LUZES NATALINAS / DECORAÇÃO NA PENUMBRA
+    // ------------------------------------------------------------------------
+    if (theme === "christmas") {
+      const lightsAnim = Math.floor(t * 3) % 4;
+      const xSpots = [22, 54, 86, 118, 150, 182, 214];
+      xSpots.forEach((lx, idx) => {
+        const col = (idx + lightsAnim) % 4 === 0 ? "rgba(239, 68, 68, 0.65)" : (idx + lightsAnim) % 4 === 1 ? "rgba(34, 197, 94, 0.65)" : (idx + lightsAnim) % 4 === 2 ? "rgba(253, 224, 71, 0.65)" : "rgba(56, 189, 248, 0.65)";
+        _pxRect(ctx, lx, 14, 2, 2, col);
+        _pxRect(ctx, lx, 140, 2, 2, col);
+      });
+    }
+
+    ctx.restore();
   }
 
   ctx.restore();
@@ -7531,3 +8194,60 @@ function drawPixelLuquinhasTopDown(ctx, x, y, pose, theme, t, isFacingUp = false
 }
 
 
+
+function companionFetch(url, options = {}) {
+  const token = localStorage.getItem("companion_auth_token");
+  options.headers = options.headers || {};
+  if (token && !options.headers["Authorization"]) {
+    options.headers["Authorization"] = `Bearer ${token}`;
+  }
+  if (!options.headers["Content-Type"] && options.method === "POST") {
+    options.headers["Content-Type"] = "application/json";
+  }
+  return fetch(url, options);
+}
+window.companionFetch = companionFetch;
+
+window.botAutoHealAction = async function() {
+  haptic(25);
+  try {
+    const res = await companionFetch("/api/app/house/action", {
+      method: "POST",
+      body: JSON.stringify({ action: "bot_auto_heal" })
+    });
+    const data = await res.json();
+    if (data.success) {
+      if (typeof showToast === "function") {
+        showToast("🤖💊 Luquinhas comprou remédio com a carteira dele!");
+      }
+    } else {
+      if (typeof showToast === "function") {
+        showToast(data.error || "Saldo insuficiente na carteira do robô!", "warning");
+      }
+    }
+  } catch (e) {
+    console.error("Erro ao disparar automedicação do robô:", e);
+  }
+};
+
+window.botAutoEatAction = async function() {
+  haptic(25);
+  try {
+    const res = await companionFetch("/api/app/house/action", {
+      method: "POST",
+      body: JSON.stringify({ action: "bot_auto_eat" })
+    });
+    const data = await res.json();
+    if (data.success) {
+      if (typeof showToast === "function") {
+        showToast("🤖🍔 Luquinhas comprou lanche com a carteira dele!");
+      }
+    } else {
+      if (typeof showToast === "function") {
+        showToast(data.error || "Saldo insuficiente na carteira do robô!", "warning");
+      }
+    }
+  } catch (e) {
+    console.error("Erro ao disparar autocompra de comida do robô:", e);
+  }
+};

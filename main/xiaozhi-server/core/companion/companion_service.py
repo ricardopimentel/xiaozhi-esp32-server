@@ -257,6 +257,7 @@ class CompanionService:
         self.user_profiles_file = os.path.join(self.data_dir, "companion_user_profiles.json")
         self._lock = threading.Lock()
         self.ws_clients: set = set()
+        self.user_last_speech: Dict[str, Any] = {}
         self.last_robot_speech: Dict[str, Any] = {
             "text": "Oi! Abre um jogo aí ou me manda um lanche!",
             "timestamp": int(time.time() * 1000),
@@ -408,6 +409,13 @@ class CompanionService:
                     return c
         return None
 
+    async def sync_vitals_to_robot(self):
+        """Os sinais vitais (fome, diversão, saúde) são gerenciados e persistidos exclusivamente
+        pelo servidor (tamagotchi_vitals.json e CompanionService). Não enviamos 'action: feed'
+        ou 'action: heal' em segundo plano, pois no firmware essas ações disparam a animação
+        visual de mastigar e o som de alimentação no LCD do robô físico."""
+        pass
+
     def get_robot_live_state(self) -> Dict[str, Any]:
         ps = getattr(self.console_handler, "proactive_service", None) if self.console_handler else None
         conn = self.get_active_robot_conn()
@@ -444,6 +452,8 @@ class CompanionService:
             rs["bond_points"] = max(0, min(120, int(rs.get("bond_points", 40)) + int(deltas_or_fields["bond_gain"])))
         if "is_sick" in deltas_or_fields:
             rs["is_sick"] = bool(deltas_or_fields["is_sick"])
+        if hasattr(ps, "_save_vitals"):
+            ps._save_vitals()
         if "emotion_code" in deltas_or_fields:
             rs["emotion_code"] = deltas_or_fields["emotion_code"]
             if deltas_or_fields["emotion_code"] not in ("neutral", "idle"):
@@ -2110,8 +2120,12 @@ class CompanionService:
                 base_url = str(ha.get("base_url") or "http://homeassistant.local").rstrip("/")
                 api_key = ha.get("api_key")
                 if api_key:
+                    from urllib.parse import urlparse
+                    parsed = urlparse(base_url)
+                    if not parsed.port and parsed.scheme in ("http", "https"):
+                        base_url = f"{parsed.scheme}://{parsed.hostname}:8123"
                     return base_url, api_key
-        return "http://homeassistant.local", ""
+        return "http://homeassistant.local:8123", ""
 
     async def ha_get_shopping_list(self) -> Dict[str, Any]:
         base_url, api_key = self.get_ha_credentials()
@@ -2310,6 +2324,13 @@ class CompanionService:
                 if resp.status_code == 200:
                     if action == "stop":
                         self.active_media = None
+                        target_ip = "192.168.5.115" if "home" in entity_id else ("192.168.5.122" if "tv" in entity_id else None)
+                        if target_ip:
+                            try:
+                                from plugins_func.functions.hass_play_music import stop_chromecast_direct
+                                asyncio.create_task(asyncio.to_thread(stop_chromecast_direct, target_ip))
+                            except Exception:
+                                pass
                     elif action == "pause":
                         if self.active_media:
                             self.active_media["state"] = "paused"
@@ -2326,6 +2347,64 @@ class CompanionService:
                 pass
         return {"success": False, "error": f"Não foi possível executar {action} em {entity_id}."}
 
+    async def sync_bedroom_light_state(self) -> bool:
+        """Sincroniza o status do abajur/luz do quarto combinando Home Assistant e sensor de luminosidade físico do robô."""
+        base_url, api_key = self.get_ha_credentials()
+        ha_is_on = None
+        target_entity = "switch.luz_do_quarto_sonoff_1001da7cfd"
+
+        # 1. Consulta Home Assistant
+        if base_url and api_key:
+            headers = {"Authorization": f"Bearer {api_key}"}
+            try:
+                async with httpx.AsyncClient(timeout=httpx.Timeout(1.8, connect=1.0)) as client:
+                    resp = await client.get(f"{base_url}/api/states/{target_entity}", headers=headers)
+                    if resp.status_code == 200:
+                        st = str(resp.json().get("state", "")).lower()
+                        ha_is_on = (st == "on")
+            except Exception as e:
+                logger.bind(tag=TAG).debug(f"Aviso ao consultar {target_entity} no HA: {e}")
+
+        # 2. Consulta sensor de luminosidade do ESP32
+        live_robot = self.get_robot_live_state() if hasattr(self, "get_robot_live_state") else {}
+        light_pct = live_robot.get("light_percent")
+        if light_pct is None and hasattr(self, "console_handler") and self.console_handler:
+            dev = self.console_handler.get_device_status() if hasattr(self.console_handler, "get_device_status") else {}
+            light_pct = dev.get("light_percent")
+
+        # 3. Lógica híbrida resiliente:
+        # - Se HA confirmou ON -> A luz real do quarto está acesa (True).
+        # - Se HA confirmou OFF:
+        #     - Mas o sensor de luz na mesa/quarto está marcando luminosidade alta (>= 25%), o quarto está iluminado (True).
+        #     - Caso contrário, considera apagada (False).
+        # - Se HA inacessível:
+        #     - Se o sensor do robô indicar luminosidade (>= 12%), considera acesa. Se <= 5%, considera apagada.
+        if ha_is_on is True:
+            is_light_on = True
+        elif ha_is_on is False:
+            if isinstance(light_pct, (int, float)) and light_pct >= 25:
+                is_light_on = True
+            else:
+                is_light_on = False
+        else:
+            if isinstance(light_pct, (int, float)):
+                is_light_on = (light_pct >= 12)
+            else:
+                is_light_on = bool(self.house_manager.state.get("bedroom_light_on", False)) if hasattr(self, "house_manager") and self.house_manager else False
+
+        # 4. Atualiza no HouseManager se mudou
+        if hasattr(self, "house_manager") and self.house_manager:
+            old_on = bool(self.house_manager.state.get("bedroom_light_on", False))
+            if old_on != is_light_on:
+                logger.bind(tag=TAG).info(f"[Luz Quarto/Abajur] Sincronizado: {old_on} -> {is_light_on} (HA={ha_is_on}, Sensor={light_pct}%)")
+                self.house_manager.state["bedroom_light_on"] = is_light_on
+                self.house_manager._save_state()
+                await self.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+                if hasattr(self.house_manager, "on_bedroom_light_changed"):
+                    await self.house_manager.on_bedroom_light_changed(is_light_on)
+
+        return is_light_on
+
     async def ha_control_light(self, entity_id: Optional[str] = None, action: str = "toggle") -> Dict[str, Any]:
         """Controla luzes ou interruptor do quarto via Home Assistant REST API."""
         base_url, api_key = self.get_ha_credentials()
@@ -2335,7 +2414,7 @@ class CompanionService:
 
         target_entity = entity_id
         if not target_entity or target_entity in ("default", "quarto", "bedroom", "abajur"):
-            target_entity = "light.pendente3"
+            target_entity = "switch.luz_do_quarto_sonoff_1001da7cfd"
 
         act_clean = str(action or "toggle").lower().strip()
         service_name = "toggle"
@@ -2357,7 +2436,10 @@ class CompanionService:
                     is_on = (new_state == "on")
                     if hasattr(self, "house_manager") and self.house_manager:
                         self.house_manager.state["bedroom_light_on"] = is_on
+                        self.house_manager._save_state()
                         await self.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+                        if hasattr(self.house_manager, "on_bedroom_light_changed"):
+                            await self.house_manager.on_bedroom_light_changed(is_on)
                     return {
                         "success": True,
                         "state": new_state,
@@ -2368,7 +2450,7 @@ class CompanionService:
                 else:
                     logger.bind(tag=TAG).warning(f"HA Light HTTP {resp.status_code}: {resp.text}")
         except Exception as e:
-            logger.bind(tag=TAG).warning(f"Erro ao chamar HA Light (usando fallback local): {e}")
+            logger.bind(tag=TAG).warning(f"Erro ao chamar HA Light (usando fallback local): {repr(e)}")
 
         # Fallback local se HA offline ou indisponível
         current_on = False
@@ -2376,7 +2458,10 @@ class CompanionService:
             current_on = bool(self.house_manager.state.get("bedroom_light_on", False))
             new_on = not current_on if service_name == "toggle" else (service_name == "turn_on")
             self.house_manager.state["bedroom_light_on"] = new_on
+            self.house_manager._save_state()
             await self.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
+            if hasattr(self.house_manager, "on_bedroom_light_changed"):
+                await self.house_manager.on_bedroom_light_changed(new_on)
             return {
                 "success": True,
                 "simulated": True,
@@ -2427,13 +2512,8 @@ class CompanionService:
         try:
             from core.console.media_service import get_media_service
             ms = get_media_service()
-            if ms:
-                items = ms.query_home_assistant_media()
-                if items:
-                    ms.active_media_info = items
-                    active_media_list = items
-                elif ms.active_media_info:
-                    active_media_list = list(ms.active_media_info)
+            if ms and getattr(ms, "active_media_info", None):
+                active_media_list = list(ms.active_media_info)
         except Exception:
             pass
 

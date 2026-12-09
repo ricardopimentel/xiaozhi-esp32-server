@@ -503,8 +503,9 @@ class TTSProviderBase(ABC):
 
         if last_punct_pos != -1:
             segment_text_raw = current_text[: last_punct_pos + 1]
-            # Evita fatiar interjeições muito curtas (ex: "Tchau!", "Olha!") em chamadas separadas ao EdgeTTS (evita erro 429)
-            if len(segment_text_raw.strip()) < 30 and not self.tts_stop_request:
+            # Evita fatiar interjeições muito curtas em chamadas separadas ao EdgeTTS (mas permite que a 1ª frase saia rápido)
+            min_chars = 18 if self.is_first_sentence else 25
+            if len(segment_text_raw.strip()) < min_chars and not self.tts_stop_request:
                 return None
             segment_text = textUtils.get_string_no_punctuation_or_emoji(
                 segment_text_raw

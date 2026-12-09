@@ -135,6 +135,26 @@ class UserService:
                 return u
         return None
 
+    def get_user_by_speaker(self, speaker: Optional[str]) -> Optional[Dict[str, Any]]:
+        if not speaker:
+            return None
+        spk_clean = str(speaker).strip().lower()
+        if not spk_clean or spk_clean in ("desconhecido", "unknown", "none"):
+            return None
+        users = self._load_users()
+        for u in users:
+            if not u.get("active", True):
+                continue
+            if u.get("speaker_id", "").strip().lower() == spk_clean:
+                return u
+            if u.get("speaker_name", "").strip().lower() == spk_clean:
+                return u
+            if u.get("name", "").strip().lower() == spk_clean:
+                return u
+            if u.get("username", "").strip().lower() == spk_clean:
+                return u
+        return None
+
     def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:
         clean = (username or "").strip().lower()
         for u in self._load_users():

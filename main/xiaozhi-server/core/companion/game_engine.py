@@ -240,6 +240,10 @@ class CompanionGameEngine:
 
         self.sessions[game_type] = state
         self.last_game_activity_time = time.time()
+        # Se a casinha pixel art estiver ativa, acorda o robô imediatamente e o manda para o PC mesmo no escuro!
+        hm = getattr(self.service, "house_manager", None)
+        if hm and hasattr(hm, "wake_up_for_game"):
+            asyncio.create_task(hm.wake_up_for_game(game_type))
         asyncio.create_task(self.service.speak_on_robot(speech))
         full = self.service.build_full_snapshot()
         await self.service.broadcast_ws({"event": "game_update", "game_type": game_type, "game": self._public_state(state, target_user_id=user_id), "data": full})
@@ -254,6 +258,11 @@ class CompanionGameEngine:
         if game_type not in self.sessions:
             await self.start_game(game_type, user_id=user_id, speaker_name=speaker_name)
         state = self.sessions[game_type]
+        self.last_game_activity_time = time.time()
+        hm = getattr(self.service, "house_manager", None)
+        if hm and hasattr(hm, "wake_up_for_game"):
+            if hm.state.get("current_room") != "office" or hm.state.get("current_object") != "pc_desk" or hm.state.get("is_sleeping"):
+                asyncio.create_task(hm.wake_up_for_game(game_type))
 
         expected_seq = payload.get("expected_seq") if isinstance(payload, dict) else None
 
@@ -267,7 +276,7 @@ class CompanionGameEngine:
             while self.service.is_speaking() and wait_time < 16.0:
                 await asyncio.sleep(0.2)
                 wait_time += 0.2
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.1)
 
         lock = self._locks.setdefault(game_type, asyncio.Lock())
         async with lock:
@@ -307,6 +316,10 @@ class CompanionGameEngine:
                 return res
 
             self.last_game_activity_time = 0.0 if state.get("status") == "finished" else time.time()
+            if state.get("status") == "finished":
+                hm = getattr(self.service, "house_manager", None)
+                if hm and hasattr(hm, "on_game_ended"):
+                    asyncio.create_task(hm.on_game_ended())
             speech = res.get("speech", "")
             delay = float(res.get("speech_delay", 0.0))
             if speech:

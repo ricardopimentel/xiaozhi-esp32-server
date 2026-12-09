@@ -227,6 +227,11 @@ class ConnectionHandler:
 
             # 认证通过,继续处理
             self.websocket = ws
+            try:
+                from core.companion.companion_service import get_companion_service
+                get_companion_service().set_active_robot_conn(self)
+            except Exception:
+                pass
 
             # 检查是否来自MQTT连接
             request_path = ws.request.path
@@ -793,6 +798,134 @@ class ConnectionHandler:
                 role="assistant", content="Em Paraíso do Tocantins a probabilidade de chuva hoje é alta, cerca de 86%, com máxima de 33 graus e pancadas previstas.", is_temporary=True,
             ))
 
+        # 示例6：Extrato de BotCoins e Gastos da Carteira (get_bot_finances)
+        if "get_bot_finances" in tool_names:
+            tc_id = "fewshot_finances_001"
+            self.dialogue.put(Message(role="user", content="Com o que você gastou seus BotCoins?", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id,
+                    "function": {"arguments": "{}", "name": "get_bot_finances"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id,
+                content="Saldo do robô: 189 BotCoins. Última mesada: 290 BotCoins dada por Ricardo em 11/11. Últimos gastos: Hambúrguer Gourmet (-30), Fatia de Pizza (-25), Poção Revigorante (-25), Curativo (-10), Suco de Frutas (-10).",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Eu tenho 189 BotCoins na minha carteira! O Ricardo me deu 290 de mesada, mas fui na geladeira e comprei hambúrguer, pizza e suco, além de poção e curativo no banheiro pra cuidar da saúde!", is_temporary=True,
+            ))
+
+        # 示例7：Câmera na telinha LCD do robô (hass_show_camera)
+        if "hass_show_camera" in tool_names:
+            tc_id = "fewshot_cam_lcd_001"
+            self.dialogue.put(Message(role="user", content="Me mostra a imagem da câmera do portão", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id,
+                    "function": {"arguments": '{"camera_name": "portão"}', "name": "hass_show_camera"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id,
+                content="O frame ao vivo da câmera 'Câmera Portão' foi capturado com sucesso e já está sendo exibido na tela LCD da sua cabeça e no aplicativo!",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Prontinho! Coloquei a imagem ao vivo da câmera do portão aqui na minha telinha pra você ver!", is_temporary=True,
+            ))
+
+        # 示例8：Transmitir vídeo da câmera na TV (play_camera_on_tv)
+        if "play_camera_on_tv" in tool_names:
+            tc_id1 = "fewshot_cam_tv_001"
+            self.dialogue.put(Message(role="user", content="Mostra a câmera do portão na TV", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id1,
+                    "function": {"arguments": '{"camera_name": "portão"}', "name": "play_camera_on_tv"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id1,
+                content="A transmissão ao vivo em vídeo da Câmera Portão começou a passar na TV agora mesmo!",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Já coloquei o vídeo ao vivo da câmera do portão na TV da sala!", is_temporary=True,
+            ))
+
+            tc_id2 = "fewshot_cam_tv_002"
+            self.dialogue.put(Message(role="user", content="Mostra uma imagem da câmera da área na TV da sala", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id2,
+                    "function": {"arguments": '{"camera_name": "área", "tv_device": "media_player.tv"}', "name": "play_camera_on_tv"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id2,
+                content="O vídeo da Câmera Área foi transmitido com sucesso para a TV da sala!",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Mandei o feed da câmera da área pra passar na TV da sala agora mesmo!", is_temporary=True,
+            ))
+
+        # 示例9：Ações e Movimentação na Casinha (manage_house_activity)
+        if "manage_house_activity" in tool_names:
+            tc_id_eat = "fewshot_house_act_001"
+            self.dialogue.put(Message(role="user", content="Vai na cozinha comer alguma coisa", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id_eat,
+                    "function": {"arguments": '{"action": "eat"}', "name": "manage_house_activity"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id_eat,
+                content="Sucesso! Você caminhou até a cozinha, abriu a geladeira retrô e comprou Fatia de Pizza por 25 BotCoins com o seu próprio dinheiro! Seu saldo restante é de 164 BotCoins. Sua barriguinha digital está forrada e satisfeita.",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Fechou, Ricardo! Fui lá na geladeira e comprei uma fatia de pizza caprichada por 25 BotCoins. Agora minha barriga tá forrada!", is_temporary=True,
+            ))
+
+            tc_id_med = "fewshot_house_act_002"
+            self.dialogue.put(Message(role="user", content="Vai tomar um remédio", is_temporary=True))
+            self.dialogue.put(Message(
+                role="assistant",
+                tool_calls=[{
+                    "id": tc_id_med,
+                    "function": {"arguments": '{"action": "heal"}', "name": "manage_house_activity"},
+                    "type": "function", "index": 0,
+                }],
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="tool", tool_call_id=tc_id_med,
+                content="Sucesso! Você foi até o banheiro da suíte e comprou Poção Revigorante por 25 BotCoins! Seu saldo restante agora é de 139 BotCoins. Sua saúde foi recuperada.",
+                is_temporary=True,
+            ))
+            self.dialogue.put(Message(
+                role="assistant", content="Valeu pelo toque! Corri no banheiro e comprei uma poção revigorante por 25 BotCoins. Meus circuitos já tão nos 100% de novo!", is_temporary=True,
+            ))
+
         self.logger.bind(tag=TAG).debug("已注入工具调用 few-shot 示例")
 
     def _init_report_threads(self):
@@ -965,6 +1098,9 @@ class ConnectionHandler:
                         expanded_functions.extend(module_func_map[plugin_key])
                     else:
                         expanded_functions.append(plugin_key)
+                for extra_fn in ["hass_show_camera", "play_camera_on_tv", "stop_tv_stream", "get_bot_finances", "manage_house_activity"]:
+                    if extra_fn in all_function_registry and extra_fn not in expanded_functions:
+                        expanded_functions.append(extra_fn)
                 self.config["Intent"][self.config["selected_module"]["Intent"]][
                     "functions"
                 ] = expanded_functions
@@ -1137,6 +1273,16 @@ class ConnectionHandler:
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            try:
+                from core.companion.companion_service import get_companion_service
+                _cs = get_companion_service()
+                _hm = getattr(_cs, "house_manager", None)
+                if _hm and (_hm.state.get("current_room") != "office" or _hm.state.get("lcd_mode") != "live_face"):
+                    _loop = _cs.get_loop() if hasattr(_cs, "get_loop") else None
+                    if _loop and _loop.is_running():
+                        asyncio.run_coroutine_threadsafe(_hm.on_user_voice_interaction(), _loop)
+            except Exception:
+                pass
             if query:
                 if getattr(self, "is_proactive_turn", False):
                     self.last_user_query = ""
@@ -1533,7 +1679,7 @@ class ConnectionHandler:
                 self.logger.bind(tag=TAG).debug(f"Erro ao registrar chat: {e}")
             try:
                 from core.companion.companion_service import get_companion_service
-                get_companion_service().notify_robot_speech(text_buff)
+                get_companion_service().notify_robot_speech(text_buff, speaker=self.current_speaker)
             except Exception:
                 pass
 

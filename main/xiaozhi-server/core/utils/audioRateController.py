@@ -22,7 +22,8 @@ class AudioRateController:
                         >0 = 按 send_delay 节奏发（主线程不入队延迟，无预缓冲）
         """
         # 流控间隔（毫秒）：send_delay > 0 时用配置值，否则用 frame_duration
-        self.interval_ms = send_delay if send_delay > 0 else frame_duration
+        self.interval_ms = send_delay if send_delay > 0 else (56 if frame_duration == 60 else frame_duration)
+        self.needs_burst = 0
         self.queue = deque()
         self.play_position = 0  # 虚拟播放位置（毫秒）
         self.start_timestamp = None  # 开始时间戳（只读，不修改）
@@ -43,6 +44,7 @@ class AudioRateController:
         self.play_position = 0
         self.start_timestamp = None  # 由首个音频包设置
         self._last_queue_empty_time = 0  # 重置时间
+        self.needs_burst = 0
         # 相关事件处理
         self.queue_empty_event.set()
         self.queue_has_data_event.clear()
@@ -57,6 +59,7 @@ class AudioRateController:
             # 只有间隔超过1帧时长，才认为是真正的"暂停恢复"
             if elapsed_since_empty >= self.interval_ms:
                 self.start_timestamp = time.monotonic() - (self.play_position / 1000)
+                self.needs_burst = 3
                 self.logger.bind(tag=TAG).debug(
                     f"队列从空恢复，重置时间戳，当前播放位置: {self.play_position}ms，间隔: {elapsed_since_empty:.0f}ms"
                 )
@@ -77,6 +80,7 @@ class AudioRateController:
             elapsed_since_empty = (time.monotonic() - self._last_queue_empty_time) * 1000
             if elapsed_since_empty >= self.interval_ms:
                 self.start_timestamp = time.monotonic() - (self.play_position / 1000)
+                self.needs_burst = 3
                 self.logger.bind(tag=TAG).debug(
                     f"队列从空恢复，重置时间戳，当前播放位置: {self.play_position}ms，间隔: {elapsed_since_empty:.0f}ms"
                 )

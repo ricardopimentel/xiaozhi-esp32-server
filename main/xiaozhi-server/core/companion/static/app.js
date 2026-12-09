@@ -118,6 +118,8 @@ async function apiGet(path) {
     return { success: false, error: err.message };
   }
 }
+window.apiPost = apiPost;
+window.apiGet = apiGet;
 
 function updateNavIndicator(tabId, animate = true) {
   const currentTab = tabId || (window.APP_STATE && window.APP_STATE.currentTab) || "pet";
@@ -225,8 +227,10 @@ function updateSpeechTexts(text) {
 function renderSnapshot(snap) {
   if (!snap) return;
   window.APP_STATE.snapshot = snap;
-  const prof = snap.profile || {};
-  const rob = snap.robot || {};
+  window.APP_STATE.profile = snap.profile || {};
+  window.APP_STATE.robot = snap.robot || {};
+  const prof = window.APP_STATE.profile;
+  const rob = window.APP_STATE.robot;
   const rout = snap.routine || {};
   const cats = snap.catalogs || {};
   window.APP_STATE.catalogs = cats;
@@ -906,10 +910,17 @@ function connectAppWebSocket() {
           window.APP_STATE.snapshot.active_media_list = msg.active_media_list;
         }
         if (msg.last_speech && msg.last_speech.text) {
-          updateSpeechTexts(msg.last_speech.text);
+          const curUid = window.APP_STATE.profile?.id || (window.APP_STATE.snapshot?.profile?.id);
+          if (!msg.last_speech.user_id || msg.last_speech.is_multiplayer || !curUid || msg.last_speech.user_id === curUid) {
+            updateSpeechTexts(msg.last_speech.text);
+          }
         }
         renderSnapshot(window.APP_STATE.snapshot);
       } else if (msg.event === "robot_speech") {
+        const curUid = window.APP_STATE.profile?.id || (window.APP_STATE.snapshot?.profile?.id);
+        if (!msg.is_multiplayer && msg.user_id && curUid && msg.user_id !== curUid) {
+          return;
+        }
         const txt = (msg.speech && msg.speech.text) || msg.text;
         if (txt) {
           updateSpeechTexts(txt);
@@ -1023,10 +1034,7 @@ function connectAppWebSocket() {
         }
       } else if (msg.event === "house_update" && msg.house) {
         window.APP_STATE.house = msg.house;
-        if (msg.reason === "voice_call" || (msg.house.state && msg.house.state.current_room === "office" && msg.house.state.status_tag && msg.house.state.status_tag.includes("Ouvindo"))) {
-          if (typeof window.closePeekHouseToFace === "function") {
-            window.closePeekHouseToFace();
-          }
+        if (msg.house.state && msg.house.state.current_room === "office" && msg.house.state.status_tag && msg.house.state.status_tag.includes("Ouvindo")) {
           triggerCompanionFace("listening", 5000);
         }
         if (window.APP_STATE.snapshot) {
@@ -1685,12 +1693,8 @@ let isVoiceRecording = false;
 let voiceFinalTranscript = "";
 
 function initVoiceInteraction() {
-  const micBtn = document.getElementById("voice-mic-btn");
-  if (!micBtn) return;
-
-  micBtn.addEventListener("click", () => {
-    toggleVoiceRecording();
-  });
+  // Evento de clique controlado diretamente no HTML (onclick="toggleVoiceRecording()")
+  // para evitar duplo disparo acidental
 }
 
 async function toggleVoiceRecording() {
@@ -1702,30 +1706,7 @@ async function toggleVoiceRecording() {
 }
 
 async function prepareRobotAndStartRecording() {
-  const hData = window.APP_STATE.house || {};
-  const curRoom = hData.state?.current_room || "office";
-
-  // Se o robô estiver fora do escritório na casinha, chama ele imediatamente para o escritório e restaura o visor TFT
-  if (curRoom !== "office" || (typeof _phForceHouseView !== "undefined" && _phForceHouseView)) {
-    const statusMain = document.getElementById("voice-status-main") || document.getElementById("voice-status-title");
-    const statusSub = document.getElementById("voice-status-sub");
-    if (statusMain) statusMain.textContent = "Chamando Luquinhas...";
-    if (statusSub) statusSub.textContent = "Indo para o escritório conectar ao TFT...";
-
-    if (typeof window.callLuquinhasToOffice === "function") {
-      try {
-        await window.callLuquinhasToOffice();
-      } catch (e) {
-        console.warn("Erro ao chamar Luquinhas para escritório:", e);
-      }
-    }
-    if (typeof window.closePeekHouseToFace === "function") {
-      window.closePeekHouseToFace();
-    }
-    // Breve pausa para o robô sentar no PC e o LCD físico comutar para o rosto
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-
+  // O robô não precisa correr para o computador ao falar; ele pode continuar onde está na casinha com plena consciência
   startVoiceRecording();
 }
 
@@ -1754,9 +1735,7 @@ function startVoiceRecording() {
     voiceRecognition.onstart = () => {
       isVoiceRecording = true;
       haptic(30);
-      if (typeof window.closePeekHouseToFace === "function") {
-        window.closePeekHouseToFace();
-      }
+      // Mantém a visualização da casinha se estiver nela, sem fechar para a carinha OLED
       if (micBtn) micBtn.classList.add("recording");
       if (waveAnim) waveAnim.style.display = "flex";
       if (statusMain) statusMain.textContent = "Ouvindo você...";

@@ -20,8 +20,9 @@ def append_devices_to_prompt(conn):
             else "hass_state"
         )
 
-        if "hass_get_state" in funcs or "hass_set_state" in funcs:
+        if "hass_get_state" in funcs or "hass_set_state" in funcs or "hass_show_camera" in funcs:
             device_lines = []
+            camera_lines = []
             ha_cfg = plugins_config.get(config_source, {})
             base_url = str(ha_cfg.get("base_url") or "http://homeassistant.local").rstrip("/")
             if "192.168.5.132" in base_url:
@@ -44,7 +45,9 @@ def append_devices_to_prompt(conn):
                                 fname = "Google Home da sala (Google Home Mini / Caixa de Som)"
                             elif eid == "media_player.tv":
                                 fname = "TV da sala (Smart TV / Chromecast)"
-                            if any(eid.startswith(p) for p in ["switch.", "light.", "fan.", "climate.", "media_player.", "cover."]):
+                            if eid.startswith("camera."):
+                                camera_lines.append(f"- {fname}: {eid}")
+                            elif any(eid.startswith(p) for p in ["switch.", "light.", "fan.", "climate.", "media_player.", "cover."]):
                                 device_lines.append(f"- {fname}: {eid} (estado atual: {e.get('state', 'desconhecido')})")
                 except Exception as ex:
                     logger.bind(tag=TAG).warning(f"Erro ao buscar dispositivos no HA: {ex}")
@@ -78,6 +81,15 @@ def append_devices_to_prompt(conn):
             prompt += "- Quando o Ricardo perguntar o que tem na lista de compras, o que precisa comprar ou se falta algo: chame SEMPRE 'hass_get_shopping_list'.\n"
             prompt += "- Quando o Ricardo pedir para anotar, adicionar ou comprar algo: chame 'hass_add_to_shopping_list' com o nome do item.\n"
             prompt += "- Quando o Ricardo disser que já comprou, ou para riscar/remover algo: chame 'hass_remove_from_shopping_list' com o nome do item.\n"
+            if "hass_show_camera" in funcs or "play_camera_on_tv" in funcs:
+                prompt += "\n[CÂMERAS DE SEGURANÇA (Portão e Área)]:\n"
+                prompt += "- Na sua telinha LCD (cabeça do robô) ou app: chame 'hass_show_camera' (ex: 'mostra a câmera', 'quem tá no portão', 'olha a área na sua tela').\n"
+                prompt += "- Na TV da sala / televisão: chame SEMPRE 'play_camera_on_tv' (ex: 'mostra na TV', 'mostra uma imagem da câmera da área na TV da sala', 'mostra o vídeo da câmera na TV', 'passa o portão pra TV')! JAMAIS diga que não consegue mandar pra TV!\n"
+                prompt += "- Para parar a transmissão na TV: chame 'stop_tv_stream'.\n"
+                if camera_lines:
+                    prompt += "\n".join(camera_lines) + "\n"
+                else:
+                    prompt += "- Câmera Portão: camera.garagem_camera_portao\n- Câmera da Área: camera.camera_da_area\n"
             conn.prompt += prompt
             conn.dialogue.update_system_message(conn.prompt)
 

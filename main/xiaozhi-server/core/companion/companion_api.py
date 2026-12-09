@@ -101,6 +101,8 @@ class CompanionHandler:
             ("POST", "/api/app/ha/media/control", self.handle_post_ha_media_control),
             ("GET", "/api/app/ha/playlists", self.handle_get_ha_playlists),
             ("POST", "/api/app/ha/playlists/save", self.handle_post_ha_playlists_save),
+            ("GET", "/api/app/ha/camera/snapshot/{entity_id}", self.handle_get_ha_camera_snapshot),
+            ("POST", "/api/app/ha/camera/display", self.handle_post_ha_camera_display),
             ("GET", "/api/companion/media/view/{filename}", self.handle_get_media_view),
             ("GET", "/api/companion/media/gif/{filename}", self.handle_get_media_gif),
             ("GET", "/api/companion/media/recent", self.handle_get_media_recent),
@@ -146,6 +148,7 @@ class CompanionHandler:
                         "active_timer": self.service.get_active_timer_snapshot(),
                         "last_speech": self.service.last_robot_speech,
                     }
+                    # Sincronização passiva de vitais não envia comandos espúrios de feed/heal ao robô
                     if tick % 2 == 0 and hasattr(self.service, "media_service") and self.service.media_service:
                         try:
                             payload["active_media_list"] = await self.service.media_service.query_home_assistant_media()
@@ -227,13 +230,25 @@ class CompanionHandler:
                     try:
                         payload = json.loads(msg.data)
                         cmd = payload.get("cmd")
+                        if cmd not in ("ping", "pong") and hasattr(self.service, "notify_user_interaction"):
+                            self.service.notify_user_interaction()
                         if cmd == "ping":
                             await ws.send_str(json.dumps({"event": "pong"}))
                         elif cmd == "pet":
                             spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
                             await self.service.handle_pet(user_id=user_id, speaker_name=spk)
                         elif cmd == "game_focus":
-                            ws["active_game"] = payload.get("game_type") or None
+                            gt = payload.get("game_type") or None
+                            if gt == "pixel_house":
+                                gt = None
+                            ws["active_game"] = gt
+                            self.logger.bind(tag=TAG).info(f"[WS] game_focus atualizado por {user_id}: {gt}")
+                            if gt:
+                                if hasattr(self, "house_manager") and self.house_manager:
+                                    asyncio.create_task(self.house_manager.wake_up_for_game(gt))
+                            else:
+                                if hasattr(self, "house_manager") and self.house_manager:
+                                    asyncio.create_task(self.house_manager.on_game_ended())
                         elif payload.get("action") == "audio_input":
                             asyncio.create_task(self.rpg_manager.handle_player_input(user_id, str(payload.get("payload") or ""), source="ws"))
                         elif payload.get("action") == "pass_turn":
@@ -287,7 +302,11 @@ class CompanionHandler:
 
     async def _read_body(self, request: web.Request) -> dict:
         try:
-            return await request.json()
+            data = await request.json()
+            if isinstance(data, dict) and data.get("action") != "roam_now":
+                if hasattr(self.service, "notify_user_interaction"):
+                    self.service.notify_user_interaction()
+            return data
         except Exception:
             return {}
 
@@ -569,6 +588,7 @@ class CompanionHandler:
         try:
             body = await self._read_body(request)
             user = self._get_request_user(request, body)
+            user_id = user.get("id", "u_admin")
             spk = user.get("speaker_name") or user.get("name") or user.get("username", "Amigo")
             spk_clean = str(spk).strip() or "Amigo"
 
@@ -625,16 +645,26 @@ class CompanionHandler:
                 if not robot_response:
                     robot_response = "Entendido!"
 
-                # Atualiza a última fala no companion_service e transmite via websocket para a PWA
-                self.service.last_robot_speech = {
+                # Atualiza a última fala no companion_service e transmite via websocket isoladamente para o usuário
+                now_ms = int(time.time() * 1000)
+                speech_data = {
                     "text": robot_response,
                     "speaker": spk_clean,
-                    "timestamp": time.time(),
+                    "timestamp": now_ms,
+                    "user_id": user_id,
+                    "is_multiplayer": False,
                 }
+                if not hasattr(self.service, "user_last_speech") or self.service.user_last_speech is None:
+                    self.service.user_last_speech = {}
+                self.service.user_last_speech[user_id] = speech_data
+                self.service.last_robot_speech = speech_data
                 await self.service.broadcast_ws({
                     "event": "robot_speech",
+                    "speech": speech_data,
                     "text": robot_response,
                     "speaker": spk_clean,
+                    "user_id": user_id,
+                    "is_multiplayer": False,
                     "timestamp": time.time(),
                 })
 
@@ -729,6 +759,7 @@ class CompanionHandler:
         filename = request.match_info.get("filename", "")
         filename = os.path.basename(filename)
         path = os.path.join(self.data_dir, "media_cache", filename)
+        self.logger.bind(tag=TAG).info(f"[HTTP GET media_view] Robo/Cliente {request.remote} pediu {filename} (existe={os.path.exists(path)})")
         if not os.path.exists(path):
             return web.Response(status=404, text="Arquivo nao encontrado.")
         try:
@@ -744,6 +775,7 @@ class CompanionHandler:
         filename = request.match_info.get("filename", "")
         filename = os.path.basename(filename)
         path = os.path.join(self.data_dir, "media_cache", filename)
+        self.logger.bind(tag=TAG).info(f"[HTTP GET media_gif] Robo/Cliente {request.remote} pediu {filename} (existe={os.path.exists(path)})")
         if not os.path.exists(path):
             return web.Response(status=404, text="Arquivo nao encontrado.")
         try:
@@ -935,7 +967,7 @@ class CompanionHandler:
                 )
             return self._json(res)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_start: {e}")
+            self.self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_start: {e}")
             return self._json({"success": False, "error": str(e)}, status=500)
 
     async def handle_post_rpg_action(self, request: web.Request) -> web.Response:
@@ -962,12 +994,12 @@ class CompanionHandler:
             elif action == "play_narration":
                 text = str(body.get("text") or "").strip()
                 voice_role = str(body.get("voice_role") or "gm").strip()
-                res = await self.service.play_rpg_narration(text=text, voice_role=voice_role)
+                res = await self.service.play_rpg_narration(text=text, voice_role=voice_role, user_id=user_id)
             else:
                 res = {"success": False, "error": f"Ação RPG inválida: {action}"}
             return self._json(res)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_action ({action}): {e}")
+            self.self.logger.bind(tag=TAG).error(f"Erro em handle_post_rpg_action ({action}): {e}")
             return self._json({"success": False, "error": str(e)}, status=500)
 
     async def handle_get_rpg_audio(self, request: web.Request) -> web.Response:
@@ -980,6 +1012,11 @@ class CompanionHandler:
         return web.FileResponse(fpath, headers={"Content-Type": "audio/mpeg", **self._cors_headers()})
 
     async def handle_get_house_state(self, request: web.Request) -> web.Response:
+        if hasattr(self.service, "sync_bedroom_light_state"):
+            try:
+                await asyncio.wait_for(self.service.sync_bedroom_light_state(), timeout=1.2)
+            except Exception:
+                pass
         return self._json({"success": True, **self.house_manager.get_public_state()})
 
     async def handle_post_house_action(self, request: web.Request) -> web.Response:
@@ -998,6 +1035,23 @@ class CompanionHandler:
                     user_id=user_id,
                     reason="manual",
                 )
+            elif action == "bot_auto_heal":
+                healed = await self.house_manager.bot_auto_heal()
+                if healed:
+                    res = {"success": True, "message": "Luquinhas comprou remédio com a própria carteira!", **self.house_manager.get_public_state()}
+                else:
+                    w = int(self.house_manager.state.get("bot_wallet", 0))
+                    res = {"success": False, "error": f"Luquinhas não tem saldo ({w} 🪙) ou já está com 100% de saúde!", "bot_wallet": w}
+            elif action == "bot_auto_eat":
+                ate = await self.house_manager.bot_auto_eat()
+                if ate:
+                    res = {"success": True, "message": "Luquinhas comprou comida com a própria carteira!", **self.house_manager.get_public_state()}
+                else:
+                    w = int(self.house_manager.state.get("bot_wallet", 0))
+                    res = {"success": False, "error": f"Luquinhas não tem saldo ({w} 🪙) ou já está satisfeito!", "bot_wallet": w}
+            elif action in ("wake_up_to_office", "wake_up_and_go_to_office"):
+                await self.house_manager.wake_up_and_go_to_office(source="api_wake_up_to_office")
+                res = {"success": True, "message": "Luquinhas acordou e foi para o computador do escritório!", **self.house_manager.get_public_state()}
             elif action == "call_to_office":
                 res = await self.house_manager.move_to_room(
                     room_id="office",
@@ -1012,7 +1066,7 @@ class CompanionHandler:
             elif action == "new_thought":
                 res = await self.house_manager.refresh_thought()
             elif action == "push_lcd_sign":
-                await self.house_manager.push_lcd_away_sign(duration_ms=240000)
+                await self.house_manager.push_lcd_away_sign(duration_ms=2000)
                 res = {"success": True, **self.house_manager.get_public_state()}
             elif action == "toggle_auto_roam":
                 cur = bool(self.house_manager.state.get("auto_roam_enabled", True))
@@ -1024,10 +1078,9 @@ class CompanionHandler:
                 cur_r = self.house_manager.state.get("current_room", "office")
                 cur_o = self.house_manager.state.get("current_object", "pc_desk")
                 spots = [
-                    ("office", "pc_desk"), ("office", "ai_rack"),
                     ("living_room", "sofa"), ("living_room", "console_tv"), ("living_room", "theme_decor"),
                     ("kitchen", "coffee_maker"), ("kitchen", "fridge"), ("kitchen", "kitchen_table"),
-                    ("bedroom", "bed"), ("bedroom", "wardrobe"),
+                    ("bedroom", "wardrobe"), ("bedroom", "google_home"),
                     ("bathroom", "toilet"), ("bathroom", "bathtub"),
                 ]
                 cands = [s for s in spots if not (s[0] == cur_r and s[1] == cur_o)]
@@ -1037,11 +1090,12 @@ class CompanionHandler:
                 res = {"success": False, "error": f"Ação inválida na casa: {action}"}
             return self._json(res)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Erro em handle_post_house_action ({action}): {e}")
+            self.self.logger.bind(tag=TAG).error(f"Erro em handle_post_house_action ({action}): {e}")
             return self._json({"success": False, "error": str(e)}, status=500)
 
     async def handle_get_house_lcd_sign(self, request: web.Request) -> web.Response:
         clear = request.query.get("clear") == "1"
+        self.logger.bind(tag=TAG).info(f"[HTTP GET lcd_sign.jpg] Robo/Cliente {request.remote} pediu placa (clear={clear})")
         try:
             jpg_bytes = self.house_manager.render_lcd_away_sign_jpeg(clear=clear)
             return web.Response(
@@ -1053,7 +1107,7 @@ class CompanionHandler:
                 },
             )
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Erro ao renderizar lcd_sign.jpg: {e}")
+            self.self.logger.bind(tag=TAG).error(f"Erro ao renderizar lcd_sign.jpg: {e}")
             return web.Response(status=500)
 
     async def handle_post_bot_transfer_coins(self, request: web.Request) -> web.Response:
@@ -1064,14 +1118,18 @@ class CompanionHandler:
         res = self.house_manager.transfer_coins(amount, user_id=user_id)
         if res.get("success"):
             snap = self.service.build_full_snapshot(user_id=user_id)
-            await self.service.broadcast_ws({"event": "state_update", "data": snap})
+            await self.service.send_to_user_ws(user_id, {"event": "state_update", "data": snap})
             await self.service.broadcast_ws({"event": "house_update", "house": self.house_manager.get_public_state()})
         return self._json(res)
 
     async def handle_get_bot_expenses(self, request: web.Request) -> web.Response:
+        user = self._get_request_user(request)
+        user_id = user.get("id", "u_admin")
+        prof = self.service.get_profile(user_id=user_id)
         return self._json({
             "success": True,
             "bot_wallet": self.house_manager.state.get("bot_wallet", 50),
+            "user_botcoins": int(prof.get("botcoins", 0)),
             "expenses": self.house_manager.state.get("bot_expense_log", []),
         })
 
@@ -1114,10 +1172,10 @@ class CompanionHandler:
                     msg = f"❄️ Ar-condicionado {desc_action} com sucesso!"
                     return self._json({"success": True, "message": msg, "action": action, "temperature": target_temp})
                 else:
-                    self.logger.bind(tag=TAG).warning(f"Erro HA Climate ({resp.status_code}): {resp.text}")
+                    self.self.logger.bind(tag=TAG).warning(f"Erro HA Climate ({resp.status_code}): {resp.text}")
                     return self._json({"success": False, "status": resp.status_code, "error": resp.text})
         except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"Erro ao chamar HA Climate: {e}")
+            self.self.logger.bind(tag=TAG).warning(f"Erro ao chamar HA Climate: {e}")
             return self._json({"success": True, "simulated": True, "message": f"❄️ Ar-condicionado {desc_action} (modo local)", "action": action, "temperature": target_temp})
 
     async def handle_post_ha_light_control(self, request: web.Request) -> web.Response:
@@ -1126,6 +1184,61 @@ class CompanionHandler:
         action = body.get("action", "toggle")
         res = await self.service.ha_control_light(entity_id=entity_id, action=action)
         return self._json(res)
+
+    async def handle_get_ha_camera_snapshot(self, request: web.Request) -> web.Response:
+        entity_id = request.match_info.get("entity_id", "")
+        if not entity_id:
+            return self._json({"success": False, "error": "entity_id obrigatorio"}, status=400)
+        from core.companion.media_service import get_media_service
+        media_svc = get_media_service(self.data_dir)
+        res = await media_svc.capture_home_assistant_camera(entity_id)
+        if not res or not os.path.exists(res.get("local_path", "")):
+            return self._json({"success": False, "error": "Falha ao capturar camera"}, status=502)
+        return web.FileResponse(res["local_path"])
+
+    async def handle_post_ha_camera_display(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        entity_id = body.get("entity_id", "camera.garagem_camera_portao")
+        title = body.get("title", "Câmera Portão")
+        from core.companion.media_service import get_media_service
+        from core.utils.util import get_local_ip
+        media_svc = get_media_service(self.data_dir)
+        res = await media_svc.capture_home_assistant_camera(entity_id, title=title)
+        if not res:
+            return self._json({"success": False, "error": "Nao foi possivel capturar a camera"}, status=502)
+        
+        local_ip = get_local_ip()
+        http_port = 8003
+        if hasattr(self, "server_config") and isinstance(self.server_config, dict):
+            http_port = self.server_config.get("http_port", 8003)
+        full_url = f"http://{local_ip}:{http_port}{res['url']}"
+
+        await self.service.send_to_robot(
+            {
+                "action": "show_image",
+                "url": full_url,
+                "title": title,
+                "duration_ms": 15000,
+            },
+            fallback_emotion="happy",
+        )
+        await self.service.broadcast_ws(
+            {
+                "event": "media_display",
+                "media": {
+                    "type": "image",
+                    "title": title,
+                    "url": res["url"],
+                    "full_url": full_url,
+                    "extract": f"Câmera ao vivo: {title}",
+                },
+            }
+        )
+        return self._json({"success": True, "media": res, "full_url": full_url})
+
 
 
 

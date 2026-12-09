@@ -1,3 +1,4 @@
+import re
 import httpx
 from typing import TYPE_CHECKING, Optional
 from config.logger import setup_logging
@@ -74,8 +75,11 @@ async def fetch_weather_open_meteo(location: str, default_location: str = "Para�
     norm_loc = (location or "").strip().lower()
     
     # Identifica se é Paraíso do Tocantins ou sinônimos de localização local
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff]", norm_loc))
     is_paraiso = (
         not norm_loc
+        or has_cjk
+        or "guangzhou" in norm_loc
         or "paraiso" in norm_loc
         or "paraíso" in norm_loc
         or norm_loc in ["aqui", "casa", "local", "minha cidade", "minha casa", "hoje", "tempo", "clima"]
@@ -243,14 +247,20 @@ async def fetch_weather_open_meteo(location: str, default_location: str = "Para�
 
 
 @register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
-async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "pt_BR"):
+async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "pt_BR", show_on_screen: bool = True):
     from core.utils.cache.manager import cache_manager, CacheType
 
     weather_config = conn.config.get("plugins", {}).get("get_weather", {}) if hasattr(conn, "config") else {}
     default_location = weather_config.get("default_location", DEFAULT_CITY)
+    if not default_location or re.search(r"[\u4e00-\u9fff]", str(default_location)) or "guangzhou" in str(default_location).lower():
+        default_location = DEFAULT_CITY
 
-    # Se localização não for fornecida ou for genérica, usa a padrão
-    if not location or location.strip().lower() in ["", "aqui", "casa", "local", "minha cidade", "minha casa", "hoje", "tempo", "clima"]:
+    # Se localização não for fornecida, contiver caracteres CJK ('广州') ou for genérica, usa Paraíso do Tocantins
+    if (
+        not location
+        or re.search(r"[\u4e00-\u9fff]", str(location))
+        or location.strip().lower() in ["", "guangzhou", "aqui", "casa", "local", "minha cidade", "minha casa", "hoje", "tempo", "clima"]
+    ):
         location = default_location
 
     cache_key = f"weather_{location.strip().lower()}"
@@ -276,8 +286,8 @@ async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str
             logger.bind(tag=TAG).error(f"Erro ao obter previsão do tempo: {e}")
             return ActionResponse(Action.REQLLM, f"Não foi possível obter a previsão do tempo para {location} devido a uma falha na conexão.", None)
 
-    # Dispara o Card Meteorológico Visual com Céu Animado para a Cabeça LCD e App Companion
-    if weather_dict:
+    # Dispara o Card Meteorológico Visual com Céu Animado para a Cabeça LCD e App Companion (apenas quando solicitado pelo usuário!)
+    if weather_dict and show_on_screen:
         try:
             from core.companion.companion_service import get_companion_service
             companion_svc = get_companion_service()

@@ -93,7 +93,7 @@ class RPGSessionManager:
         }
         if extra:
             payload.update(extra)
-        await self.service.broadcast_ws(payload)
+        await self.service.send_to_user_ws(uid, payload)
 
     def _build_master_messages(
         self,
@@ -625,7 +625,7 @@ class RPGSessionManager:
         # O Mestre fala no alto-falante físico do robô com o sprite do Mestre (dm_face) no LCD
         await self.service.send_rpg_ui("dm_face")
         await self._broadcast_rpg_state(uid, {"status_hint": "O Mestre está narrando no robô..."})
-        await self.service.speak_rpg_speech(final_narration, voice_role="gm", wait_finish=True)
+        await self.service.speak_rpg_speech(final_narration, voice_role="gm", user_id=uid, wait_finish=True)
 
         # Após o Mestre concluir sua fala, o robô restaura o rosto normal (idle_bot)
         await self.service.send_rpg_ui("idle_bot")
@@ -646,9 +646,9 @@ class RPGSessionManager:
         if return_narration:
             return final_narration
 
-    async def _speak_gm_and_restore_bot_ui(self, narration_text: str) -> None:
+    async def _speak_gm_and_restore_bot_ui(self, narration_text: str, user_id: Optional[str] = None) -> None:
         try:
-            await self.service.speak_rpg_speech(narration_text, voice_role="gm", wait_finish=False)
+            await self.service.speak_rpg_speech(narration_text, voice_role="gm", user_id=user_id, wait_finish=False)
         except Exception as e:
             logger.bind(tag=TAG).warning(f"Erro ao reproduzir voz do Mestre: {e}")
         finally:

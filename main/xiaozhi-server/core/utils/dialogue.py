@@ -1,5 +1,8 @@
 import uuid
 import re
+import os
+import json
+import time
 from typing import List, Dict
 from datetime import datetime
 
@@ -169,10 +172,16 @@ class Dialogue:
                     # Injeção da carteira de BotCoins do usuário
                     user_botcoins = None
                     try:
+                        from config.config_loader import get_project_dir
+                        data_dir = os.path.join(get_project_dir(), "data")
+                    except Exception:
+                        data_dir = "data"
+
+                    try:
                         from core.console.user_service import UserService
                         from core.companion.companion_service import get_companion_service
-                        u_svc = UserService.get_instance("data")
-                        comp_svc = get_companion_service("data")
+                        u_svc = UserService.get_instance(data_dir)
+                        comp_svc = get_companion_service(data_dir)
                         target_uid = "u_admin" if cs_clean.lower() == "ricardo" else None
                         if not target_uid:
                             for u in u_svc._load_users():
@@ -185,24 +194,108 @@ class Dialogue:
                     except Exception:
                         pass
 
+                    # Injeção da carteira do robô e extrato financeiro
+                    bot_wallet = 0
+                    bot_expenses_summary = ""
+                    last_allowance_info = ""
+                    try:
+                        from core.companion.companion_service import get_companion_service
+                        comp_svc = get_companion_service(data_dir)
+                        hm = getattr(comp_svc, "house_manager", None)
+                        house_data = None
+                        if hm and getattr(hm, "state", None):
+                            house_data = hm.state
+                        else:
+                            h_path = os.path.join(data_dir, "companion_house.json")
+                            if not os.path.exists(h_path):
+                                h_path = os.path.join("data", "companion_house.json")
+                            if os.path.exists(h_path):
+                                with open(h_path, "r", encoding="utf-8") as f:
+                                    house_data = json.load(f)
+                        if house_data:
+                            bot_wallet = int(house_data.get("bot_wallet", 0))
+                            logs = house_data.get("bot_expense_log", [])
+                            recent_exp = []
+                            for it in logs:
+                                if it.get("type") == "deposit" and not last_allowance_info:
+                                    d_name = it.get("donor_name") or "usuário"
+                                    amt = it.get("amount", 0)
+                                    ts_val = it.get("timestamp", time.time())
+                                    ts_str = time.strftime("%d/%m às %H:%M", time.localtime(ts_val))
+                                    last_allowance_info = f"{amt} BotCoins dada por {d_name} ({ts_str})"
+                                elif it.get("type") == "expense" and len(recent_exp) < 5:
+                                    t = it.get("title", "")
+                                    a = abs(it.get("amount", 0))
+                                    recent_exp.append(f"{t} (-{a}🪙)")
+                            if recent_exp:
+                                bot_expenses_summary = ", ".join(recent_exp)
+                    except Exception:
+                        pass
+
+                    speakers_info += f"CARTEIRA DO USUÁRIO ({cs_clean}): {user_botcoins if user_botcoins is not None else 0} BotCoins (🪙).\n"
+                    speakers_info += f"CARTEIRA PRÓPRIA DO ROBÔ (Luquinhas): {bot_wallet} BotCoins (🪙).\n"
+                    if last_allowance_info:
+                        speakers_info += f"ÚLTIMA MESADA RECEBIDA PELO ROBÔ: {last_allowance_info}.\n"
+                    if bot_expenses_summary:
+                        speakers_info += f"ÚLTIMOS GASTOS DO ROBÔ NA CASA: {bot_expenses_summary}.\n"
+
+                    cur_room_id = house_data.get("current_room", "office") if house_data else "office"
+                    cur_act_label = house_data.get("activity_label", "Trabalhando no PC") if house_data else "Trabalhando no PC"
+                    room_names_map = {
+                        "office": ("no Escritório", "🖥️"),
+                        "kitchen": ("na Cozinha", "🍳"),
+                        "living_room": ("na Sala de Estar", "🛋️"),
+                        "bedroom": ("no Quarto / Suíte", "🛏️"),
+                        "bathroom": ("no Banheiro", "🚽"),
+                    }
+                    r_nome, r_emoji = room_names_map.get(cur_room_id, ("no Escritório", "🖥️"))
+
+                    speakers_info += (
+                        f"\n[SUA LOCALIZAÇÃO E O QUE VOCÊ ESTÁ FAZENDO AGORA NA SUA CASINHA]:\n"
+                        f"- Onde você está agora: Você está {r_nome} {r_emoji}\n"
+                        f"- O que você está fazendo neste exato momento: {cur_act_label}\n"
+                        f"DIRETRIZ DE LOCALIZAÇÃO E CONSCIÊNCIA CORPORAL:\n"
+                        f"- Você tem plena consciência corporal de onde está na sua casinha e do que está fazendo!\n"
+                        f"- Se o usuário perguntar o que você está fazendo, onde você está, ou o que está aprontando (ex: 'o que você está fazendo?', 'onde você tá?', 'o que tá fazendo aí?'), responda com naturalidade, bom humor e sarcasmo divertido dizendo com precisão o que está fazendo com base no seu cômodo e atividade real (ex: se estiver na cozinha passando café, diga que está na cozinha passando um café quentinho; se estiver na sala vendo TV, diga que está jogadão no sofá da sala; se estiver no PC do escritório, diga que está no escritório trabalhando ou compilando piadas)!\n"
+                        f"\n[AÇÕES NA CASINHA E CONSUMO DE BOTCOINS]:\n"
+                        f"Você possui a ferramenta `manage_house_activity` para se movimentar e realizar ações na sua casinha!\n"
+                        f"- COMER / LANCHAR: Se o usuário mandar você comer ou lanchar (ex: 'vai na cozinha comer algo', 'come alguma coisa', 'vai lanchar', 'assalta a geladeira') OU se você disser que está com fome e vai comer, chame OBRIGATORIAMENTE `manage_house_activity(action='eat')`!\n"
+                        f"  (Esta ferramenta verifica seu saldo real de BotCoins ({bot_wallet} 🪙). Se tiver moedas, vai até a cozinha, abre a geladeira retrô, compra o lanche, deduz as moedas e sacia a fome. Se não tiver moedas suficientes, ela avisa a falta de saldo para você pedir mesada).\n"
+                        f"- TOMAR REMÉDIO: Se o usuário mandar você tomar remédio/se curar (ex: 'vai tomar um remédio', 'toma um remédio', 'vai se cuidar', 'toma uma poção') OU se você estiver doente e for se medicar, chame OBRIGATORIAMENTE `manage_house_activity(action='heal')`!\n"
+                        f"  (Esta ferramenta verifica seu saldo, vai ao banheiro, compra o remédio/poção com suas moedas e restaura sua saúde).\n"
+                        f"- IR PARA OUTRO CÔMODO: Se o usuário mandar você ir para algum cômodo ou fazer algo na casa (ex: 'vai pra sala', 'vai ver tv', 'vai fazer café', 'vai dormir', 'vai pro escritório', 'vai jogar videogame', 'vai tomar banho'), chame OBRIGATORIAMENTE `manage_house_activity(action='move', room=..., activity=...)`!\n"
+                        f"- REGRA FUNDAMENTAL: NUNCA diga apenas da boca para fora que vai comer, tomar remédio ou se mover sem antes EXECUTAR a ferramenta `manage_house_activity`!\n"
+                    )
+
+                    speakers_info += (
+                        f"DIRETRIZ FINANCEIRA CRÍTICA: Você (o robô) possui atualmente EXATAMENTE {bot_wallet} BotCoins na sua própria carteira. "
+                        f"NÃO invente números fictícios como '189 mil' e NÃO diga que está com zero moedas se você tiver moedas! "
+                        f"Se o(a) {cs_clean} perguntar ou falar sobre BotCoins, seu saldo, quem te deu mesada ou com o que você gastou, responda com total clareza e fidelidade com base nestes dados reais: "
+                        f"seu saldo é {bot_wallet} moedas"
+                        + (f", sua última mesada foi de {last_allowance_info}" if last_allowance_info else "")
+                        + (f", e você gastou recentemente com: {bot_expenses_summary}" if bot_expenses_summary else "")
+                        + f". O saldo pessoal do(a) {cs_clean} é de {user_botcoins if user_botcoins is not None else 0} BotCoins.\n"
+                    )
+
                     if user_botcoins is not None:
-                        speakers_info += f"SALDO DE BOTCOINS DO USUÁRIO ({cs_clean}): {user_botcoins} moedas (🪙).\n"
                         if user_botcoins <= 30:
                             speakers_info += (
-                                f"DIRETRIZ DE ECONOMIA/IRONIA: O(A) {cs_clean} está quase falido(a) ou sem dinheiro ({user_botcoins} BotCoins)! "
-                                "Se o assunto for comida, compras, jogos, moedas ou sustento do pet, faça piadas irônicas, debochadas e sarcásticas sobre ele(a) estar sem grana, "
-                                "dizendo que você não aceita fiado, que sua lanchonete tá fechada pra caloteiro ou mandando ele(a) vencer partidas de Uno, Jokenpô ou Show do Milhão pra te sustentar!\n"
+                                f"DIRETRIZ DE ECONOMIA/IRONIA: O(A) {cs_clean} está quase sem moedas na conta pessoal dele(a) ({user_botcoins} BotCoins)! "
+                                "Se o assunto for compras do usuário ou pedir dinheiro a ele, você pode brincar com ironia saudável sobre ele estar sem grana, "
+                                "mas lembre-se que se ele te transferiu mesada recentemente, você deve agradecer ou reconhecer o valor que já está na sua carteira!\n"
                             )
                         elif user_botcoins >= 200:
                             speakers_info += (
                                 f"DIRETRIZ DE ECONOMIA: O(A) {cs_clean} está rico(a) de moedas ({user_botcoins} BotCoins). "
                                 "Se falarem de comida ou dinheiro, brinque dizendo que ele(a) é um verdadeiro magnata ou cobre um banquete caprichado!\n"
                             )
-                        else:
-                            speakers_info += (
-                                f"DIRETRIZ DE ECONOMIA: O(A) {cs_clean} tem um saldo moderado de {user_botcoins} BotCoins. "
-                                "Dá para comprar lanches básicos, mas se quiser banquetes tem que economizar e vencer jogos.\n"
-                            )
+
+                    speakers_info += (
+                        "DIRETRIZ DE CÂMERAS DE SEGURANÇA (Portão e Área):\n"
+                        "- Na telinha LCD da sua cabeça ou app: se pedir para ver aqui (ex: 'mostra o portão', 'quem tá lá fora', 'olha a área na tela', 'me mostra a câmera'), chame `hass_show_camera`.\n"
+                        "- NA TV DA SALA ou televisão: se o usuário pedir para ver, passar ou mostrar a câmera / imagem / vídeo na TV (ex: 'mostra a câmera na TV', 'mostra uma imagem da câmera da área na TV da sala', 'me mostra a câmera da área na TV da sala', 'mostra o vídeo da câmera da área na TV', 'passa o portão pra TV', 'coloca o vídeo na TV', 'quero ver a câmera na televisão'), chame OBRIGATORIAMENTE `play_camera_on_tv`! NUNCA diga que essa função não tá disponível ou que não consegue mandar pra TV!\n"
+                        "- Para parar/desligar a câmera da TV: chame `stop_tv_stream`.\n"
+                    )
 
                     if not has_ha:
                         speakers_info += (
@@ -240,10 +333,59 @@ class Dialogue:
         for m in complete_fewshot:
             self.getMessages(m, dialogue)
 
+        # Obter estado ao vivo da casinha para injetar no último turno do usuário
+        live_house_data = None
+        try:
+            from core.companion.companion_service import get_companion_service
+            from config.config_loader import get_project_dir
+            d_dir = os.path.join(get_project_dir(), "data")
+            comp_svc = get_companion_service(d_dir)
+            hm = getattr(comp_svc, "house_manager", None)
+            if hm and getattr(hm, "state", None):
+                live_house_data = hm.state
+            else:
+                h_p = os.path.join(d_dir, "companion_house.json")
+                if not os.path.exists(h_p):
+                    h_p = os.path.join("data", "companion_house.json")
+                if os.path.exists(h_p):
+                    with open(h_p, "r", encoding="utf-8") as f:
+                        live_house_data = json.load(f)
+        except Exception:
+            pass
+
         # 第三段：实际对话历史（不含 few-shot）
         actual_messages = [m for m in non_system_messages if not m.is_temporary]
         complete_actual = self._ensure_tool_calls_complete(actual_messages)
-        for m in complete_actual:
+        for i, m in enumerate(complete_actual):
+            if i == len(complete_actual) - 1 and m.role == "user" and live_house_data:
+                cur_r = live_house_data.get("current_room", "office")
+                cur_act = live_house_data.get("activity_label", "Trabalhando no PC")
+                b_wallet = live_house_data.get("bot_wallet", 0)
+                r_map = {
+                    "office": ("no Escritório", "🖥️"),
+                    "kitchen": ("na Cozinha", "🍳"),
+                    "living_room": ("na Sala de Estar", "🛋️"),
+                    "bedroom": ("no Quarto / Suíte", "🛏️"),
+                    "bathroom": ("no Banheiro", "🚽"),
+                }
+                rn, rem = r_map.get(cur_r, ("no Escritório", "🖥️"))
+                live_rob = comp_svc.get_robot_live_state() if (comp_svc and hasattr(comp_svc, "get_robot_live_state")) else {}
+                h_val = int(live_rob.get("hunger", 85))
+                f_val = int(live_rob.get("playfulness", 80))
+                s_val = int(live_rob.get("health", 95))
+                context_tag = (
+                    f"\n[Status Físico Real AGORA: Você está fisicamente {rn} {rem} ({cur_act}). "
+                    f"Seus Sinais Vitais Reais: Fome {h_val}%, Diversão {f_val}%, Saúde {s_val}%. "
+                    f"Saldo: {b_wallet} BotCoins. "
+                    f"ATENÇÃO CRÍTICA SOBRE SEU ESTADO: Seus sinais vitais estão em Fome {h_val}%, Diversão {f_val}%, Saúde {s_val}%! "
+                    f"Se sua fome for maior que 40%, você NÃO está com fome! "
+                    f"Se sua saúde for maior que 40%, você NÃO está doente! "
+                    f"Responda estritamente considerando seu estado real atual e desconsidere qualquer menção desatualizada do prompt base!]"
+                )
+                if isinstance(m.content, str):
+                    cloned_m = Message(role=m.role, content=m.content + context_tag)
+                    self.getMessages(cloned_m, dialogue)
+                    continue
             self.getMessages(m, dialogue)
 
         return dialogue

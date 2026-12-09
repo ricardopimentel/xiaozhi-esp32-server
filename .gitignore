@@ -197,3 +197,11 @@ uploadfile
 main/digital-human/wakeword_runtime/models
 main/digital-human/wakeword_runtime/sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01
 sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2
+
+# Local scratch, temporary outputs and local setup scripts
+main/xiaozhi-server/scratch/
+main/xiaozhi-server/ffmpeg_area_stderr.txt
+main/xiaozhi-server/test_out_area.jpg
+main/xiaozhi-server/test_openai.py
+configure.py
+configure_token.py

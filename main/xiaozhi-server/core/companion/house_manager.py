@@ -591,7 +591,6 @@ THEME_SPECIAL_THOUGHTS: Dict[str, List[str]] = {
     ],
 }
 
-
 def _strip_accents(text: str) -> str:
     if not text:
         return ""
@@ -599,7 +598,6 @@ def _strip_accents(text: str) -> str:
         c for c in unicodedata.normalize("NFD", text)
         if unicodedata.category(c) != "Mn"
     )
-
 
 class HouseManager:
     def __init__(self, service, data_dir: str):
@@ -609,6 +607,15 @@ class HouseManager:
         self._bg_task: Optional[asyncio.Task] = None
         self._last_lcd_push_ts: float = 0.0
         self._last_coin_bonus_ts: float = 0.0
+        self._last_wake_up_ts: float = 0.0
+        self._waking_to_office: bool = False
+        self._last_sleep_refresh_ts: float = 0.0
+        self._last_sleep_ts: float = 0.0
+        self._last_reaction_ts: float = 0.0
+        self._active_reaction_duration: float = 0.0
+        self.last_user_interaction_ts: float = time.time()
+        self._is_showing_away_sign: bool = False
+        self._away_sign_clear_task: Optional[asyncio.Task] = None
         self.state = self._load_state()
 
     def _default_state(self) -> Dict[str, Any]:
@@ -758,6 +765,20 @@ class HouseManager:
         reason: str = "manual",
         custom_bubble: Optional[str] = None,
     ) -> Dict[str, Any]:
+        # Regra 15: Proteção Absoluta de Conversação / Voz (não interrompe o usuário falando para sair do PC)
+        if room_id != "office" and self.service and hasattr(self.service, "is_voice_or_dialogue_active") and self.service.is_voice_or_dialogue_active():
+            allowed_voice_reasons = ("manual", "user_click", "voice_call", "lights_off", "sleep_night", "wake_up_to_office", "auto_eat", "auto_heal", "llm_command", "eat", "heal", "voice_command")
+            if reason not in allowed_voice_reasons:
+                logger.bind(tag=TAG).info(f"[House] Movimento descartado: usuário está conversando por voz (reason={reason})")
+                return {"success": False, "reason": "voice_active"}
+
+        # Regra 16: Proteção de Mídia e Clima no LCD (não corta imagem/gif/previsão do tempo para sair do PC)
+        if room_id != "office" and self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active():
+            allowed_reasons = ("manual", "user_click", "call_to_office", "wake_up_to_office", "lights_off", "sleep_night", "wake_up_for_game", "playing_game", "media_active", "voice_call", "auto_eat", "auto_heal", "llm_command", "eat", "heal", "voice_command")
+            if reason not in allowed_reasons:
+                logger.bind(tag=TAG).info(f"[House] Movimento descartado: mídia ou clima ativa no visor LCD (reason={reason})")
+                return {"success": False, "reason": "media_active"}
+
         if room_id not in HOUSE_ROOMS:
             return {"success": False, "error": f"Cômodo inválido: {room_id}"}
 
@@ -818,6 +839,8 @@ class HouseManager:
         self.state["away_icon"] = room.get("away_icon", "coffee")
         self.state["lcd_mode"] = "live_face" if room_id == "office" else "away_sign"
         self.state["last_move_ts"] = time.time()
+        if reason in ("manual", "auto_eat", "auto_heal", "llm_command", "eat", "heal", "voice_command"):
+            self._last_command_ts = time.time()
         self._save_state()
 
         # Aplica pequenos bônus de atributos Tamagotchi e eventual bônus de BotCoins na decoração sazonal
@@ -840,12 +863,16 @@ class HouseManager:
                 bonus_coins_earned = c_bonus
 
         # Sincroniza o visor LCD TFT físico:
-        # - Se foi para outro cômodo != office, exibe a plaquinha "Volto Logo" em Pixel Art no LCD!
+        # - Se foi para outro cômodo != office, exibe a plaquinha temporária de 2s em Pixel Art no LCD!
         # - Se voltou para o office, limpa a plaquinha e restaura o rosto animado!
         if room_id != "office":
-            await self.push_lcd_away_sign(duration_ms=240000)
-        elif prev_room != "office" or reason == "call_to_office":
-            await self.clear_lcd_away_sign()
+            if reason not in ("lights_off", "voice_call", "media_active", "playing_game") and not self.state.get("is_sleeping"):
+                if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+                    if not (self.service and hasattr(self.service, "is_voice_or_dialogue_active") and self.service.is_voice_or_dialogue_active()):
+                        await self.push_lcd_away_sign(duration_ms=2000)
+        elif prev_room != "office" or reason in ("call_to_office", "wake_up_to_office", "voice_call", "media_active", "playing_game"):
+            if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+                await self.clear_lcd_away_sign()
 
         pub = self.get_public_state()
         await self.service.broadcast_ws({
@@ -880,7 +907,7 @@ class HouseManager:
 
         # Se estiver fora do escritório, atualiza a plaquinha no LCD com as cores do novo tema!
         if self.state.get("current_room") != "office":
-            await self.push_lcd_away_sign(duration_ms=240000)
+            await self.push_lcd_away_sign(duration_ms=2000)
 
         pub = self.get_public_state()
         await self.service.broadcast_ws({
@@ -923,21 +950,23 @@ class HouseManager:
         return {"success": True, **pub}
 
     async def on_user_voice_interaction(self):
-        """Chamado quando o usuário fala com o robô físico no microfone ou aperta o botão: Luquinhas corre de volta pro Escritório e limpa o LCD!"""
-        await self.clear_lcd_away_sign()
-        if self.state.get("current_room") != "office":
-            await self.move_to_room(
-                "office",
-                object_id="pc_desk",
-                reason="voice_call",
-                custom_bubble="❗ Eita! O chefe me chamou! Voltei correndo pro PC do Escritório!",
-            )
-        else:
-            await self.service.broadcast_ws({
-                "event": "house_update",
-                "house": self.get_public_state(),
-                "reason": "voice_call",
-            })
+        """Chamado quando o usuário fala com o robô físico no microfone ou aperta o botão: Luquinhas corre de volta pro PC sem falar alto e sem mexer na tela se houver mídia!"""
+        self.notify_user_interaction()
+        if hasattr(self.service, "notify_user_interaction"):
+            self.service.notify_user_interaction()
+
+        if hasattr(self, "_away_sign_clear_task") and self._away_sign_clear_task and not self._away_sign_clear_task.done():
+            self._away_sign_clear_task.cancel()
+
+        if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+            await self.clear_lcd_away_sign(fallback_emotion="listening")
+
+        # O robô não é mais forçado a ir para o escritório quando alguém fala com ele; ele permanece onde está na casa!
+        await self.service.broadcast_ws({
+            "event": "house_update",
+            "house": self.get_public_state(),
+            "reason": "voice_interaction",
+        })
 
     def transfer_coins(self, amount: int, user_id: Optional[str] = None) -> Dict[str, Any]:
         """Transfere BotCoins da conta do usuário para a carteira própria do Luquinhas."""
@@ -954,6 +983,20 @@ class HouseManager:
         bot_bal = int(self.state.get("bot_wallet", 0)) + amount
         self.state["bot_wallet"] = bot_bal
 
+        donor_name = "usuário"
+        if user_id:
+            try:
+                from core.console.user_service import UserService
+                u_svc = UserService.get_instance(self.data_dir)
+                u = u_svc.get_user_by_id(user_id)
+                if u:
+                    donor_name = u.get("speaker_name") or u.get("name") or u.get("username") or "usuário"
+                elif user_id == "u_admin":
+                    donor_name = "Ricardo"
+            except Exception:
+                if user_id == "u_admin":
+                    donor_name = "Ricardo"
+
         log_item = {
             "id": f"trans_{int(time.time()*1000)}",
             "timestamp": time.time(),
@@ -961,7 +1004,9 @@ class HouseManager:
             "amount": amount,
             "type": "deposit",
             "icon": "💰",
-            "description": f"Transferência de {amount} BotCoins feita pelo usuário",
+            "donor_id": user_id,
+            "donor_name": donor_name,
+            "description": f"Transferência de {amount} BotCoins feita por {donor_name}",
         }
         history = self.state.get("bot_expense_log", [])
         history.insert(0, log_item)
@@ -974,6 +1019,102 @@ class HouseManager:
             "bot_wallet": bot_bal,
             "expenses": self.state["bot_expense_log"],
         }
+
+    def get_bot_finances_summary(self):
+        """Retorna resumo estruturado das finanças do robô."""
+        bot_wallet = int(self.state.get("bot_wallet", 0))
+        history = self.state.get("bot_expense_log", [])
+        last_expenses = []
+        last_allowances = []
+        for item in history:
+            if item.get("type") == "deposit":
+                if len(last_allowances) < 5:
+                    last_allowances.append(item)
+            elif item.get("type") == "expense":
+                if len(last_expenses) < 8:
+                    last_expenses.append(item)
+        return {
+            "bot_wallet": bot_wallet,
+            "last_allowance": last_allowances[0] if last_allowances else None,
+            "last_allowances": last_allowances,
+            "recent_expenses": last_expenses,
+            "all_history": history[:20]
+        }
+
+    def notify_user_interaction(self):
+        """Atualiza timestamp da última interação de qualquer usuário."""
+        self.last_user_interaction_ts = time.time()
+
+    async def on_media_started_return_to_office(self):
+        """Quando o usuário exibe imagem, GIF ou clima, Luquinhas corre pro PC do Escritório sem mexer no LCD e sem falar alto."""
+        self.notify_user_interaction()
+        if hasattr(self, "_away_sign_clear_task") and self._away_sign_clear_task and not self._away_sign_clear_task.done():
+            self._away_sign_clear_task.cancel()
+        if self.state.get("current_room") != "office" or self.state.get("current_object") != "pc_desk":
+            await self.move_to_room(
+                "office",
+                object_id="pc_desk",
+                reason="media_active",
+                custom_bubble="💻 Mídia na tela! De volta ao posto de trabalho no PC! ✨",
+            )
+
+    async def bot_auto_heal(self) -> bool:
+        """O Luquinhas decide autonomamente ir até o banheiro e comprar remédio/poção com a mesada se estiver doente ou com pouca vida."""
+        medicines = [
+            {"id": "bandaid", "name": "Curativo Curativo", "emoji": "🩹", "cost": 10, "health": 30},
+            {"id": "syrup", "name": "Xarope de Mel & Própolis", "emoji": "🍯", "cost": 15, "health": 45},
+            {"id": "pill", "name": "Comprimido Anti-Bug", "emoji": "💊", "cost": 20, "health": 60},
+            {"id": "potion", "name": "Poção Revigorante", "emoji": "🧪", "cost": 25, "health": 80},
+        ]
+        wallet = int(self.state.get("bot_wallet", 0))
+        affordable = [m for m in medicines if m["cost"] <= wallet]
+        if not affordable:
+            return False
+
+        chosen_med = random.choice(affordable)
+        await self.move_to_room(
+            "bathroom",
+            object_id="bathtub",
+            reason="auto_heal",
+            custom_bubble=f"Tava meio adoentado... Fui no banheiro e comprei um(a) {chosen_med['name']} {chosen_med['emoji']} por {chosen_med['cost']} 🪙 com a minha mesada!",
+        )
+        self.state["bot_wallet"] = wallet - chosen_med["cost"]
+        log_entry = {
+            "id": f"heal_{int(time.time()*1000)}",
+            "timestamp": time.time(),
+            "title": f"Tomou {chosen_med['name']}",
+            "amount": -chosen_med["cost"],
+            "type": "expense",
+            "icon": chosen_med["emoji"],
+            "description": f"Comprado autonomamente no Banheiro (+{chosen_med['health']}% Saúde)",
+        }
+        history = self.state.get("bot_expense_log", [])
+        history.insert(0, log_entry)
+        self.state["bot_expense_log"] = history[:35]
+        self._save_state()
+
+        self.service._update_cached_robot_state(health_gain=chosen_med["health"], is_sick=False)
+        try:
+            await self.service.send_to_robot({
+                "action": "heal",
+                "med_type": chosen_med["id"],
+                "health_gain": chosen_med["health"],
+            })
+        except Exception:
+            pass
+        await self.service.broadcast_ws({
+            "event": "house_update",
+            "house": self.get_public_state(),
+            "reason": "bot_healed_self",
+        })
+        await self.service.broadcast_ws({
+            "event": "telemetry",
+            "robot": self.service.get_robot_live_state(),
+            "routine": self.service.get_current_routine(),
+            "active_timer": self.service.get_active_timer_snapshot(),
+            "last_speech": self.service.last_robot_speech,
+        })
+        return True
 
     async def bot_auto_eat(self) -> bool:
         """O Luquinhas decide autonomamente ir até a cozinha, abrir a geladeira e comer com o dinheiro dele."""
@@ -1015,10 +1156,27 @@ class HouseManager:
 
         # Atualiza atributo de fome do robô
         self.service._update_cached_robot_state(hunger_gain=chosen_food["hunger"])
+        try:
+            await self.service.send_to_robot({
+                "action": "feed",
+                "food_type": chosen_food["id"],
+                "hunger_gain": chosen_food["hunger"],
+                "fun_gain": 0,
+                "health_gain": 0,
+            })
+        except Exception:
+            pass
         await self.service.broadcast_ws({
             "event": "house_update",
             "house": self.get_public_state(),
             "reason": "bot_ate_food",
+        })
+        await self.service.broadcast_ws({
+            "event": "telemetry",
+            "robot": self.service.get_robot_live_state(),
+            "routine": self.service.get_current_routine(),
+            "active_timer": self.service.get_active_timer_snapshot(),
+            "last_speech": self.service.last_robot_speech,
         })
         return True
 
@@ -1045,104 +1203,442 @@ class HouseManager:
             "spontaneous_message": message,
         })
 
+    async def broadcast_state(self, reason: str = "update"):
+        """Envia atualização de estado da casinha para todos os WebSockets."""
+        if self.service and hasattr(self.service, "broadcast_ws"):
+            await self.service.broadcast_ws({
+                "event": "house_update",
+                "house": self.get_public_state(),
+                "reason": reason,
+            })
+
+    def mark_active_reaction(self, duration_sec: float = 30.0):
+        """Marca o início de uma reação temporária ou fala no robô."""
+        self._last_reaction_ts = time.time()
+        self._active_reaction_duration = float(duration_sec)
+
     def _get_local_base_url(self) -> str:
         from core.utils.util import get_local_ip
         local_ip = get_local_ip()
         http_port = 8003
         return f"http://{local_ip}:{http_port}"
 
-    async def push_lcd_away_sign(self, duration_ms: int = 240000) -> bool:
-        """Envia o card Pixel Art 'Volto Logo' para o visor LCD TFT do ESP32."""
+    def is_user_playing_game(self) -> bool:
+        """Retorna True se houver qualquer jogo ativo no Companion."""
+        if self.service and hasattr(self.service, "is_user_playing_game"):
+            return bool(self.service.is_user_playing_game())
+        return False
+
+    async def wake_up_for_game(self, game_type: str = ""):
+        """Garante que o Luquinhas va imediatamente para o PC ao iniciar qualquer jogo."""
+        self.notify_user_interaction()
+        self.state["is_sleeping"] = False
+        if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+            await self.clear_lcd_away_sign(fallback_emotion="happy")
+        if self.state.get("current_room") != "office" or self.state.get("current_object") != "pc_desk":
+            await self.move_to_room(
+                "office",
+                object_id="pc_desk",
+                reason="playing_game",
+                custom_bubble=f"🎮 Bora jogar! Foco total aqui no PC do Escritório!",
+            )
+
+    async def on_game_ended(self):
+        """Reinicia o contador de 10 minutos quando o usuario encerra um jogo."""
+        self.notify_user_interaction()
+
+    def schedule_sleep_screen_fix(self, delay: float = 2.0):
+        """Reforca a carinha dormindo no LCD apos terminar eventual fala de boa noite."""
+        async def _fix():
+            try:
+                await asyncio.sleep(delay)
+                if self.state.get("is_sleeping", False):
+                    await self.set_robot_sleep_screen(force=True)
+            except Exception:
+                pass
+        try:
+            asyncio.create_task(_fix())
+        except Exception:
+            pass
+
+    def schedule_away_sign_restore(self, delay: float = 3.5):
+        """Compatibilidade com ProactiveService: plaquinhas duram apenas 2s e nao reaparecem."""
+        return
+
+    async def set_robot_sleep_screen(self, force: bool = False):
+        """Configura o visor LCD do robô para sono profundo: fecha os olhos e desativa reações ociosas."""
+        try:
+            # 1. Limpa qualquer imagem residual da tela
+            await self.service.send_to_robot({"action": "close_image", "is_house_sign": True})
+            # 2. Reseta UI para idle_bot padrão
+            await self.service.send_to_robot({"action": "set_ui", "mode": "idle_bot", "is_house_sign": True})
+            # 3. Zera qualquer idle reaction (idle_type=0) e define emotion sleeping
+            await self.service.send_to_robot({
+                "action": "expression",
+                "idle_type": 0,
+                "emotion": "sleeping",
+                "duration_ms": 3600000,
+                "is_house_sign": True,
+            })
+            # 4. Envia emotion sleeping nativa
+            await self.service.send_to_robot({"type": "llm", "emotion": "sleeping", "is_house_sign": True})
+            logger.bind(tag=TAG).info("[Sono LCD] Tela do robô configurada para sono sereno (olhos fechados, sem reações ociosas).")
+        except Exception as e:
+            logger.bind(tag=TAG).warning(f"Erro ao setar tela de sono: {e}")
+
+    async def wake_up_and_go_to_office(self, source: str = "lights_on"):
+        """
+        Regra: Quando sair do modo sleep com o sensor de luz (ou comando de despertar),
+        acorda da cama, exibe brevemente (2s) a plaquinha no LCD dizendo que vai para o PC,
+        caminha até o computador no Escritório e restaura a carinha viva animada!
+        """
+        now = time.time()
+        # Se a chamada veio de sensor de luz mas o robo NAO estava dormindo, ignora!
+        if source in ("light_change", "loop_light_on", "light_wake_from_sleep", "proactive_lights_on"):
+            if not self.state.get("is_sleeping", False) and (now - getattr(self, "_last_sleep_ts", 0)) > 15.0:
+                return
+
+        if (now - getattr(self, "_last_wake_up_ts", 0)) < 10.0:
+            return
+        if getattr(self, "_waking_to_office", False):
+            return
+        self._last_wake_up_ts = now
+        self._waking_to_office = True
+        self.notify_user_interaction()
+
+        try:
+            logger.bind(tag=TAG).info(f"[Despertar] Saindo do modo sleep ({source})! Acordando e indo para o computador!")
+
+            # Atualiza o estado imediatamente para evitar qualquer loop concorrente
+            self.state["is_sleeping"] = False
+            self.state["current_room"] = "office"
+            self.state["current_object"] = "pc_desk"
+            self.state["current_activity"] = "working_pc"
+            self.state["activity_label"] = "Trabalhando no PC"
+            self.state["status_tag"] = "💻 Trabalhando no PC"
+            self.state["pose"] = "typing"
+            self.state["x"] = 58
+            self.state["y"] = 72
+            self.state["away_title"] = "INDO PRO ESCRITORIO!"
+            self.state["away_message"] = "A luz acendeu! Bom dia! Indo para o computador trabalhar!"
+            self.state["away_icon"] = "pc"
+            self.state["bubble_text"] = "A luz acendeu! Bom dia! Indo para o computador!"
+            self.state["bubble_updated_at"] = int(time.time() * 1000)
+            self.state["lcd_mode"] = "live_face"
+            self.state["last_move_ts"] = now
+            self._save_state()
+
+            # 1. Transição no LCD: Exibe a plaquinha de ida UMA ÚNICA VEZ por 2,0 segundos
+            if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+                base_url = self._get_local_base_url()
+                ts = int(time.time())
+                wake_sign_url = f"{base_url}/api/app/house/lcd_sign.jpg?t={ts}&wake=1"
+                await self.service.send_to_robot({
+                    "action": "show_image",
+                    "url": wake_sign_url,
+                    "title": "INDO PRO ESCRITORIO!",
+                    "duration_ms": 2000,
+                    "is_house_sign": True,
+                })
+
+            # Notifica Web UI do movimento de despertar
+            await self.service.broadcast_ws({
+                "event": "house_update",
+                "house": self.get_public_state(),
+                "reason": "wake_up_to_office",
+            })
+
+            # Aguarda a transição de 2,0 segundos da caminhada
+            await asyncio.sleep(2.1)
+
+            # 2. Chegada ao computador no Escritório: restaura o rosto vivo!
+            if not (self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active()):
+                await self.service.send_to_robot({"action": "close_image", "is_house_sign": True})
+                await self.service.send_to_robot({"action": "set_ui", "mode": "idle_bot", "is_house_sign": True})
+                await self.service.send_to_robot({
+                    "action": "expression",
+                    "idle_type": 0,
+                    "emotion": "happy",
+                    "duration_ms": 2000,
+                    "is_house_sign": True,
+                })
+                await self.service.send_to_robot({"type": "llm", "emotion": "happy", "is_house_sign": True})
+
+            self.state["away_title"] = "NO ESCRITORIO"
+            self.state["away_message"] = "Conectado ao visor LCD principal!"
+            self.state["bubble_text"] = "Pronto! Já tô aqui no computador a todo vapor!"
+            self.state["bubble_updated_at"] = int(time.time() * 1000)
+            self._save_state()
+
+            await self.service.broadcast_ws({
+                "event": "house_update",
+                "house": self.get_public_state(),
+                "reason": "arrived_at_office",
+            })
+            logger.bind(tag=TAG).info("[Despertar] Luquinhas sentado no PC com carinha alegre ativa no LCD!")
+        except Exception as e:
+            logger.bind(tag=TAG).error(f"Erro no fluxo de despertar: {e}")
+        finally:
+            self._waking_to_office = False
+
+    async def check_light_and_sleep(self, light_pct: int, ha_light_on: Optional[bool] = None):
+        """
+        Avalia a luminosidade e sincroniza o sono/despertar do Luquinhas com limiares calibrados:
+        - Escuro (<= 5% e HA=False): vai para a cama dormir (is_sleeping = True).
+        - Claro (>= 9% ou HA=True): SÓ vai para o computador se estiver SAINDO DO MODO SLEEP (is_sleeping == True)!
+          Não é porque a luz está acesa que ele deve ir para o computador se já estiver acordado!
+        """
+        if ha_light_on is None:
+            ha_light_on = bool(self.state.get("bedroom_light_on", False))
+
+        if ha_light_on:
+            is_dark = False
+            is_bright = True
+        else:
+            is_dark = (light_pct <= 5)
+            is_bright = (light_pct >= 9)
+
+        cur_room = self.state.get("current_room", "office")
+        is_sleeping = bool(self.state.get("is_sleeping", False))
+        now = time.time()
+
+        if is_dark:
+            if self.is_user_playing_game():
+                return
+            if (now - getattr(self, "_last_sleep_ts", 0)) < 8.0:
+                return
+
+            if not is_sleeping or cur_room != "bedroom" or self.state.get("current_object") != "bed":
+                logger.bind(tag=TAG).info(f"[Luz/Sono] Ambiente escuro ({light_pct}%, HA={ha_light_on}) -> Indo dormir na cama!")
+                self._last_sleep_ts = now
+                self.state["is_sleeping"] = True
+                await self.move_to_room(
+                    "bedroom",
+                    object_id="bed",
+                    reason="lights_off",
+                    custom_bubble="🌙 A luz apagou! Vou lá pra cama dormir... Boa noite! Zzz",
+                )
+                await self.set_robot_sleep_screen()
+            else:
+                await self.set_robot_sleep_screen()
+        elif is_bright:
+            # REGRA CRÍTICA: Ele só vai para o computador por causa do sensor de luz
+            # quando SAIR DO MODO SLEEP (is_sleeping == True)!
+            if is_sleeping:
+                logger.bind(tag=TAG).info(f"[Luz/Despertar] Saindo do modo sleep com luz acesa ({light_pct}%, HA={ha_light_on}) -> Despertar automático para o PC!")
+                await self.wake_up_and_go_to_office(source="light_wake_from_sleep")
+
+    async def on_bedroom_light_changed(self, is_on: bool):
+        """Chamado quando a luz do quarto muda no Home Assistant ou interruptor Sonoff."""
+        self.state["bedroom_light_on"] = is_on
+        self._save_state()
+        live_robot = self.service.get_robot_live_state() if hasattr(self.service, "get_robot_live_state") else {}
+        light_pct = int(live_robot.get("light_percent", 80))
+        await self.check_light_and_sleep(light_pct, ha_light_on=is_on)
+
+    async def push_lcd_away_sign(self, duration_ms: int = 2000, **kwargs) -> bool:
+        """Envia a plaquinha de ausência (240x180) por apenas 2 segundos (2000ms); o preview_timer_ nativo do ESP32 fecha sozinho em 2s!"""
         if self.service.is_speaking():
             return False
+        if hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active():
+            logger.bind(tag=TAG).info("[push_lcd_away_sign] Mídia/GIF/Clima ativo! Plaquinha descartada.")
+            return False
+        if hasattr(self.service, "is_voice_or_dialogue_active") and self.service.is_voice_or_dialogue_active():
+            logger.bind(tag=TAG).info("[push_lcd_away_sign] Conversa ativa! Plaquinha descartada.")
+            return False
+
+        dur = 2000
         base_url = self._get_local_base_url()
         ts = int(time.time())
         sign_url = f"{base_url}/api/app/house/lcd_sign.jpg?t={ts}"
         self._last_lcd_push_ts = time.time()
-        return await self.service.send_to_robot(
+        self._is_showing_away_sign = True
+
+        sent = await self.service.send_to_robot(
             {
                 "action": "show_image",
                 "url": sign_url,
                 "title": self.state.get("away_title", "VOLTO LOGO!"),
-                "duration_ms": int(duration_ms),
+                "duration_ms": dur,
+                "is_house_sign": True,
             }
         )
 
-    async def clear_lcd_away_sign(self) -> bool:
-        """Remove imediatamente a plaquinha do LCD TFT e restaura o rosto vivo do robô."""
-        base_url = self._get_local_base_url()
-        ts = int(time.time())
-        clear_url = f"{base_url}/api/app/house/lcd_sign.jpg?clear=1&t={ts}"
-        await self.service.send_to_robot(
-            {
-                "action": "show_image",
-                "url": clear_url,
-                "title": "Escritorio",
-                "duration_ms": 80,
-            },
-            fallback_emotion="happy",
-        )
+        if hasattr(self, "_away_sign_clear_task") and self._away_sign_clear_task and not self._away_sign_clear_task.done():
+            self._away_sign_clear_task.cancel()
+
+        async def _auto_restore():
+            try:
+                await asyncio.sleep(dur / 1000.0)
+                self._is_showing_away_sign = False
+            except asyncio.CancelledError:
+                pass
+            except Exception as e:
+                logger.bind(tag=TAG).debug(f"Erro no auto-restore da plaquinha: {e}")
+
+        self._away_sign_clear_task = asyncio.create_task(_auto_restore())
+        return sent
+
+    async def clear_lcd_away_sign(
+        self,
+        fallback_emotion: str = "happy",
+        reaction_duration_sec: Optional[float] = None,
+        **kwargs,
+    ) -> bool:
+        """Remove imediatamente a plaquinha do LCD TFT (se estiver visível) sem baixar segundo JPEG e sem afetar mídia ativa."""
+        if reaction_duration_sec is not None:
+            self.mark_active_reaction(duration_sec=float(reaction_duration_sec))
+
+        was_showing = getattr(self, "_is_showing_away_sign", False)
+        self._is_showing_away_sign = False
+        if hasattr(self, "_away_sign_clear_task") and self._away_sign_clear_task and not self._away_sign_clear_task.done():
+            self._away_sign_clear_task.cancel()
+
+        if self.service and hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active():
+            return True
+
+        if was_showing:
+            await self.service.send_to_robot(
+                {"action": "close_image", "is_house_sign": True},
+                fallback_emotion=fallback_emotion,
+            )
+        elif fallback_emotion:
+            conn = self.service.get_active_robot_conn()
+            if conn and getattr(conn, "websocket", None):
+                try:
+                    await conn.websocket.send(json.dumps({"type": "llm", "emotion": fallback_emotion, "text": ""}))
+                except Exception:
+                    pass
         return True
 
     async def _autonomous_house_loop(self):
-        """Ciclo de vida autônomo: passeia pela casa quando ocioso, reage à luz apagada e mantém a plaquinha ativa no LCD."""
+        """Ciclo de vida autônomo: respeita 10 min no PC, sincroniza luz/sono sem conflitos e passeia pela casa quando ocioso."""
         while True:
             try:
-                await asyncio.sleep(15)
+                await asyncio.sleep(4)
                 if not self.state.get("auto_roam_enabled", True):
                     continue
+
+                now = time.time()
+
+                # Sincroniza periodicamente com o Home Assistant (a cada 4s)
+                if hasattr(self.service, "sync_bedroom_light_state"):
+                    try:
+                        await self.service.sync_bedroom_light_state()
+                    except Exception as e:
+                        logger.bind(tag=TAG).debug(f"Falha ao sincronizar luz no loop: {e}")
+
+                # Decaimento suave e natural dos sinais vitais (a cada 15 min / 900s)
+                if (now - getattr(self, "_last_vitals_decay_ts", now)) > 900:
+                    self._last_vitals_decay_ts = now
+                    if not self.state.get("is_sleeping", False):
+                        self.service._update_cached_robot_state(hunger_gain=-3, fun_gain=-2)
+                    else:
+                        self.service._update_cached_robot_state(hunger_gain=-1)
 
                 if self.service.is_speaking():
                     continue
 
-                now = time.time()
                 ps = getattr(self.service.console_handler, "proactive_service", None) if self.service.console_handler else None
                 last_voice_ts = getattr(ps, "last_interaction_time", now) if ps else now
-                idle_sec = now - last_voice_ts
                 since_move_sec = now - float(self.state.get("last_move_ts", now))
                 cur_room = self.state.get("current_room", "office")
 
-                # Verifica se há algum cliente conectado no app Companion
-                has_active_client = any(
-                    not getattr(ws, "closed", False) for ws in list(self.service.ws_clients)
-                )
-
-                # 0. Verificação autônoma de Fome:
                 live_robot = self.service.get_robot_live_state() if hasattr(self.service, "get_robot_live_state") else {}
-                hunger_val = int(live_robot.get("hunger", 80))
-                bot_wallet = int(self.state.get("bot_wallet", 50))
-                if hunger_val < 50 and since_move_sec > 25 and idle_sec > 15:
-                    if bot_wallet >= 10:
-                        # Tem dinheiro! Vai até a cozinha e come sozinho!
-                        logger.bind(tag=TAG).info(f"[Autonomia] Fome detectada ({hunger_val}%) e Luquinhas tem {bot_wallet} 🪙! Indo comer sozinho na cozinha!")
-                        ate = await self.bot_auto_eat()
-                        if ate:
-                            continue
-                    elif cur_room != "office":
-                        # Sem saldo e com fome! Vai ao escritório, senta no PC e pede comida ao humano!
-                        logger.bind(tag=TAG).info(f"[Autonomia] Fome detectada ({hunger_val}%) mas Luquinhas sem saldo ({bot_wallet} 🪙)! Indo ao PC do Escritório pedir comida no LCD!")
-                        await self.trigger_spontaneous_lcd_speech(
-                            reason="hunger_begging",
-                            message="Ei! Vim correndo no computador falar com você... Tô morrendo de fome e minha carteira tá zerada! Me transfere uns BotCoins ou me paga um lanche!",
-                        )
-                        continue
-
-                # 1. Reação automática ao sensor de luz física: se a luz estiver apagada (< 15%), vai pro Quarto dormir!
-                live_robot = self.service.get_robot_live_state()
                 light_pct = live_robot.get("light_percent", 80)
-                if isinstance(light_pct, (int, float)) and 0 < light_pct < 15:
-                    if (cur_room != "bedroom" or self.state.get("current_object") != "bed") and since_move_sec > 25:
-                        logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luz apagada ({light_pct}%) -> Luquinhas indo dormir no Quarto!")
+                ha_on = bool(self.state.get("bedroom_light_on", False))
+                if ha_on:
+                    is_dark = False
+                    is_bright = True
+                else:
+                    is_dark = isinstance(light_pct, (int, float)) and (light_pct <= 5)
+                    is_bright = isinstance(light_pct, (int, float)) and (light_pct >= 9)
+
+                # 1. Se o Luquinhas está dormindo (is_sleeping == True):
+                if self.state.get("is_sleeping", False):
+                    if is_bright:
+                        # Saiu do modo sleep com o sensor de luz! Vai para o computador!
+                        await self.wake_up_and_go_to_office(source="loop_light_on")
+                    else:
+                        if self.state.get("current_room") != "bedroom" or self.state.get("current_object") != "bed":
+                            await self.move_to_room("bedroom", object_id="bed", reason="lights_off")
+                        if (now - getattr(self, "_last_sleep_refresh_ts", 0)) > 40.0:
+                            self._last_sleep_refresh_ts = now
+                            await self.set_robot_sleep_screen()
+                    continue
+
+                # 2. Proteções de Voz e Mídia na Tela (Regras 2 e 3)
+                if hasattr(self.service, "is_voice_or_dialogue_active") and self.service.is_voice_or_dialogue_active():
+                    continue
+                if hasattr(self.service, "is_screen_media_active") and self.service.is_screen_media_active():
+                    continue
+
+                # 3. REGRA 4: Durante os jogos é proibido que o robô saia do computador para não atrapalhar!
+                if self.is_user_playing_game():
+                    if cur_room != "office" or self.state.get("current_object") != "pc_desk":
+                        logger.bind(tag=TAG).info("[Modo Jogo] Jogo ativo! Mantendo Luquinhas fixo no PC do Escritório.")
+                        await self.move_to_room("office", object_id="pc_desk", reason="playing_game", custom_bubble="🎮 Usuário jogando! Foco total no computador sem atrapalhar!")
+                    continue
+
+                # 4. Reação ao sensor de luz apagada: se escureceu (<= 5%), vai para a cama dormir!
+                if is_dark:
+                    if cur_room != "bedroom" or self.state.get("current_object") != "bed":
+                        logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luz apagada ({light_pct}%, HA={ha_on}) -> Luquinhas indo dormir no Quarto!")
+                        self._last_sleep_ts = now
+                        self.state["is_sleeping"] = True
                         await self.move_to_room(
                             "bedroom",
                             object_id="bed",
                             reason="lights_off",
                             custom_bubble="🌙 Apagaram a luz! Vou lá pro meu quarto tirar um soninho... Boa noite! Zzz",
                         )
+                        await self.set_robot_sleep_screen()
                         continue
 
-                # 2. Se o Luquinhas está fora do Escritório (na casinha visível na tela principal), passeia entre os cômodos a cada ~35s!
-                if cur_room != "office" and has_active_client and since_move_sec > 35 and idle_sec > 25:
+                # 5. REGRA 1: Trava de 10 minutos (600 segundos) de permanência obrigatória no computador
+                last_user_act = max(
+                    getattr(self, "last_user_interaction_ts", 0),
+                    getattr(self.service, "last_user_interaction_ts", 0),
+                    last_voice_ts,
+                )
+                idle_sec = (now - last_user_act) if last_user_act > 0 else (now - last_voice_ts)
+
+                hunger_val = int(live_robot.get("hunger", 80))
+                health_val = int(live_robot.get("health", 80))
+                is_sick = bool(live_robot.get("is_sick", False))
+                bot_wallet = int(self.state.get("bot_wallet", 50))
+
+                if cur_room == "office":
+                    # Enquanto estiver dentro dos 10 minutos (600s), NÃO sai do computador de jeito nenhum!
+                    if idle_sec < 600:
+                        continue
+
+                    # Após 10 minutos sem interações, pode sair para comprar algo se tiver fome/doença e moedas, ou explorar a casa!
+                    # A) Fome e tem moedas:
+                    if hunger_val < 40 and bot_wallet >= 10:
+                        logger.bind(tag=TAG).info(f"[Autonomia 10min] Fome ({hunger_val}%) e moedas ({bot_wallet} 🪙)! Indo à cozinha comer.")
+                        ate = await self.bot_auto_eat()
+                        if ate:
+                            continue
+
+                    # B) Doente / pouca saúde e tem moedas:
+                    if (health_val < 40 or is_sick) and bot_wallet >= 10:
+                        logger.bind(tag=TAG).info(f"[Autonomia 10min] Saúde baixa ({health_val}%) e moedas ({bot_wallet} 🪙)! Indo ao banheiro se curar.")
+                        healed = await self.bot_auto_heal()
+                        if healed:
+                            continue
+
+                    # C) Fome ou doença SEM moedas (com cooldown de 15 min para nunca entrar em loop):
+                    if (hunger_val < 40 or health_val < 40 or is_sick) and bot_wallet < 10:
+                        if (now - getattr(self, "_last_beg_ts", 0)) > 900:
+                            self._last_beg_ts = now
+                            await self.trigger_spontaneous_lcd_speech(
+                                reason="begging_coins",
+                                message="Ei chefe! Minha carteira tá zerada e tô precisando me cuidar... Me passa uns BotCoins?",
+                            )
+                            continue
+
+                    # D) Sai para explorar a casa (passeio relaxante, nunca escolhendo a cama para não confundir com sono):
                     roam_spots = [
                         ("living_room", "sofa"),
                         ("living_room", "console_tv"),
@@ -1150,54 +1646,42 @@ class HouseManager:
                         ("living_room", "jukebox"),
                         ("kitchen", "coffee_maker"),
                         ("kitchen", "fridge"),
-                        ("kitchen", "kitchen_table"),
-                        ("bedroom", "bed"),
+                        ("bathroom", "toilet"),
                         ("bedroom", "wardrobe"),
                         ("bedroom", "google_home"),
-                        ("bedroom", "ac_thermostat"),
-                        ("bathroom", "toilet"),
-                        ("bathroom", "bathtub"),
                     ]
-                    candidates = [s for s in roam_spots if not (s[0] == cur_room and s[1] == self.state.get("current_object"))]
-                    target_room, target_obj = random.choice(candidates)
-                    await self.move_to_room(target_room, object_id=target_obj, reason="auto_roam")
+                    target_room, target_obj = random.choice(roam_spots)
+                    logger.bind(tag=TAG).info(f"[Casa Pixel Art] 10 min de ociosidade ({int(idle_sec)}s) -> Luquinhas saindo do PC para explorar {target_room} ({target_obj})")
+                    await self.move_to_room(target_room, object_id=target_obj, reason="auto_idle")
                     continue
 
-                # 3. Se está no Escritório e ficou > 90s sem interação de voz, sai para fazer algo na casa (e a casinha assume a tela principal)!
-                if cur_room == "office" and idle_sec > 90 and since_move_sec > 75:
-                    hour = time.localtime().tm_hour
-                    if hour >= 23 or hour < 7:
-                        target_room, target_obj = "bedroom", "bed"
-                    else:
-                        choices = [
-                            ("living_room", "sofa"),
-                            ("living_room", "console_tv"),
-                            ("kitchen", "coffee_maker"),
-                            ("bathroom", "toilet"),
-                            ("bedroom", "bed"),
-                            ("kitchen", "fridge"),
-                        ]
-                        target_room, target_obj = random.choice(choices)
-                    logger.bind(tag=TAG).info(f"[Casa Pixel Art] Luquinhas ocioso ({int(idle_sec)}s) -> indo para {target_room} ({target_obj})")
-                    await self.move_to_room(target_room, object_id=target_obj, reason="auto_idle")
-
-                # 4. Se já está fora do escritório em background:
+                # Se já está fora do escritório explorando a casa:
                 elif cur_room != "office":
-                    if (now - self._last_lcd_push_ts) > 175:
-                        await self.push_lcd_away_sign(duration_ms=240000)
-
-                    if since_move_sec > 240:
-                        if random.random() < 0.45:
+                    # Se foi uma ação comandada ou recente (refeição, remédio, movimento),
+                    # dá um tempo confortável (pelo menos 300s / 5min) para curtir antes de pensar em voltar ou passear!
+                    if (now - getattr(self, "_last_command_ts", 0)) < 300:
+                        continue
+                    # Permanece no cômodo atual pelo menos 180 segundos antes de passear para outro cômodo ou voltar ao PC!
+                    if since_move_sec > 180:
+                        if random.random() < 0.35:
                             await self.move_to_room(
                                 "office",
                                 object_id="pc_desk",
                                 reason="auto_return",
-                                custom_bubble="Pausa encerrada! Já estou de volta ao PC do Escritório!",
+                                custom_bubble="Pausa encerrada! Já voltei ao PC do Escritório! 💻",
                             )
                         else:
-                            other_rooms = [r for r in ["living_room", "kitchen", "bedroom", "bathroom"] if r != cur_room]
-                            next_r = random.choice(other_rooms)
-                            await self.move_to_room(next_r, reason="auto_roam")
+                            roam_spots = [
+                                ("living_room", "sofa"),
+                                ("living_room", "console_tv"),
+                                ("living_room", "theme_decor"),
+                                ("kitchen", "coffee_maker"),
+                                ("bathroom", "toilet"),
+                                ("bedroom", "wardrobe"),
+                            ]
+                            candidates = [s for s in roam_spots if s[0] != cur_room]
+                            target_room, target_obj = random.choice(candidates)
+                            await self.move_to_room(target_room, object_id=target_obj, reason="auto_roam")
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -1205,8 +1689,8 @@ class HouseManager:
 
     def render_lcd_away_sign_jpeg(self, clear: bool = False) -> bytes:
         """
-        Gera uma imagem JPEG 256x170 em estilo Pixel Art Retrô para o visor LCD TFT do ESP32.
-        Se clear=True, retorna um micro-frame escuro 16x16 para limpar instantaneamente o preview.
+        Gera uma imagem JPEG 240x180 em estilo Pixel Art Retrô com cordãozinho pendurado
+        e fonte grande 16pt em branco para o visor LCD TFT 240x240 do ESP32 (escala 256 = 100%).
         """
         if clear:
             img = Image.new("RGB", (16, 16), (0, 0, 0))
@@ -1214,8 +1698,8 @@ class HouseManager:
             img.save(buf, format="JPEG", quality=60)
             return buf.getvalue()
 
-        # Desenhamos em 128x85 (Pixel Art nativa) e ampliamos 2x com NEAREST para 256x170 super nítido!
-        pw, ph = 128, 85
+        # Desenhamos em 120x90 (Pixel Art nativa) e ampliamos 2x com NEAREST para 240x180 super nítido!
+        pw, ph = 120, 90
         canvas = Image.new("RGB", (pw, ph), (16, 20, 32))
         draw = ImageDraw.Draw(canvas)
 
@@ -1230,43 +1714,46 @@ class HouseManager:
         # 1. Fundo em Pixel Art
         draw.rectangle([0, 0, pw - 1, ph - 1], fill=bg_col)
 
-        # 2. Borda tracejada estilo Pisca-Pisca / Pixel Frame
+        # 2. Borda tracejada estilo Pisca-Pisca / Pixel Frame nas laterais e base
         step = 6
         for idx, x in enumerate(range(0, pw, step)):
             c = b_col1 if idx % 2 == 0 else b_col2
-            draw.rectangle([x, 0, min(pw - 1, x + step - 2), 2], fill=c)
             draw.rectangle([x, ph - 3, min(pw - 1, x + step - 2), ph - 1], fill=c)
-        for idx, y in enumerate(range(0, ph, step)):
+        for idx, y in enumerate(range(12, ph, step)):
             c = b_col2 if idx % 2 == 0 else b_col1
             draw.rectangle([0, y, 2, min(ph - 1, y + step - 2)], fill=c)
             draw.rectangle([pw - 3, y, pw - 1, min(ph - 1, y + step - 2)], fill=c)
 
-        # Corrente/Cordão pendurando a plaquinha no topo central
-        draw.line([64, 2, 52, 11], fill=(212, 175, 55), width=1)
-        draw.line([64, 2, 76, 11], fill=(212, 175, 55), width=1)
-        draw.rectangle([62, 1, 66, 4], fill=(251, 191, 36))
+        # 3. Cordãozinho / Corrente dourada pendurando a plaquinha no topo central
+        draw.line([60, 2, 42, 13], fill=(212, 175, 55), width=1)
+        draw.line([60, 3, 43, 13], fill=(251, 191, 36), width=1)
+        draw.line([60, 2, 78, 13], fill=(212, 175, 55), width=1)
+        draw.line([60, 3, 77, 13], fill=(251, 191, 36), width=1)
+        # Preguinho/argola dourada de fixação no topo
+        draw.rectangle([57, 1, 63, 5], fill=(251, 191, 36), outline=(146, 64, 14))
+        draw.rectangle([59, 2, 61, 4], fill=(254, 240, 138))
 
-        # Plaquinha central de madeira/pixel
-        draw_box = [7, 11, pw - 8, ph - 8]
+        # 4. Plaquinha central de madeira pendurada
+        draw_box = [5, 13, pw - 6, ph - 6]
         draw.rectangle(draw_box, fill=card_col, outline=(212, 163, 115))
-        draw.rectangle([9, 13, pw - 10, ph - 10], outline=(120, 80, 50))
+        draw.rectangle([7, 15, pw - 8, ph - 8], outline=(120, 80, 50))
 
-        # Preguinhos nos 4 cantos da placa
-        for nx, ny in [(11, 15), (pw - 13, 15), (11, ph - 13), (pw - 13, ph - 13)]:
+        # Preguinhos dourados nos 4 cantos da placa
+        for nx, ny in [(9, 17), (pw - 11, 17), (9, ph - 11), (pw - 11, ph - 11)]:
             draw.rectangle([nx, ny, nx + 1, ny + 1], fill=(251, 191, 36))
 
-        # 3. Ícone Pixel Art à esquerda (x=14..38, y=28..56)
+        # 5. Ícone Pixel Art à esquerda (x=11..35, y=32..56)
         icon_type = self.state.get("away_icon", "coffee")
-        self._draw_pixel_icon(draw, icon_type, 15, 29)
+        self._draw_pixel_icon(draw, icon_type, 11, 31)
 
-        # Amplia 2x com filtro NEAREST para manter os pixels quadradinhos perfeitos (256x170)
-        final_img = canvas.resize((256, 170), Image.Resampling.NEAREST)
+        # Amplia 2x com filtro NEAREST para manter os pixels quadradinhos perfeitos (240x180)
+        final_img = canvas.resize((240, 180), Image.Resampling.NEAREST)
         fdraw = ImageDraw.Draw(final_img)
 
-        # Carrega fontes legíveis para os textos sobre a placa 256x170
+        # Fontes grandes e super legíveis para o texto em branco!
         font_title = self._load_font(15, bold=True)
-        font_body = self._load_font(13, bold=False)
-        font_foot = self._load_font(11, bold=False)
+        font_body = self._load_font(16, bold=True)
+        font_foot = self._load_font(11, bold=True)
 
         title_txt = _strip_accents(self.state.get("away_title", "VOLTO LOGO!")).upper()
         msg_txt = _strip_accents(self.state.get("away_message", "Fui tomar um cafe na cozinha!"))
@@ -1274,71 +1761,66 @@ class HouseManager:
         room_name = _strip_accents(HOUSE_ROOMS.get(room_id, {}).get("name", "Casa"))
 
         # Faixa de título no topo da placa
-        fdraw.rectangle([82, 28, 232, 48], fill=(20, 12, 18), outline=cols.get("lcd_title", (251, 191, 36)))
-        fdraw.text((88, 30), title_txt[:16], fill=cols.get("lcd_title", (251, 191, 36)), font=font_title)
+        fdraw.rectangle([70, 32, 224, 54], fill=(20, 12, 18), outline=cols.get("lcd_title", (251, 191, 36)))
+        fdraw.text((76, 35), title_txt[:15], fill=cols.get("lcd_title", (251, 191, 36)), font=font_title)
 
-        # Mensagem quebrada em até 3 linhas
-        lines = self._wrap_text(msg_txt, max_chars=21)[:3]
-        y_cursor = 56
+        # Mensagem em branco com fonte grande (16pt bold) e sombra suave
+        lines = self._wrap_text(msg_txt, max_chars=17)[:3]
+        y_cursor = 62
         for ln in lines:
-            fdraw.text((84, y_cursor), ln, fill=(248, 250, 252), font=font_body)
-            y_cursor += 17
+            fdraw.text((73, y_cursor + 1), ln, fill=(0, 0, 0), font=font_body)
+            fdraw.text((72, y_cursor), ln, fill=(255, 255, 255), font=font_body)
+            y_cursor += 22
 
         # Rodapé informativo
-        fdraw.rectangle([22, 126, 234, 146], fill=(15, 23, 42))
+        fdraw.rectangle([18, 138, 222, 158], fill=(15, 23, 42), outline=(56, 189, 248))
         foot_str = f"Local: {room_name} | Chame por voz!"
-        fdraw.text((28, 129), foot_str[:32], fill=(103, 232, 249), font=font_foot)
+        fdraw.text((24, 142), foot_str[:30], fill=(103, 232, 249), font=font_foot)
 
         out = io.BytesIO()
-        final_img.save(out, format="JPEG", quality=90)
+        final_img.save(out, format="JPEG", quality=92)
         return out.getvalue()
 
     def _draw_pixel_icon(self, draw: ImageDraw.ImageDraw, icon_type: str, ox: int, oy: int):
         """Desenha um ícone 22x24 em Pixel Art na escala 1x (será ampliado 2x com NEAREST)."""
         if icon_type == "coffee":
-            # Vapor subindo
             draw.line([ox + 6, oy + 1, ox + 6, oy + 5], fill=(203, 213, 225))
             draw.line([ox + 11, oy + 0, ox + 11, oy + 5], fill=(203, 213, 225))
             draw.line([ox + 16, oy + 2, ox + 16, oy + 5], fill=(203, 213, 225))
-            # Corpo da caneca
             draw.rectangle([ox + 3, oy + 7, ox + 17, oy + 20], fill=(239, 68, 68), outline=(255, 255, 255))
-            # Café escuro no topo
             draw.rectangle([ox + 5, oy + 8, ox + 15, oy + 10], fill=(69, 26, 3))
-            # Alça da caneca
             draw.rectangle([ox + 18, oy + 10, ox + 21, oy + 17], outline=(255, 255, 255))
-            # Pires
             draw.rectangle([ox + 1, oy + 21, ox + 19, oy + 23], fill=(226, 232, 240))
         elif icon_type == "toilet":
-            # Caixa acoplada
             draw.rectangle([ox + 3, oy + 2, ox + 10, oy + 11], fill=(226, 232, 240), outline=(148, 163, 184))
             draw.rectangle([ox + 2, oy + 1, ox + 11, oy + 3], fill=(248, 250, 252))
-            # Botão de descarga dourado
             draw.rectangle([ox + 9, oy + 4, ox + 10, oy + 5], fill=(251, 191, 36))
-            # Assento e vaso
             draw.rectangle([ox + 3, oy + 12, ox + 19, oy + 16], fill=(248, 250, 252), outline=(148, 163, 184))
             draw.rectangle([ox + 6, oy + 17, ox + 16, oy + 23], fill=(203, 213, 225), outline=(148, 163, 184))
         elif icon_type == "sleep":
-            # Lua crescente amarela + Zzz
             draw.ellipse([ox + 2, oy + 5, ox + 18, oy + 21], fill=(250, 204, 21))
             draw.ellipse([ox + 7, oy + 3, ox + 21, oy + 17], fill=(48, 24, 28))
-            # Zzz em ciano
             draw.line([ox + 14, oy + 2, ox + 20, oy + 2], fill=(56, 189, 248))
             draw.line([ox + 20, oy + 2, ox + 14, oy + 7], fill=(56, 189, 248))
             draw.line([ox + 14, oy + 7, ox + 20, oy + 7], fill=(56, 189, 248))
-        else:  # gamepad / sala
-            # Controle de videogame retrô
+        elif icon_type == "pc":
+            draw.rectangle([ox + 2, oy + 3, ox + 20, oy + 15], fill=(15, 23, 42), outline=(56, 189, 248))
+            draw.rectangle([ox + 4, oy + 5, ox + 18, oy + 13], fill=(30, 58, 138))
+            draw.line([ox + 6, oy + 7, ox + 14, oy + 7], fill=(74, 222, 128))
+            draw.line([ox + 6, oy + 10, ox + 16, oy + 10], fill=(250, 204, 21))
+            draw.rectangle([ox + 9, oy + 16, ox + 13, oy + 19], fill=(148, 163, 184))
+            draw.rectangle([ox + 5, oy + 20, ox + 17, oy + 22], fill=(203, 213, 225))
+        else:
             draw.rectangle([ox + 1, oy + 7, ox + 21, oy + 19], fill=(30, 41, 59), outline=(56, 189, 248))
-            # D-pad
             draw.rectangle([ox + 4, oy + 12, ox + 8, oy + 14], fill=(248, 250, 252))
             draw.rectangle([ox + 5, oy + 10, ox + 7, oy + 16], fill=(248, 250, 252))
-            # Botões A/B
             draw.rectangle([ox + 14, oy + 13, ox + 16, oy + 15], fill=(239, 68, 68))
             draw.rectangle([ox + 17, oy + 11, ox + 19, oy + 13], fill=(250, 204, 21))
 
     def _load_font(self, size: int, bold: bool = False):
         candidates = [
-            "C:/Windows/Fonts/consolab.ttf" if bold else "C:/Windows/Fonts/consola.ttf",
             "C:/Windows/Fonts/arialbd.ttf" if bold else "C:/Windows/Fonts/arial.ttf",
+            "C:/Windows/Fonts/consolab.ttf" if bold else "C:/Windows/Fonts/consola.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]
         for path in candidates:
@@ -1349,7 +1831,7 @@ class HouseManager:
                     pass
         return ImageFont.load_default()
 
-    def _wrap_text(self, text: str, max_chars: int = 21) -> List[str]:
+    def _wrap_text(self, text: str, max_chars: int = 17) -> List[str]:
         words = text.split()
         lines: List[str] = []
         current = ""

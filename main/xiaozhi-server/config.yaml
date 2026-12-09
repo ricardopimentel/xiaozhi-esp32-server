@@ -144,6 +144,11 @@ Intent:
     - get_memories
     - search_image
     - search_giphy
+    - hass_show_camera
+    - play_camera_on_tv
+    - stop_tv_stream
+    - get_bot_finances
+    - manage_house_activity
     type: function_call
   intent_llm:
     functions:
@@ -565,7 +570,7 @@ plugins:
     default_location: Paraíso do Tocantins
   home_assistant:
     api_key: ''
-    base_url: http://homeassistant.local
+    base_url: http://homeassistant.local:8123
     devices:
     - 客厅,玩具灯,switch.cuco_cn_460494544_cp1_on_p_2_1
     - 卧室,台灯,switch.iot_cn_831898993_socn1_on_p_2_1

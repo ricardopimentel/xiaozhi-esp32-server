@@ -14,8 +14,8 @@ from core.utils.audioRateController import AudioRateController
 TAG = __name__
 # 音频帧时长（毫秒）
 AUDIO_FRAME_DURATION = 60
-# 预缓冲包数量，直接发送以减少延迟
-PRE_BUFFER_COUNT = 5
+# 预缓冲包数量，增加到8包(480ms)以消除网络抖动导致的音频卡顿
+PRE_BUFFER_COUNT = 8
 
 
 async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text, sentence_id=None):
@@ -289,7 +289,11 @@ async def _send_audio_with_rate_control(
             rate_controller.add_audio(packet)
         else:
             # 默认节奏模式（60ms/包）：前 N 包预缓冲直接发，后续入队由后台任务按 interval_ms 节奏发
+            burst_count = getattr(rate_controller, "needs_burst", 0)
             if flow_control["packet_count"] < PRE_BUFFER_COUNT:
+                await _do_send_audio(conn, packet, flow_control)
+            elif burst_count > 0:
+                rate_controller.needs_burst -= 1
                 await _do_send_audio(conn, packet, flow_control)
             else:
                 rate_controller.add_audio(packet)

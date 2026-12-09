@@ -208,7 +208,7 @@ class PromptManager:
             async def _call():
                 try:
                     result_holder.append(
-                        await get_weather(conn, location=location)
+                        await get_weather(conn, location=location, show_on_screen=False)
                     )
                 except Exception as e:
                     exception_holder.append(e)

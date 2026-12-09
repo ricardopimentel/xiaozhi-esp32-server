@@ -175,6 +175,52 @@ def extract_youtube_audio_stream(query_or_url: str) -> tuple[str | None, str | N
     return None, None
 
 
+def find_chromecast_device(chromecasts, target_ip: str = None, target_type: str = "home"):
+    """Encontra o dispositivo Cast correto por IP estrito ou palavra-chave ('home' ou 'tv')."""
+    if not chromecasts:
+        return None
+    # 1. Correspondência exata por IP
+    if target_ip:
+        for c in chromecasts:
+            cast_host = getattr(getattr(c, "cast_info", None), "host", None) or getattr(c, "host", None)
+            if cast_host and str(cast_host) == str(target_ip):
+                return c
+
+    # 2. Correspondência estrita por nome/modelo
+    for c in chromecasts:
+        name = (getattr(c, "name", "") or "").lower()
+        model = (getattr(c, "model_name", "") or "").lower()
+        if target_type == "home":
+            if any(k in name or k in model for k in ["home", "mini", "google home"]):
+                return c
+        elif target_type == "tv":
+            if any(k in name or k in model for k in ["tv", "chromecast"]):
+                return c
+
+    # 3. Fallback apenas se houver exatamente um único dispositivo descoberto
+    if len(chromecasts) == 1:
+        return chromecasts[0]
+    return None
+
+
+def stop_chromecast_direct(target_ip: str) -> bool:
+    """Para qualquer reprodução em andamento diretamente no Chromecast via IP."""
+    try:
+        import pychromecast
+        chromecasts, browser = pychromecast.get_chromecasts(known_hosts=[target_ip])
+        cast = find_chromecast_device(chromecasts, target_ip=target_ip)
+        if cast:
+            cast.wait()
+            cast.quit_app()
+            pychromecast.discovery.stop_discovery(browser)
+            logger.bind(tag=TAG).info(f"Direct Cast interrompido com sucesso em {cast.name} ({target_ip})")
+            return True
+        pychromecast.discovery.stop_discovery(browser)
+    except Exception as ex:
+        logger.bind(tag=TAG).debug(f"Aviso ao parar Direct Cast em {target_ip}: {ex}")
+    return False
+
+
 def play_chromecast_audio_direct(target_ip: str, stream_url: str, title: str = "Música") -> bool:
     """Toca o stream de áudio diretamente no Google Home Mini via pychromecast,
     evitando o timeout e erros 500 do Home Assistant."""
@@ -183,7 +229,11 @@ def play_chromecast_audio_direct(target_ip: str, stream_url: str, title: str = "
         chromecasts, browser = pychromecast.get_chromecasts(known_hosts=[target_ip])
         if not chromecasts:
             return False
-        cast = chromecasts[0]
+        cast = find_chromecast_device(chromecasts, target_ip=target_ip, target_type="home")
+        if not cast:
+            pychromecast.discovery.stop_discovery(browser)
+            logger.bind(tag=TAG).warning(f"Google Home ({target_ip}) não encontrado nos dispositivos Cast disponíveis")
+            return False
         cast.wait()
         mc = cast.media_controller
         mc.play_media(
@@ -194,8 +244,9 @@ def play_chromecast_audio_direct(target_ip: str, stream_url: str, title: str = "
         )
         mc.block_until_active(timeout=5)
         pychromecast.discovery.stop_discovery(browser)
+        cast_ip = getattr(getattr(cast, "cast_info", None), "host", target_ip)
         logger.bind(tag=TAG).info(
-            f"Direct Cast Áudio enviado com sucesso ao {cast.name} ({target_ip}): {title}"
+            f"Direct Cast Áudio enviado com sucesso ao {cast.name} ({cast_ip}): {title}"
         )
         return True
     except Exception as ex:
@@ -215,18 +266,10 @@ def play_chromecast_direct(entity_id: str, video_id: str, playlist_id: str = Non
                 break
         hosts = [target_ip] if target_ip else list(set(KNOWN_CAST_HOSTS.values()))
         chromecasts, browser = pychromecast.get_chromecasts(known_hosts=hosts)
-        target_cast = None
-        for c in chromecasts:
-            if target_ip and c.cast_info.host == target_ip:
-                target_cast = c
-                break
-            if any(k in c.name.lower() for k in ["tv", "home"] if k in entity_id.lower()):
-                target_cast = c
-                break
-        if not target_cast and chromecasts:
-            target_cast = chromecasts[0]
+        target_cast = find_chromecast_device(chromecasts, target_ip=target_ip, target_type="tv")
         if not target_cast:
             pychromecast.discovery.stop_discovery(browser)
+            logger.bind(tag=TAG).warning(f"TV ({target_ip}) não encontrada nos dispositivos Cast disponíveis")
             return False
         target_cast.wait()
         yt = YouTubeController()
@@ -236,8 +279,9 @@ def play_chromecast_direct(entity_id: str, video_id: str, playlist_id: str = Non
         else:
             yt.play_video(video_id)
         pychromecast.discovery.stop_discovery(browser)
+        cast_ip = getattr(getattr(target_cast, "cast_info", None), "host", target_ip)
         logger.bind(tag=TAG).info(
-            f"Direct Cast YouTube executado em {target_cast.name} ({target_cast.cast_info.host}): video_id={video_id}, playlist_id={playlist_id}"
+            f"Direct Cast YouTube executado em {target_cast.name} ({cast_ip}): video_id={video_id}, playlist_id={playlist_id}"
         )
         return True
     except Exception as ex:

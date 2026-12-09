@@ -101,6 +101,11 @@ class ServerPluginExecutor(ToolExecutor):
             "get_lunar",
             "search_image",
             "search_giphy",
+            "hass_show_camera",
+            "play_camera_on_tv",
+            "stop_tv_stream",
+            "get_bot_finances",
+            "manage_house_activity",
         ]
 
         # 获取配置中的函数
